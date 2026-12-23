@@ -207,6 +207,28 @@ function cleanVerseText(raw: string): string {
     .trim();
 }
 
+const DIRECT_BASE = 'https://bolls.life';
+const PROXY_BASE = '/api/bible';
+
+async function fetchBollsJSON(path: string): Promise<any> {
+  // In dev/preview, try same-origin Vite proxy first (works inside sandboxed preview panes).
+  // Fall back to direct bolls.life URL (for production web/Android Capacitor builds).
+  const bases = [PROXY_BASE, DIRECT_BASE];
+  let lastError: unknown;
+  for (const base of bases) {
+    try {
+      const response = await fetch(`${base}${path}`);
+      if (response.ok) {
+        return await response.json();
+      }
+      lastError = new Error(`HTTP ${response.status}`);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('Failed to fetch scripture');
+}
+
 /**
  * Fetches an entire chapter from Bolls.life API with localStorage caching.
  */
@@ -227,13 +249,7 @@ export async function fetchChapter(
     }
   }
 
-  const url = `https://bolls.life/get-text/${ver}/${bookId}/${chapter}/`;
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error(`Could not load ${getBookById(bookId).name} ${chapter} (${ver})`);
-  }
-
-  const data = await response.json();
+  const data = await fetchBollsJSON(`/get-text/${ver}/${bookId}/${chapter}/`);
   if (!Array.isArray(data) || data.length === 0) {
     throw new Error(`No verses found for ${getBookById(bookId).name} ${chapter} (${ver})`);
   }
@@ -287,10 +303,9 @@ export async function searchBible(
   const trimmed = query.trim();
   if (!trimmed) return [];
   const ver = translation.toUpperCase();
-  const url = `https://bolls.life/v2/find/${ver}?search=${encodeURIComponent(trimmed)}&match_case=false&match_whole=false`;
-  const response = await fetch(url);
-  if (!response.ok) return [];
-  const data = await response.json();
+  const data = await fetchBollsJSON(
+    `/v2/find/${ver}?search=${encodeURIComponent(trimmed)}&match_case=false&match_whole=false`
+  );
   const results = Array.isArray(data.results) ? data.results : [];
   return results.slice(0, 40).map((r: BibleSearchResult) => ({
     ...r,

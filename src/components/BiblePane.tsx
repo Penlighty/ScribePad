@@ -66,6 +66,7 @@ export function BiblePane({
   const [verses, setVerses] = useState<ChapterVerse[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [error, setError] = useState<string>('');
+  const [retryCount, setRetryCount] = useState<number>(0);
 
   // Multi-verse selection for highlighting
   const [selectedVerses, setSelectedVerses] = useState<number[]>([]);
@@ -124,7 +125,7 @@ export function BiblePane({
     return () => {
       cancelled = true;
     };
-  }, [activeVersion, bookId, chapter]);
+  }, [activeVersion, bookId, chapter, retryCount]);
 
   // Smoothly scroll to jumped verse once loaded
   useEffect(() => {
@@ -485,7 +486,7 @@ export function BiblePane({
               <button
                 onClick={() => {
                   setError('');
-                  setChapter((c) => c);
+                  setRetryCount((n) => n + 1);
                 }}
                 className="underline text-xs font-semibold"
               >

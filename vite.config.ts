@@ -12,5 +12,23 @@ export default defineConfig({
   server: {
     port: 5174,
     host: true,
+    proxy: {
+      '/api/bible': {
+        target: 'https://bolls.life',
+        changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/api\/bible/, ''),
+      },
+    },
+  },
+  preview: {
+    port: 5174,
+    host: true,
+    proxy: {
+      '/api/bible': {
+        target: 'https://bolls.life',
+        changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/api\/bible/, ''),
+      },
+    },
   },
 });
