@@ -1,0 +1,255 @@
+import React from 'react';
+import {
+  BookOpen,
+  Download,
+  Moon,
+  PenLine,
+  Smartphone,
+  Sun,
+  X,
+} from 'lucide-react';
+import { AppSettings, SermonNote, ThemeMode } from '@/types';
+import { BIBLE_TRANSLATIONS } from '@/services/bible';
+import { exportNotesAsJSON } from '@/services/storage';
+import { cn } from '@/lib/utils';
+
+interface SettingsModalProps {
+  open: boolean;
+  settings: AppSettings;
+  notes: SermonNote[];
+  onClose: () => void;
+  onUpdate: (patch: Partial<AppSettings>) => void;
+}
+
+export function SettingsModal({
+  open,
+  settings,
+  notes,
+  onClose,
+  onUpdate,
+}: SettingsModalProps) {
+  if (!open) return null;
+
+  const latestNote = notes[0];
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-sm p-3">
+      <div className="w-full max-w-lg max-h-[90vh] flex flex-col rounded-3xl bg-card border border-border shadow-2xl overflow-hidden">
+        <div className="px-6 py-4 border-b border-border/60 flex items-center justify-between shrink-0">
+          <div>
+            <h2 className="text-lg font-extrabold tracking-tight">ScribePad Settings</h2>
+            <p className="text-xs text-muted-foreground">Reading mode, floating icon &amp; home screen widgets</p>
+          </div>
+          <button
+            onClick={onClose}
+            className="p-2 rounded-full hover:bg-surface-low text-muted-foreground"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="p-6 overflow-y-auto space-y-6">
+          {/* Reading Theme */}
+          <div className="space-y-2.5">
+            <label className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
+              Reading Theme
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              {([
+                { id: 'light', label: 'Light', icon: Sun },
+                { id: 'sepia', label: 'Sepia', icon: BookOpen },
+                { id: 'dark', label: 'Dark', icon: Moon },
+              ] as { id: ThemeMode; label: string; icon: React.ElementType }[]).map((t) => {
+                const Icon = t.icon;
+                return (
+                  <button
+                    key={t.id}
+                    onClick={() => onUpdate({ theme: t.id })}
+                    className={cn(
+                      'flex items-center justify-center gap-2 py-2.5 rounded-2xl text-xs font-bold border transition-all',
+                      settings.theme === t.id
+                        ? 'bg-primary text-primary-foreground border-primary'
+                        : 'bg-surface-low border-transparent hover:border-border'
+                    )}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                    {t.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Default Bible Version & Font Size */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <label className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
+                Default Bible Version
+              </label>
+              <select
+                value={settings.defaultVersion}
+                onChange={(e) => onUpdate({ defaultVersion: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-2xl bg-surface-low text-sm font-semibold outline-none"
+              >
+                {BIBLE_TRANSLATIONS.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.label} — {t.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
+                  Text Size
+                </label>
+                <span className="text-xs font-bold">{settings.fontSize}px</span>
+              </div>
+              <input
+                type="range"
+                min={14}
+                max={22}
+                value={settings.fontSize}
+                onChange={(e) => onUpdate({ fontSize: Number(e.target.value) })}
+                className="w-full accent-[#c1d42f] mt-2"
+              />
+            </div>
+          </div>
+
+          {/* Floating Draw-Over Quick Note Icon */}
+          <div className="rounded-2xl bg-surface-low p-4 space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-2xl btn-lime-gradient flex items-center justify-center shrink-0">
+                  <PenLine className="w-5 h-5" />
+                </div>
+                <div>
+                  <p className="text-sm font-bold">Floating Quick-Note Icon</p>
+                  <p className="text-xs text-muted-foreground">
+                    Keep a draggable bubble ready over your screen for instant scripture notes
+                  </p>
+                </div>
+              </div>
+
+              <button
+                onClick={() => onUpdate({ floatingBubbleEnabled: !settings.floatingBubbleEnabled })}
+                className={cn(
+                  'w-12 h-7 rounded-full transition-colors relative shrink-0',
+                  settings.floatingBubbleEnabled ? 'bg-secondary dark:bg-primary' : 'bg-border'
+                )}
+                aria-label="Toggle floating quick-note icon"
+              >
+                <span
+                  className={cn(
+                    'block w-5 h-5 rounded-full bg-white shadow absolute top-1 transition-transform',
+                    settings.floatingBubbleEnabled ? 'translate-x-6' : 'translate-x-1'
+                  )}
+                />
+              </button>
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              On Android, enabling this activates the native <code className="px-1 py-0.5 rounded bg-card">FloatingBubbleService</code> (uses &ldquo;Display over other apps&rdquo; permission) so you can tap ScribePad from anywhere on your phone.
+            </p>
+          </div>
+
+          {/* Auto-detect Scripture References */}
+          <div className="flex items-center justify-between gap-3 px-1">
+            <div>
+              <p className="text-sm font-bold">Auto-Detect Scripture References</p>
+              <p className="text-xs text-muted-foreground">
+                Turn typed references like &ldquo;John 3:16&rdquo; into clickable pills
+              </p>
+            </div>
+            <button
+              onClick={() => onUpdate({ autoDetectRefs: !settings.autoDetectRefs })}
+              className={cn(
+                'w-12 h-7 rounded-full transition-colors relative shrink-0',
+                settings.autoDetectRefs ? 'bg-secondary dark:bg-primary' : 'bg-border'
+              )}
+              aria-label="Toggle auto-detect scripture references"
+            >
+              <span
+                className={cn(
+                  'block w-5 h-5 rounded-full bg-white shadow absolute top-1 transition-transform',
+                  settings.autoDetectRefs ? 'translate-x-6' : 'translate-x-1'
+                )}
+              />
+            </button>
+          </div>
+
+          {/* Android Home Screen Widget Preview */}
+          <div className="space-y-3 pt-2 border-t border-border/60">
+            <div className="flex items-center gap-2">
+              <Smartphone className="w-4 h-4 text-secondary dark:text-primary" />
+              <h3 className="text-xs font-extrabold uppercase tracking-wider">
+                Home Screen Widgets (Android)
+              </h3>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Add ScribePad to your Android home screen for one-tap sermon notes. Native widget layouts are included in <code className="px-1 py-0.5 rounded bg-surface-low">android/</code>.
+            </p>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* 2x2 Quick Note Widget Preview */}
+              <div
+                onClick={() => onUpdate({ widgetStyle: 'quick' })}
+                className={cn(
+                  'rounded-2xl p-4 bg-[#191c1c] text-white cursor-pointer border-2 transition-all space-y-3',
+                  settings.widgetStyle === 'quick' ? 'border-[#c1d42f]' : 'border-transparent opacity-85 hover:opacity-100'
+                )}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-bold uppercase tracking-widest text-[#c1d42f]">
+                    2×2 Quick Note
+                  </span>
+                  <PenLine className="w-4 h-4 text-[#c1d42f]" />
+                </div>
+                <p className="text-sm font-bold leading-snug">Tap to capture a scripture note</p>
+              </div>
+
+              {/* 4x2 Recent Sermon Widget Preview */}
+              <div
+                onClick={() => onUpdate({ widgetStyle: 'recent' })}
+                className={cn(
+                  'rounded-2xl p-4 bg-[#f3f4f3] text-[#191c1c] cursor-pointer border-2 transition-all space-y-2',
+                  settings.widgetStyle === 'recent' ? 'border-[#29695b]' : 'border-transparent opacity-85 hover:opacity-100'
+                )}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-bold uppercase tracking-widest text-[#29695b]">
+                    4×2 Recent Sermon
+                  </span>
+                  <BookOpen className="w-4 h-4 text-[#29695b]" />
+                </div>
+                <p className="text-xs font-bold truncate">
+                  {latestNote?.title || 'Start your first sermon'}
+                </p>
+                <p className="text-[11px] text-zinc-600 truncate">
+                  {latestNote?.anchors[0]
+                    ? `${latestNote.anchors[0].reference} (${latestNote.anchors[0].version})`
+                    : 'Tap to open split-screen Bible'}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Export / Backup */}
+          <div className="pt-2 border-t border-border/60 flex items-center justify-between">
+            <div>
+              <p className="text-sm font-bold">Backup Your Notes</p>
+              <p className="text-xs text-muted-foreground">Export all {notes.length} notes &amp; linked passages as JSON</p>
+            </div>
+            <button
+              onClick={() => exportNotesAsJSON(notes)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-surface-low hover:bg-surface-mid text-xs font-bold transition-colors"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,148 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 60 14% 98%;         /* #f9f9f8 warm bone-white */
+    --foreground: 180 6% 10%;         /* #191c1c deep charcoal */
+    --muted: 120 4% 95%;              /* #f3f4f3 */
+    --muted-foreground: 180 6% 42%;
+    --card: 0 0% 100%;                /* #ffffff */
+    --card-foreground: 180 6% 10%;
+    --border: 120 4% 89%;
+    --input: 120 4% 89%;
+    --primary: 67 65% 47%;            /* #b8cb28 editorial lime */
+    --primary-foreground: 67 100% 14%;
+    --secondary: 167 44% 28%;         /* #29695b deep teal */
+    --secondary-foreground: 160 50% 92%;
+    --accent: 67 65% 51%;             /* #c1d42f */
+    --accent-foreground: 67 100% 15%;
+    --destructive: 0 78% 55%;
+    --destructive-foreground: 0 0% 98%;
+    --ring: 67 65% 51%;
+    --surface-container-low: 120 4% 95%;
+    --surface-container: 120 4% 92%;
+    --surface-container-high: 120 4% 88%;
+    --radius: 0.75rem;
+  }
+
+  .sepia {
+    --background: 40 60% 93%;         /* #f8f0df warm parchment */
+    --foreground: 28 48% 16%;         /* #3d2814 deep sepia ink */
+    --muted: 38 45% 88%;
+    --muted-foreground: 28 28% 38%;
+    --card: 41 68% 96%;               /* #fdf7ea */
+    --card-foreground: 28 48% 16%;
+    --border: 36 30% 80%;
+    --input: 36 30% 80%;
+    --primary: 34 80% 38%;            /* warm amber ink */
+    --primary-foreground: 40 100% 97%;
+    --secondary: 28 45% 28%;
+    --secondary-foreground: 40 60% 94%;
+    --accent: 36 72% 48%;
+    --accent-foreground: 40 100% 97%;
+    --destructive: 0 70% 45%;
+    --destructive-foreground: 0 0% 98%;
+    --ring: 34 80% 38%;
+    --surface-container-low: 39 50% 90%;
+    --surface-container: 38 42% 86%;
+    --surface-container-high: 37 36% 81%;
+  }
+
+  .dark {
+    --background: 180 7% 9%;          /* #151818 deep charcoal */
+    --foreground: 60 14% 94%;         /* #f2f2ef warm off-white */
+    --muted: 180 6% 14%;
+    --muted-foreground: 180 6% 62%;
+    --card: 180 6% 12%;
+    --card-foreground: 60 14% 94%;
+    --border: 180 6% 19%;
+    --input: 180 6% 19%;
+    --primary: 67 65% 51%;            /* #c1d42f */
+    --primary-foreground: 67 100% 13%;
+    --secondary: 167 34% 34%;
+    --secondary-foreground: 160 50% 92%;
+    --accent: 67 65% 51%;
+    --accent-foreground: 67 100% 13%;
+    --destructive: 0 65% 50%;
+    --destructive-foreground: 0 0% 98%;
+    --ring: 67 65% 51%;
+    --surface-container-low: 180 6% 11%;
+    --surface-container: 180 6% 14%;
+    --surface-container-high: 180 6% 18%;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    font-feature-settings: "rlig" 1, "calt" 1;
+  }
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: hsl(var(--border));
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: hsl(var(--muted-foreground) / 0.45);
+}
+
+/* Pulse highlight when jumping to a verse from a note */
+@keyframes verse-flash {
+  0% {
+    background-color: hsl(var(--primary) / 0.42);
+    box-shadow: 0 0 0 3px hsl(var(--primary) / 0.28);
+  }
+  100% {
+    background-color: hsl(var(--primary) / 0.14);
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.verse-flash {
+  animation: verse-flash 1.6s ease-out forwards;
+}
+
+/* Scripture reference inline pill */
+.scribepad-ref-pill {
+  @apply inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold cursor-pointer transition-all;
+  background-color: hsl(var(--secondary) / 0.12);
+  color: hsl(var(--secondary));
+}
+.dark .scribepad-ref-pill {
+  background-color: hsl(var(--primary) / 0.16);
+  color: hsl(var(--primary));
+}
+.scribepad-ref-pill:hover {
+  background-color: hsl(var(--secondary) / 0.22);
+}
+.dark .scribepad-ref-pill:hover {
+  background-color: hsl(var(--primary) / 0.28);
+}
+
+/* Signature subtle gradient button */
+.btn-lime-gradient {
+  background: linear-gradient(135deg, #daee48 0%, #c1d42f 100%);
+  color: #343b00;
+}
+.btn-lime-gradient:hover {
+  filter: brightness(0.96);
+}
