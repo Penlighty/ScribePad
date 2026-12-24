@@ -17,15 +17,38 @@ export const BIBLE_TRANSLATIONS: BibleTranslation[] = [
   { id: 'KJV', label: 'KJV', title: 'King James Version' },
   { id: 'ESV', label: 'ESV', title: 'English Standard Version' },
   { id: 'NLT', label: 'NLT', title: 'New Living Translation' },
+  { id: 'CSB17', label: 'CSB', title: 'Christian Standard Bible' },
+  { id: 'BSB', label: 'BSB', title: 'Berean Standard Bible' },
   { id: 'NASB', label: 'NASB', title: 'New American Standard Bible' },
+  { id: 'LSB', label: 'LSB', title: 'Legacy Standard Bible' },
   { id: 'AMP', label: 'AMP', title: 'Amplified Bible' },
+  { id: 'MSG', label: 'MSG', title: 'The Message' },
+  { id: 'MEV', label: 'MEV', title: 'Modern English Version' },
+  { id: 'NET', label: 'NET', title: 'New English Translation' },
+  { id: 'GNT', label: 'GNT', title: 'Good News Translation' },
+  { id: 'CEVD', label: 'CEV', title: 'Contemporary English Version' },
+  { id: 'CEB', label: 'CEB', title: 'Common English Bible' },
+  { id: 'ERV', label: 'ERV', title: 'Easy-to-Read Version' },
+  { id: 'NLV', label: 'NLV', title: 'New Life Version' },
+  { id: 'ISV', label: 'ISV', title: 'International Standard Version' },
+  { id: 'NRSVCE', label: 'NRSV', title: 'New Revised Standard Version' },
+  { id: 'RSV', label: 'RSV', title: 'Revised Standard Version' },
   { id: 'WEB', label: 'WEB', title: 'World English Bible' },
   { id: 'ASV', label: 'ASV', title: 'American Standard Version' },
-  { id: 'GNT', label: 'GNT', title: 'Good News Translation' },
-  { id: 'NET', label: 'NET', title: 'New English Translation' },
-  { id: 'RSV', label: 'RSV', title: 'Revised Standard Version' },
+  { id: 'LSV', label: 'LSV', title: 'Literal Standard Version' },
   { id: 'YLT', label: 'YLT', title: "Young's Literal Translation" },
+  { id: 'CJB', label: 'CJB', title: 'Complete Jewish Bible' },
+  { id: 'TLV', label: 'TLV', title: 'Tree of Life Version' },
+  { id: 'NABRE', label: 'NABRE', title: 'New American Bible (Revised)' },
+  { id: 'NJB1985', label: 'NJB', title: 'New Jerusalem Bible' },
+  { id: 'DRB', label: 'DRB', title: 'Douay-Rheims Bible' },
+  { id: 'GNV', label: 'GNV', title: 'Geneva Bible (1599)' },
 ];
+
+export function getTranslationLabel(id: string): string {
+  const upper = id.toUpperCase();
+  return BIBLE_TRANSLATIONS.find((t) => t.id.toUpperCase() === upper)?.label || upper;
+}
 
 export interface BibleBookMeta {
   id: number;
@@ -203,6 +226,8 @@ function cleanVerseText(raw: string): string {
   return raw
     .replace(/<S>\d+<\/S>/gi, '')
     .replace(/<[^>]+>/g, '')
+    .replace(/[\u24D0-\u24E9]/g, '') // remove circled letters like ⓒ ⓓ from CSB
+    .replace(/\[(?:\d{1,3}|[A-Z]{1,3})\]/g, '') // remove footnote markers like [5], [AA]
     .replace(/\s{2,}/g, ' ')
     .trim();
 }

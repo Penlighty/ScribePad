@@ -5,6 +5,7 @@ import {
   LayoutList,
   Plus,
   Search,
+  Sparkles,
   Tag,
   X,
 } from 'lucide-react';
@@ -28,6 +29,9 @@ interface NotesPageProps {
   notes: SermonNote[];
   viewMode?: HomeViewMode;
   customTags?: string[];
+  pendingAnchorLabel?: string | null;
+  pendingAnchorMode?: 'quote' | 'annotate';
+  onCancelPicker?: () => void;
   onChangeViewMode: (mode: HomeViewMode) => void;
   onAddCustomTag: (tag: string) => void;
   onCreateNote: (initialTag?: string) => void;
@@ -50,17 +54,47 @@ function getNoteSize(note: SermonNote): number {
   return (note.body || '').length + (note.title || '').length + note.anchors.length * 120;
 }
 
-function getPreviewSnippet(note: SermonNote): string {
+function getPreviewSnippet(note: SermonNote, query: string): string {
   const plain = (note.body || '').replace(/\s+/g, ' ').trim();
+  const q = query.trim().toLowerCase();
+  if (q && plain) {
+    const idx = plain.toLowerCase().indexOf(q);
+    if (idx >= 0) {
+      const start = Math.max(0, idx - 32);
+      const end = Math.min(plain.length, idx + q.length + 72);
+      return `${start > 0 ? '…' : ''}${plain.slice(start, end)}${end < plain.length ? '…' : ''}`;
+    }
+  }
   if (plain) return plain;
   if (note.anchors.length > 0) return `${note.anchors[0].reference}: ${note.anchors[0].textSnapshot}`;
   return 'Tap to start writing…';
+}
+
+function HighlightMatch({ text, query }: { text: string; query: string }) {
+  const q = query.trim();
+  if (!q) return <>{text}</>;
+  const lowerText = text.toLowerCase();
+  const lowerQ = q.toLowerCase();
+  const idx = lowerText.indexOf(lowerQ);
+  if (idx === -1) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, idx)}
+      <mark className="bg-primary/40 text-foreground rounded px-0.5 not-italic font-semibold">
+        {text.slice(idx, idx + q.length)}
+      </mark>
+      {text.slice(idx + q.length)}
+    </>
+  );
 }
 
 export function NotesPage({
   notes,
   viewMode = 'grid',
   customTags = [],
+  pendingAnchorLabel = null,
+  pendingAnchorMode = 'annotate',
+  onCancelPicker,
   onChangeViewMode,
   onAddCustomTag,
   onCreateNote,
@@ -75,6 +109,8 @@ export function NotesPage({
   const [selectedTag, setSelectedTag] = useState<string>('ALL');
   const [showTagInput, setShowTagInput] = useState(false);
   const [newTagName, setNewTagName] = useState('');
+
+  const isPickerMode = Boolean(pendingAnchorLabel);
 
   // Merge preset tags, user-created custom tags, and any tags already used on notes
   const allTags = useMemo(() => {
@@ -93,6 +129,31 @@ export function NotesPage({
     notes.forEach((n) => (n.tags || []).forEach(add));
     return list;
   }, [customTags, notes]);
+
+  // Intelligent live search suggestions (tags, speakers, scripture references) as user types
+  const smartSuggestions = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    const items: { label: string; kind: string; value: string }[] = [];
+    const seen = new Set<string>();
+    const push = (label: string, kind: string, value: string) => {
+      const key = `${kind}:${value.toLowerCase()}`;
+      if (seen.has(key) || value.toLowerCase() === q) return;
+      seen.add(key);
+      items.push({ label, kind, value });
+    };
+
+    allTags.forEach((t) => {
+      if (t.toLowerCase().includes(q)) push(t, 'tag', t);
+    });
+    notes.forEach((n) => {
+      if (n.speaker && n.speaker.toLowerCase().includes(q)) push(n.speaker, 'speaker', n.speaker);
+      n.anchors.forEach((a) => {
+        if (a.reference.toLowerCase().includes(q)) push(a.reference, 'verse', a.reference);
+      });
+    });
+    return items.slice(0, 6);
+  }, [query, allTags, notes]);
 
   const handleCreateCustomTag = (e: React.FormEvent) => {
     e.preventDefault();
@@ -116,13 +177,17 @@ export function NotesPage({
         (n.title || '').toLowerCase().includes(q) ||
         (n.body || '').toLowerCase().includes(q) ||
         (n.speaker || '').toLowerCase().includes(q) ||
+        (n.series || '').toLowerCase().includes(q) ||
         (n.tags || []).some((t) => t.toLowerCase().includes(q)) ||
-        n.anchors.some((a) => a.reference.toLowerCase().includes(q))
+        n.anchors.some(
+          (a) =>
+            a.reference.toLowerCase().includes(q) ||
+            (a.textSnapshot || '').toLowerCase().includes(q)
+        )
       );
     });
 
     return [...filtered].sort((a, b) => {
-      // Pinned notes gently stay on top when sorting by modified
       if (sortBy === 'modified' && Boolean(a.pinned) !== Boolean(b.pinned)) {
         return a.pinned ? -1 : 1;
       }
@@ -145,13 +210,38 @@ export function NotesPage({
   return (
     <div className="min-h-full bg-background flex flex-col">
       <main className="w-full max-w-xl mx-auto px-5 pt-7 pb-28 space-y-5 flex-1">
+        {/* Picker Banner when quoting/annotating a Bible verse with no active note */}
+        {isPickerMode && (
+          <div className="rounded-2xl bg-primary/18 border border-primary/45 px-4 py-3.5 flex items-center justify-between gap-3 sheet-enter">
+            <div className="min-w-0">
+              <p className="text-xs font-extrabold text-foreground">
+                Select a note to {pendingAnchorMode === 'quote' ? 'quote' : 'annotate'}
+              </p>
+              <p className="text-[11px] text-muted-foreground truncate mt-0.5">
+                {pendingAnchorLabel}
+              </p>
+            </div>
+            {onCancelPicker && (
+              <button
+                onClick={onCancelPicker}
+                className="px-3 py-1.5 rounded-full bg-card border border-border/60 text-xs font-bold shrink-0 hover:bg-surface-low transition-colors"
+              >
+                Cancel
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Header */}
         <header className="flex items-center justify-between gap-3">
           <div>
-            <h1 className="text-[26px] font-extrabold tracking-tight leading-tight">Notes</h1>
+            <h1 className="text-[26px] font-extrabold tracking-tight leading-tight">
+              {isPickerMode ? 'Choose Note' : 'Notes'}
+            </h1>
             <p className="text-xs text-muted-foreground mt-0.5">
-              {filteredAndSorted.length} {filteredAndSorted.length === 1 ? 'note' : 'notes'}
-              {selectedTag !== 'ALL' ? ` · ${selectedTag}` : ''}
+              {query.trim()
+                ? `${filteredAndSorted.length} match${filteredAndSorted.length === 1 ? '' : 'es'} for "${query.trim()}"`
+                : `${filteredAndSorted.length} ${filteredAndSorted.length === 1 ? 'note' : 'notes'}${selectedTag !== 'ALL' ? ` · ${selectedTag}` : ''}`}
             </p>
           </div>
 
@@ -160,7 +250,7 @@ export function NotesPage({
               onClick={() => setShowSearch((v) => !v)}
               className={cn(
                 'w-9 h-9 rounded-full flex items-center justify-center transition-colors',
-                showSearch
+                showSearch || query
                   ? 'bg-secondary text-secondary-foreground'
                   : 'bg-card border border-border/60 text-foreground hover:bg-surface-low'
               )}
@@ -172,18 +262,54 @@ export function NotesPage({
           </div>
         </header>
 
-        {/* Collapsible Search */}
-        {showSearch && (
-          <div className="relative">
-            <Search className="w-4 h-4 text-muted-foreground absolute left-4 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search titles, text, tags, or verses…"
-              autoFocus
-              className="w-full pl-11 pr-4 py-2.5 rounded-2xl bg-card border border-border/60 shadow-sm text-sm outline-none focus:ring-2 focus:ring-primary/50"
-            />
+        {/* Intelligent Live Search with Auto-Suggestions as you type */}
+        {(showSearch || query) && (
+          <div className="space-y-2">
+            <div className="relative">
+              <Search className="w-4 h-4 text-muted-foreground absolute left-4 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Type any word, tag, speaker, or verse…"
+                autoFocus={showSearch}
+                className="w-full pl-11 pr-9 py-2.5 rounded-2xl bg-card border border-border/60 shadow-sm text-sm outline-none focus:ring-2 focus:ring-primary/50"
+              />
+              {query && (
+                <button
+                  onClick={() => setQuery('')}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full hover:bg-surface-low text-muted-foreground"
+                  aria-label="Clear search"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {smartSuggestions.length > 0 && (
+              <div className="flex items-center gap-1.5 overflow-x-auto hide-scrollbar py-0.5">
+                <Sparkles className="w-3 h-3 text-amber-500 shrink-0 mr-0.5" />
+                {smartSuggestions.map((s) => (
+                  <button
+                    key={`${s.kind}-${s.value}`}
+                    onClick={() => {
+                      if (s.kind === 'tag') {
+                        setSelectedTag(s.value);
+                        setQuery('');
+                      } else {
+                        setQuery(s.value);
+                      }
+                    }}
+                    className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-card border border-border/60 hover:border-primary/60 text-[11px] font-semibold transition-colors"
+                  >
+                    <span>{s.label}</span>
+                    <span className="text-[9px] uppercase tracking-wider text-muted-foreground">
+                      {s.kind}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -312,28 +438,33 @@ export function NotesPage({
             {/* First card: Create New Note */}
             <button
               onClick={() => onCreateNote(selectedTag !== 'ALL' ? selectedTag : undefined)}
-              className="min-h-[156px] rounded-2xl border-2 border-dashed border-primary/55 bg-primary/10 hover:bg-primary/15 p-4 flex flex-col items-center justify-center gap-2 text-center transition-all active:scale-[0.98]"
+              className="min-h-[160px] rounded-2xl border-2 border-dashed border-primary/55 bg-primary/10 hover:bg-primary/15 p-4 flex flex-col items-center justify-center gap-2 text-center transition-all active:scale-[0.98]"
             >
               <span className="w-10 h-10 rounded-full bg-primary text-primary-foreground flex items-center justify-center shadow-sm">
                 <Plus className="w-5 h-5 stroke-[2.5]" />
               </span>
-              <span className="text-sm font-bold text-foreground">New Note</span>
-              {selectedTag !== 'ALL' && (
-                <span className="text-[10px] font-semibold text-muted-foreground">
-                  Tagged as {selectedTag}
-                </span>
-              )}
+              <span className="text-sm font-bold text-foreground">
+                {isPickerMode ? 'New Note' : 'New Note'}
+              </span>
+              <span className="text-[10px] font-semibold text-muted-foreground">
+                {isPickerMode
+                  ? 'Add verse to new note'
+                  : selectedTag !== 'ALL'
+                    ? `Tagged as ${selectedTag}`
+                    : 'Start writing'}
+              </span>
             </button>
 
             {filteredAndSorted.map((note, idx) => {
               const tintKey = PASTEL_ICON_COLORS[idx % PASTEL_ICON_COLORS.length];
               const tint = HIGHLIGHT_COLORS[tintKey];
               const firstTag = note.tags?.[0];
+              const snippet = getPreviewSnippet(note, query);
               return (
                 <button
                   key={note.id}
                   onClick={() => onOpenNote(note.id)}
-                  className="min-h-[156px] rounded-2xl bg-card border border-border/60 shadow-[0_4px_14px_rgba(40,35,31,0.04)] hover:border-primary/60 p-3.5 flex flex-col justify-between text-left transition-all active:scale-[0.98]"
+                  className="min-h-[160px] rounded-2xl bg-card border border-border/60 shadow-[0_4px_14px_rgba(40,35,31,0.04)] hover:border-primary/60 p-4 flex flex-col justify-between text-left transition-all active:scale-[0.98]"
                 >
                   <div className="space-y-2 w-full">
                     <div className="flex items-center justify-between gap-1.5">
@@ -356,11 +487,11 @@ export function NotesPage({
                     </div>
 
                     <h3 className="text-[13px] font-bold leading-snug line-clamp-2">
-                      {note.title || 'Untitled Note'}
+                      <HighlightMatch text={note.title || 'Untitled Note'} query={query} />
                     </h3>
 
                     <p className="text-[11px] leading-relaxed text-muted-foreground line-clamp-2">
-                      {getPreviewSnippet(note)}
+                      <HighlightMatch text={snippet} query={query} />
                     </p>
                   </div>
 
@@ -373,21 +504,24 @@ export function NotesPage({
             })}
           </div>
         ) : (
-          <div className="space-y-2.5">
+          /* List View with extra breathable card padding */
+          <div className="space-y-3">
             {/* First card: Create New Note */}
             <button
               onClick={() => onCreateNote(selectedTag !== 'ALL' ? selectedTag : undefined)}
-              className="w-full rounded-2xl border-2 border-dashed border-primary/55 bg-primary/10 hover:bg-primary/15 px-4 py-3.5 flex items-center gap-3 text-left transition-all active:scale-[0.99]"
+              className="w-full rounded-2xl border-2 border-dashed border-primary/55 bg-primary/10 hover:bg-primary/15 px-5 py-4 flex items-center gap-3.5 text-left transition-all active:scale-[0.99]"
             >
               <span className="w-9 h-9 rounded-full bg-primary text-primary-foreground flex items-center justify-center shrink-0">
                 <Plus className="w-4 h-4 stroke-[2.5]" />
               </span>
               <div className="min-w-0">
                 <p className="text-sm font-bold text-foreground">Create a new note</p>
-                <p className="text-[11px] text-muted-foreground">
-                  {selectedTag !== 'ALL'
-                    ? `Starts with tag "${selectedTag}"`
-                    : 'Write freely or link scriptures'}
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  {isPickerMode
+                    ? `Add ${pendingAnchorLabel} to a brand new note`
+                    : selectedTag !== 'ALL'
+                      ? `Starts with tag "${selectedTag}"`
+                      : 'Write freely or link scriptures'}
                 </p>
               </div>
             </button>
@@ -395,17 +529,18 @@ export function NotesPage({
             {filteredAndSorted.map((note, idx) => {
               const tintKey = PASTEL_ICON_COLORS[idx % PASTEL_ICON_COLORS.length];
               const tint = HIGHLIGHT_COLORS[tintKey];
+              const snippet = getPreviewSnippet(note, query);
               return (
                 <button
                   key={note.id}
                   onClick={() => onOpenNote(note.id)}
-                  className="w-full rounded-2xl bg-card border border-border/60 shadow-[0_4px_14px_rgba(40,35,31,0.04)] hover:border-primary/60 p-3.5 flex flex-col gap-1.5 text-left transition-all active:scale-[0.99]"
+                  className="w-full rounded-2xl bg-card border border-border/60 shadow-[0_4px_14px_rgba(40,35,31,0.04)] hover:border-primary/60 p-4 sm:p-5 flex flex-col gap-2.5 text-left transition-all active:scale-[0.99]"
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
                       <span className={cn('w-2 h-2 rounded-full shrink-0', tint.dot)} />
                       <h3 className="text-sm font-bold truncate">
-                        {note.title || 'Untitled Note'}
+                        <HighlightMatch text={note.title || 'Untitled Note'} query={query} />
                       </h3>
                     </div>
                     <span className="text-[10px] font-semibold text-muted-foreground shrink-0">
@@ -413,16 +548,16 @@ export function NotesPage({
                     </span>
                   </div>
 
-                  <p className="text-xs text-muted-foreground line-clamp-2 pl-4">
-                    {getPreviewSnippet(note)}
+                  <p className="text-xs leading-relaxed text-muted-foreground line-clamp-2 pl-[18px]">
+                    <HighlightMatch text={snippet} query={query} />
                   </p>
 
-                  <div className="flex items-center justify-between gap-2 pl-4 pt-0.5">
-                    <div className="flex items-center gap-1 flex-wrap min-w-0">
+                  <div className="flex items-center justify-between gap-2 pl-[18px] pt-1">
+                    <div className="flex items-center gap-1.5 flex-wrap min-w-0">
                       {(note.tags || []).slice(0, 3).map((t) => (
                         <span
                           key={t}
-                          className="px-2 py-0.5 rounded-full bg-surface-low text-[10px] font-semibold text-foreground/80"
+                          className="px-2.5 py-0.5 rounded-full bg-surface-low text-[10px] font-semibold text-foreground/80"
                         >
                           {t}
                         </span>
@@ -435,6 +570,15 @@ export function NotesPage({
                 </button>
               );
             })}
+          </div>
+        )}
+
+        {filteredAndSorted.length === 0 && query.trim() && (
+          <div className="rounded-2xl bg-card border border-border/50 p-6 text-center space-y-1.5">
+            <p className="text-sm font-bold">No matching notes</p>
+            <p className="text-xs text-muted-foreground">
+              Try another keyword or clear your tag filter.
+            </p>
           </div>
         )}
       </main>

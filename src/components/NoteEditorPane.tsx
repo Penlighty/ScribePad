@@ -11,6 +11,7 @@ import {
   Italic,
   List,
   ListOrdered,
+  MoreVertical,
   Pin,
   Plus,
   Quote,
@@ -165,6 +166,8 @@ export function NoteEditorPane({
   const [showHighlights, setShowHighlights] = useState(false);
   const [showTagPicker, setShowTagPicker] = useState(false);
   const [newTagDraft, setNewTagDraft] = useState('');
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
+  const [showVersesList, setShowVersesList] = useState(false);
 
   const availableTags = useMemo(() => {
     const seen = new Set<string>();
@@ -444,26 +447,67 @@ export function NoteEditorPane({
             <span>{isBibleOpen ? 'Bible' : 'Open Bible'}</span>
           </button>
 
-          <button
-            onClick={() => updateField('pinned', !note.pinned)}
-            className={cn(
-              'p-2 rounded-full transition-colors',
-              note.pinned ? 'bg-primary/25 text-foreground' : 'hover:bg-surface-low text-muted-foreground'
-            )}
-            title={note.pinned ? 'Unpin note' : 'Pin note'}
-          >
-            <Pin className={cn('w-4 h-4', note.pinned && 'fill-current')} />
-          </button>
+          <div className="relative">
+            <button
+              onClick={() => setShowMoreMenu((v) => !v)}
+              className={cn(
+                'p-2 rounded-full transition-colors',
+                showMoreMenu ? 'bg-surface-mid text-foreground' : 'hover:bg-surface-low text-muted-foreground hover:text-foreground'
+              )}
+              title="More options"
+              aria-label="More note options"
+            >
+              <MoreVertical className="w-4 h-4" />
+            </button>
 
-          <button
-            onClick={() => {
-              if (window.confirm('Delete this note?')) onDeleteNote(note.id);
-            }}
-            className="p-2 rounded-full hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-colors"
-            title="Delete note"
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
+            {showMoreMenu && (
+              <>
+                <div
+                  className="fixed inset-0 z-30"
+                  onClick={() => setShowMoreMenu(false)}
+                />
+                <div className="absolute right-0 top-10 z-40 w-48 rounded-2xl bg-card border border-border/80 shadow-[0_14px_34px_rgba(40,35,31,0.16)] p-1.5 space-y-0.5 sheet-enter">
+                  <button
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      setShowVersesList(true);
+                    }}
+                    className="w-full px-3 py-2.5 rounded-xl hover:bg-surface-low flex items-center justify-between gap-2 text-xs font-semibold text-foreground transition-colors"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <BibleIcon className="w-3.5 h-3.5" />
+                      List Verses
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded-full bg-surface-low text-[10px] font-bold text-muted-foreground">
+                      {note.anchors.length}
+                    </span>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      updateField('pinned', !note.pinned);
+                    }}
+                    className="w-full px-3 py-2.5 rounded-xl hover:bg-surface-low flex items-center gap-2 text-xs font-semibold text-foreground transition-colors"
+                  >
+                    <Pin className={cn('w-3.5 h-3.5', note.pinned && 'fill-current')} />
+                    <span>{note.pinned ? 'Unpin note' : 'Pin note'}</span>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      if (window.confirm('Delete this note?')) onDeleteNote(note.id);
+                    }}
+                    className="w-full px-3 py-2.5 rounded-xl hover:bg-destructive/10 flex items-center gap-2 text-xs font-semibold text-destructive transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Delete note</span>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
         </div>
       </header>
 
@@ -773,6 +817,82 @@ export function NoteEditorPane({
           </div>
         )}
       </div>
+
+      {/* List Verses Sheet (visual run-through of every quoted/annotated scripture in this note) */}
+      {showVersesList && (
+        <div
+          className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setShowVersesList(false)}
+        >
+          <div
+            className="w-full sm:max-w-md max-h-[75vh] rounded-t-[28px] sm:rounded-[28px] bg-card border border-border/70 shadow-2xl flex flex-col overflow-hidden sheet-enter"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-border/50 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-extrabold tracking-tight">
+                  Verses in This Note
+                </h3>
+                <p className="text-[11px] text-muted-foreground">
+                  {note.anchors.length} linked {note.anchors.length === 1 ? 'passage' : 'passages'}
+                </p>
+              </div>
+              <button
+                onClick={() => setShowVersesList(false)}
+                className="p-2 rounded-full hover:bg-surface-low text-muted-foreground"
+                aria-label="Close verses list"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+              {note.anchors.length === 0 ? (
+                <div className="py-10 text-center space-y-1.5">
+                  <p className="text-sm font-bold">No verses linked yet</p>
+                  <p className="text-xs text-muted-foreground">
+                    Open the Bible and tap Quote or Annotate on any verse.
+                  </p>
+                </div>
+              ) : (
+                note.anchors.map((a) => {
+                  const colorMeta = HIGHLIGHT_COLORS[a.color];
+                  return (
+                    <button
+                      key={a.id}
+                      onClick={() => {
+                        setShowVersesList(false);
+                        onJumpToScripture({
+                          bookId: a.bookId,
+                          chapter: a.chapter,
+                          verses: a.verses,
+                          version: a.version,
+                        });
+                      }}
+                      className="w-full text-left rounded-2xl bg-surface-low/65 hover:bg-surface-mid p-4 space-y-1.5 transition-colors"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-2 text-xs font-extrabold">
+                          <span className={cn('w-2 h-2 rounded-full shrink-0', colorMeta.dot)} />
+                          {a.reference}
+                        </span>
+                        <span className="text-[10px] font-bold text-muted-foreground">
+                          {a.version}
+                        </span>
+                      </div>
+                      {a.textSnapshot && (
+                        <p className="text-xs font-serif text-foreground/85 leading-relaxed line-clamp-3">
+                          &ldquo;{a.textSnapshot}&rdquo;
+                        </p>
+                      )}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
