@@ -14,14 +14,19 @@ import {
   searchOfflineTranslation,
 } from './offline-bible';
 
-const CACHE_PREFIX = 'scribepad_bible_v3_';
+const CACHE_PREFIX = 'scribepad_bible_v4_';
 
-// One-time cleanup of stale v1/v2 chapter caches
+// One-time cleanup of stale v1/v2/v3 chapter caches
 try {
   const keysToDelete: string[] = [];
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
-    if (k && (k.startsWith('scribepad_bible_v1_') || k.startsWith('scribepad_bible_v2_'))) {
+    if (
+      k &&
+      (k.startsWith('scribepad_bible_v1_') ||
+        k.startsWith('scribepad_bible_v2_') ||
+        k.startsWith('scribepad_bible_v3_'))
+    ) {
       keysToDelete.push(k);
     }
   }

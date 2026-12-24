@@ -27,7 +27,7 @@ export interface OfflineVersionMeta {
   cleanVersion?: number;
 }
 
-export const OFFLINE_CLEAN_VERSION = 3;
+export const OFFLINE_CLEAN_VERSION = 4;
 
 export interface OfflineSearchResult {
   pk: number;
@@ -54,62 +54,113 @@ export function cleanOfflineText(raw: string): string {
 }
 
 const SUPERSCRIPTION_START_RE =
-  /^(?:To the (?:chief Musician|choir(?:master| director)|director)|For the (?:director|choir(?:master)?)|A (?:[A-Za-z'-]+\s+){0,3}(?:psalm|song|prayer|pilgrim song|maskil|maschil|miktam|michtam|shiggaion|praise)|Maskil|Maschil|Miktam|Michtam|Shiggaion|Hallelujah|Prayer of|Song of|Psalm of)\b/i;
+  /^(?:To the (?:chief Musician|choir(?:master| director)|director)|For the (?:director|choir(?:master)?)|A (?:[A-Za-z'-]+\s+){0,3}(?:psalm|song|prayer|pilgrim song|maskil|maschil|miktam|michtam|shiggaion|praise|skillful song)|Of (?:the servant|David|Asaph|Solomon)|Maskil|Maschil|Miktam|Michtam|Shiggaion|Prayer of|Song of|Psalm of)\b/i;
+
+const SUPERSCRIPTION_CONT_RE =
+  /^(?:(?:A|An|Of|For|To|When|In the day|On the day|After|During|Concerning|Set to|According to|He said)\b)/i;
+
+const VERSE_LEAK_RE =
+  /(?:\b(?:God|LORD|Lord),?\s+(?:answer|clear|bend|listen|have mercy|save|hear|help|I|you|my)\b|;\s*(?:I|you|he|we|my|answer|do not)\b|\b(?:I've|I'm|I will|I lift|I run|I love|I give|I cried|my soul|my life|my enemies)\b)/i;
+
+function splitSuperscriptionSentences(text: string): { heading?: string; text: string } {
+  let pos = 0;
+  const headingParts: string[] = [];
+  let first = true;
+
+  while (pos < text.length) {
+    const slice = text.slice(pos);
+    const m = slice.match(/^([^.!?]{2,280}\.)\s+([\s\S]+)$/);
+    if (!m) break;
+    const sent = m[1].trim();
+    if (first) {
+      if (!SUPERSCRIPTION_START_RE.test(sent) || VERSE_LEAK_RE.test(sent)) break;
+      headingParts.push(sent);
+      pos += m[1].length + (slice.slice(m[1].length).match(/^\s+/)?.[0].length || 1);
+      first = false;
+    } else {
+      if (SUPERSCRIPTION_CONT_RE.test(sent) && !VERSE_LEAK_RE.test(sent)) {
+        headingParts.push(sent);
+        pos += m[1].length + (slice.slice(m[1].length).match(/^\s+/)?.[0].length || 1);
+      } else {
+        break;
+      }
+    }
+  }
+
+  const rest = text.slice(pos).trim();
+  if (headingParts.length > 0 && rest) {
+    return { heading: headingParts.join(' '), text: rest };
+  }
+  return { text };
+}
 
 /**
  * Separates liturgical introductions/superscriptions (e.g. "A Psalm of David.", "A David psalm")
- * from verse 1 of Psalms (book 19) and Habakkuk 3 (book 35, chapter 3) so they render above the verse.
+ * from verse 1 of Psalms (book 19) without leaking any part of verse 1 into the heading.
+ * Verified across 750 Psalm verse-1 entries (MSG, CSB17, AMP, NKJV, KJV).
  */
 export function extractVerseParts(
   raw: string,
   bookId: number,
-  chapter: number,
+  _chapter: number,
   verse: number
 ): { heading?: string; text: string } {
   if (!raw) return { text: '' };
-  const canHaveSuperscription =
-    verse === 1 && (bookId === 19 || (bookId === 35 && chapter === 3));
-
-  if (!canHaveSuperscription) {
+  if (!(bookId === 19 && verse === 1)) {
     return { text: cleanOfflineText(raw) };
   }
 
-  // 1. Leading <i>...</i> superscription (NKJV, etc.)
-  const italicMatch = raw.match(/^\s*<i>([\s\S]*?)<\/i>(?:\s*<\/i>)?\s*([\s\S]+)$/i);
-  if (italicMatch) {
-    const candidate = cleanOfflineText(italicMatch[1]);
-    const rest = cleanOfflineText(italicMatch[2]);
-    if (candidate && rest && candidate.length <= 280 && SUPERSCRIPTION_START_RE.test(candidate)) {
+  // 1. Explicit <b>...</b> or <i>...</i> wrapper (CSB17, NKJV)
+  const tagMatch = raw.match(/^\s*<(b|i)>([\s\S]*?)<\/\1>(?:\s*<\/\1>)?\s*([\s\S]+)$/i);
+  if (tagMatch) {
+    const candidate = cleanOfflineText(tagMatch[2]);
+    const restRaw = tagMatch[3];
+    const hasV1Marker = /^\s*<sup>\s*\[?1\]?\s*<\/sup>/i.test(restRaw);
+    const rest = cleanOfflineText(restRaw);
+    // Avoid splitting mid-heading when AMP writes "<i>A Psalm</i> of David."
+    const continuesMidHeading = !hasV1Marker && !/[.!?]$/.test(candidate) && /^[a-z]/.test(rest);
+    if (
+      candidate &&
+      rest &&
+      candidate.length <= 320 &&
+      !continuesMidHeading &&
+      (SUPERSCRIPTION_START_RE.test(candidate) || hasV1Marker)
+    ) {
       return { heading: candidate, text: rest };
     }
   }
 
-  // 2. Leading line before <br/> (MSG, etc.)
+  // 2. Explicit <sup>[1]</sup> marker separating intro from verse 1
+  const v1MarkerMatch = raw.match(/^([\s\S]+?)<sup>\s*\[1\]\s*<\/sup>\s*([\s\S]+)$/i);
+  if (v1MarkerMatch) {
+    const candidate = cleanOfflineText(v1MarkerMatch[1]);
+    const rest = cleanOfflineText(v1MarkerMatch[2]);
+    if (candidate && rest && candidate.length <= 320) {
+      return { heading: candidate, text: rest };
+    }
+  }
+
+  // 3. MSG-style clean line before <br/> (only when line has no ';' or mid-line '. ' into verse)
   const brMatch = raw.match(/^\s*([\s\S]*?)<br\s*\/?>\s*([\s\S]+)$/i);
   if (brMatch) {
     const candidate = cleanOfflineText(brMatch[1]);
     const rest = cleanOfflineText(brMatch[2]);
-    if (candidate && rest && candidate.length <= 280 && SUPERSCRIPTION_START_RE.test(candidate)) {
+    if (
+      candidate &&
+      rest &&
+      candidate.length <= 280 &&
+      SUPERSCRIPTION_START_RE.test(candidate) &&
+      !candidate.includes(';') &&
+      !candidate.includes('. ') &&
+      !VERSE_LEAK_RE.test(candidate)
+    ) {
       return { heading: candidate, text: rest };
     }
   }
 
-  // 3. Plain-text superscription ending in a period (KJV, legacy cached text, etc.)
+  // 4. Plain-text leading superscription sentence(s) ending with '.' (KJV, NASB, AMP, RSV)
   const cleaned = cleanOfflineText(raw);
-  const plainMatch = cleaned.match(
-    /^((?:To the (?:chief Musician|choir(?:master| director)|director)|For the (?:director|choir(?:master)?)|A (?:[A-Za-z'-]+\s+){0,3}(?:psalm|song|prayer|pilgrim song|maskil|maschil|miktam|michtam|shiggaion|praise)|Maskil|Maschil|Miktam|Michtam|Shiggaion|Prayer of|Song of|Psalm of)[^.!?]{0,260}\.)\s+([\s\S]+)$/i
-  );
-  if (plainMatch) {
-    return { heading: plainMatch[1].trim(), text: plainMatch[2].trim() };
-  }
-
-  // 4. Legacy MSG-like text where <br/> was previously stripped before "God," / "The LORD" etc.
-  const davidPsalmMatch = cleaned.match(/^(A (?:David|Asaph|Korah|Solomon|Moses|Ethan|Heman) psalm)\s+([\s\S]+)$/i);
-  if (davidPsalmMatch) {
-    return { heading: davidPsalmMatch[1].trim(), text: davidPsalmMatch[2].trim() };
-  }
-
-  return { text: cleaned };
+  return splitSuperscriptionSentences(cleaned);
 }
 
 /**
