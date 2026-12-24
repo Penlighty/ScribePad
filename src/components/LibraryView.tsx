@@ -8,7 +8,6 @@ import {
   Loader2,
   Plus,
   Search,
-  Sparkles,
   User,
   X,
 } from 'lucide-react';
@@ -29,6 +28,7 @@ import {
 import { cn, formatRelativeDate } from '@/lib/utils';
 import {
   BibleIcon,
+  DailyThoughtIcon,
   HomeIcon,
   NoteIcon,
   SettingsIcon,
@@ -47,6 +47,7 @@ interface LibraryViewProps {
   onOpenNotes: () => void;
   onOpenProfile: () => void;
   onOpenSettings: () => void;
+  onSubmitSearch: (query: string) => void;
 }
 
 const PASTEL_ICON_COLORS: HighlightColor[] = ['orange', 'green', 'pink', 'blue', 'purple', 'yellow'];
@@ -99,6 +100,7 @@ export function LibraryView({
   onOpenNotes,
   onOpenProfile,
   onOpenSettings,
+  onSubmitSearch,
 }: LibraryViewProps) {
   const [query, setQuery] = useState('');
   const [showSearch, setShowSearch] = useState(false);
@@ -108,6 +110,8 @@ export function LibraryView({
   const calendarRef = useRef<HTMLDivElement | null>(null);
   const todayBtnRef = useRef<HTMLButtonElement | null>(null);
   const notesSectionRef = useRef<HTMLElement | null>(null);
+  const thoughtSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const thoughtSwipedRef = useRef<boolean>(false);
 
   const calendarDays = useMemo(() => getScrollableDays(), []);
   const todayISO = useMemo(() => getTodayISO(), []);
@@ -251,12 +255,11 @@ export function LibraryView({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!query.trim()) return;
+                const cleaned = query.trim();
+                if (!cleaned) return;
                 setSearchSubmitted(true);
                 (document.activeElement as HTMLElement | null)?.blur?.();
-                requestAnimationFrame(() => {
-                  notesSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                });
+                onSubmitSearch(cleaned);
               }}
               className="flex items-center gap-2 rounded-2xl bg-card border border-border/70 shadow-sm pl-4 pr-1.5 py-1.5 focus-within:ring-2 focus-within:ring-primary/60"
             >
@@ -444,7 +447,7 @@ export function LibraryView({
         <section className="space-y-2">
           <div className="flex items-center justify-between">
             <h2 className="text-[15px] font-extrabold tracking-tight flex items-center gap-1.5">
-              <Sparkles className="w-4 h-4 text-[#e0a82e]" />
+              <DailyThoughtIcon className="w-[18px] h-[18px] text-[#e0a82e]" />
               Daily Thoughts
             </h2>
             <span className="text-[10px] font-semibold text-muted-foreground">
@@ -469,14 +472,39 @@ export function LibraryView({
             <div
               role="button"
               tabIndex={0}
-              onClick={() => setCarouselOpen(true)}
+              onTouchStart={(e) => {
+                const t = e.touches[0];
+                thoughtSwipeStartRef.current = { x: t.clientX, y: t.clientY };
+                thoughtSwipedRef.current = false;
+              }}
+              onTouchEnd={(e) => {
+                if (!thoughtSwipeStartRef.current || slides.length <= 1) return;
+                const t = e.changedTouches[0];
+                const dx = t.clientX - thoughtSwipeStartRef.current.x;
+                const dy = t.clientY - thoughtSwipeStartRef.current.y;
+                thoughtSwipeStartRef.current = null;
+                if (Math.abs(dx) < 42 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
+                thoughtSwipedRef.current = true;
+                if (dx < 0) {
+                  setSlideIndex((i) => (i + 1) % slides.length);
+                } else {
+                  setSlideIndex((i) => (i - 1 + slides.length) % slides.length);
+                }
+              }}
+              onClick={() => {
+                if (thoughtSwipedRef.current) {
+                  thoughtSwipedRef.current = false;
+                  return;
+                }
+                setCarouselOpen(true);
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
                   setCarouselOpen(true);
                 }
               }}
-              className="rounded-[26px] p-5 text-white shadow-[0_12px_30px_rgba(40,35,31,0.14)] relative overflow-hidden transition-all duration-300 cursor-pointer hover:scale-[1.01] active:scale-[0.99]"
+              className="rounded-[26px] p-5 text-white shadow-[0_12px_30px_rgba(40,35,31,0.14)] relative overflow-hidden transition-all duration-300 cursor-pointer hover:scale-[1.01] active:scale-[0.99] touch-pan-y"
               style={{ background: activeSlide.bgGradient }}
             >
               <div className="flex items-center justify-between gap-2 mb-2.5">

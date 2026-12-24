@@ -149,3 +149,18 @@ export function SettingsIcon({ className = 'w-5 h-5' }: IconProps) {
     </svg>
   );
 }
+
+/** Custom Daily Thoughts icon: warm minimalist sunrise over calm horizon */
+export function DailyThoughtIcon({ className = 'w-5 h-5' }: IconProps) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 4V6.2" />
+      <path d="M6.2 7.2L7.7 8.7" />
+      <path d="M17.8 7.2L16.3 8.7" />
+      <path d="M7.5 14.5C7.5 12.01 9.51 10 12 10C14.49 10 16.5 12.01 16.5 14.5" />
+      <path d="M3.5 14.5H20.5" />
+      <path d="M6.5 18H17.5" />
+    </svg>
+  );
+}
+

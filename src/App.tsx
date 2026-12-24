@@ -36,6 +36,9 @@ const ReaderSettingsPage = lazy(() =>
 const NotesPage = lazy(() =>
   import('@/components/NotesPage').then((m) => ({ default: m.NotesPage }))
 );
+const SearchResultsPage = lazy(() =>
+  import('@/components/SearchResultsPage').then((m) => ({ default: m.SearchResultsPage }))
+);
 
 export function App() {
   const [notes, setNotes] = useState<SermonNote[]>(() => loadNotes());
@@ -52,6 +55,7 @@ export function App() {
   const [showReaderSettings, setShowReaderSettings] = useState(false);
   const [settingsFocusProfile, setSettingsFocusProfile] = useState(false);
   const [showNotesPage, setShowNotesPage] = useState(false);
+  const [searchResultsQuery, setSearchResultsQuery] = useState<string | null>(null);
   const [bibleOnlyMode, setBibleOnlyMode] = useState(false);
   const [pendingBibleAnchor, setPendingBibleAnchor] = useState<{
     anchor: ScriptureAnchor;
@@ -543,7 +547,23 @@ export function App() {
 
   return (
     <div className="h-screen w-screen overflow-hidden bg-background text-foreground flex flex-col">
-      {showReaderSettings ? (
+      {searchResultsQuery !== null ? (
+        <div className="flex-1 overflow-y-auto">
+          <Suspense fallback={pageFallback}>
+            <SearchResultsPage
+              initialQuery={searchResultsQuery}
+              notes={notes}
+              onBack={() => setSearchResultsQuery(null)}
+              onOpenNote={(noteId) => {
+                setSearchResultsQuery(null);
+                setShowNotesPage(false);
+                setBibleOnlyMode(false);
+                handleOpenNote(noteId);
+              }}
+            />
+          </Suspense>
+        </div>
+      ) : showReaderSettings ? (
         <div className="flex-1 overflow-y-auto">
           <Suspense fallback={pageFallback}>
             <ReaderSettingsPage
@@ -625,6 +645,7 @@ export function App() {
                 setSettingsFocusProfile(false);
                 setShowSettings(true);
               }}
+              onSubmitSearch={(q) => setSearchResultsQuery(q)}
             />
           </Suspense>
         </div>
@@ -707,6 +728,7 @@ export function App() {
               setSettingsFocusProfile(false);
               setShowSettings(true);
             }}
+            onSubmitSearch={(q) => setSearchResultsQuery(q)}
           />
         </div>
       ) : (

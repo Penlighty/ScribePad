@@ -39,6 +39,7 @@ interface NotesPageProps {
   onOpenHome: () => void;
   onOpenBible: () => void;
   onOpenSettings: () => void;
+  onSubmitSearch?: (query: string) => void;
 }
 
 const PASTEL_ICON_COLORS: HighlightColor[] = ['orange', 'green', 'pink', 'blue', 'purple', 'yellow'];
@@ -102,6 +103,7 @@ export function NotesPage({
   onOpenHome,
   onOpenBible,
   onOpenSettings,
+  onSubmitSearch,
 }: NotesPageProps) {
   const [query, setQuery] = useState('');
   const [showSearch, setShowSearch] = useState(false);
@@ -270,12 +272,17 @@ export function NotesPage({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!query.trim()) return;
+                const cleaned = query.trim();
+                if (!cleaned) return;
                 setSearchSubmitted(true);
                 (document.activeElement as HTMLElement | null)?.blur?.();
-                requestAnimationFrame(() => {
-                  resultsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                });
+                if (onSubmitSearch) {
+                  onSubmitSearch(cleaned);
+                } else {
+                  requestAnimationFrame(() => {
+                    resultsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  });
+                }
               }}
               className="flex items-center gap-2 rounded-2xl bg-card border border-border/70 shadow-sm pl-4 pr-1.5 py-1.5 focus-within:ring-2 focus-within:ring-primary/50"
             >
