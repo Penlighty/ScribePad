@@ -698,6 +698,24 @@ export function App() {
         setActiveAnchorId(id);
         if (!isSideBySide) setCompanionOpen(true);
       }}
+      onRemoveHighlight={({ bookId, chapter, verses }) => {
+        if (!activeNote) return;
+        const verseSet = new Set(verses);
+        const remaining = activeNote.anchors.filter((a) => {
+          if (a.bookId !== bookId || a.chapter !== chapter) return true;
+          return !a.verses.some((v) => verseSet.has(v));
+        });
+        if (remaining.length !== activeNote.anchors.length) {
+          handleUpdateNote({
+            ...activeNote,
+            anchors: remaining,
+            updatedAt: new Date().toISOString(),
+          });
+          if (activeAnchorId && !remaining.some((a) => a.id === activeAnchorId)) {
+            setActiveAnchorId(null);
+          }
+        }
+      }}
       onImmersiveChange={handleImmersiveChange}
       onClose={() => {
         if (isSideBySide) {

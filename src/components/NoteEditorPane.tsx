@@ -266,6 +266,24 @@ export function NoteEditorPane({
   const [newTagDraft, setNewTagDraft] = useState('');
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [showVersesList, setShowVersesList] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+
+  useEffect(() => {
+    const onBack = (e: Event) => {
+      if (showDeleteConfirm) {
+        e.preventDefault();
+        setShowDeleteConfirm(false);
+      } else if (showVersesList) {
+        e.preventDefault();
+        setShowVersesList(false);
+      } else if (showMoreMenu) {
+        e.preventDefault();
+        setShowMoreMenu(false);
+      }
+    };
+    window.addEventListener('scribepad-back', onBack);
+    return () => window.removeEventListener('scribepad-back', onBack);
+  }, [showDeleteConfirm, showVersesList, showMoreMenu]);
 
   const availableTags = useMemo(() => {
     const seen = new Set<string>();
@@ -474,6 +492,15 @@ export function NoteEditorPane({
     emitEditorContent();
   };
 
+  const clearHighlight = () => {
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed) return;
+    editorRef.current?.focus();
+    document.execCommand('hiliteColor', false, 'transparent');
+    document.execCommand('backColor', false, 'transparent');
+    emitEditorContent();
+  };
+
   const clearFormatting = () => {
     editorRef.current?.focus();
     document.execCommand('removeFormat', false);
@@ -609,7 +636,7 @@ export function NoteEditorPane({
                   <button
                     onClick={() => {
                       setShowMoreMenu(false);
-                      if (window.confirm('Delete this note?')) onDeleteNote(note.id);
+                      setShowDeleteConfirm(true);
                     }}
                     className="w-full px-3 py-2.5 rounded-xl hover:bg-destructive/10 flex items-center gap-2 text-xs font-semibold text-destructive transition-colors"
                   >
@@ -900,8 +927,20 @@ export function NoteEditorPane({
 
             {/* Single horizontally scrollable row: Highlight capsule + icon/label tiles */}
             <div className="flex items-stretch gap-2 px-3.5 pt-1 pb-2 overflow-x-auto hide-scrollbar">
-              {/* Highlight Color Capsule (3 circles + overlapping dots cluster to expand all 6) */}
+              {/* Highlight Color Capsule (clear X circle + color circles + expand cluster) */}
               <div className="shrink-0 flex items-center gap-2 px-3 py-2 rounded-2xl bg-surface-low">
+                <button
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    clearHighlight();
+                  }}
+                  className="w-8 h-8 rounded-full shrink-0 border border-foreground/30 bg-card hover:bg-surface-mid text-foreground/75 flex items-center justify-center transition-transform active:scale-90"
+                  title="Clear highlight"
+                  aria-label="Clear highlight"
+                >
+                  <X className="w-3.5 h-3.5 stroke-[2.2]" />
+                </button>
                 {(showHighlights
                   ? (['yellow', 'green', 'blue', 'orange', 'pink', 'purple'] as HighlightColor[])
                   : (['yellow', 'green', 'blue'] as HighlightColor[])
@@ -1070,6 +1109,56 @@ export function NoteEditorPane({
                   );
                 })
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Note Confirmation Modal */}
+      {showDeleteConfirm && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px] flex items-center justify-center p-5"
+          onClick={() => setShowDeleteConfirm(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-[28px] bg-card border border-border/70 shadow-2xl p-6 space-y-5 sheet-enter"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-note-title"
+          >
+            <div className="flex items-start gap-3.5">
+              <div className="w-10 h-10 rounded-full bg-destructive/10 text-destructive flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div className="space-y-1 min-w-0">
+                <h3 id="delete-note-title" className="text-base font-extrabold tracking-tight">
+                  Delete this note?
+                </h3>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  &ldquo;{note.title?.trim() || 'Untitled Note'}&rdquo; will be permanently removed along with its linked scripture highlights.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowDeleteConfirm(false)}
+                className="flex-1 py-2.5 rounded-full bg-surface-low hover:bg-surface-mid text-xs font-bold transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowDeleteConfirm(false);
+                  onDeleteNote(note.id);
+                }}
+                className="flex-1 py-2.5 rounded-full bg-destructive text-destructive-foreground hover:opacity-90 text-xs font-bold transition-opacity"
+              >
+                Delete
+              </button>
             </div>
           </div>
         </div>

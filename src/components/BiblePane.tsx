@@ -79,6 +79,7 @@ interface BiblePaneProps {
     mode: 'quote' | 'annotate';
   }) => void;
   onSelectExistingAnchor?: (anchorId: string) => void;
+  onRemoveHighlight?: (payload: { bookId: number; chapter: number; verses: number[] }) => void;
   onImmersiveChange?: (immersive: boolean) => void;
   onClose?: () => void;
 }
@@ -99,6 +100,7 @@ export function BiblePane({
   onToggleNoteSplit,
   onCreateAnchor,
   onSelectExistingAnchor,
+  onRemoveHighlight,
   onImmersiveChange,
 }: BiblePaneProps) {
   const [bookId, setBookId] = useState<number>(() => {
@@ -1247,6 +1249,19 @@ export function BiblePane({
             <div className="flex items-stretch gap-2 px-3.5 pt-1 pb-3.5 overflow-x-auto hide-scrollbar">
               {/* Color Capsule */}
               <div className="shrink-0 flex items-center gap-2 px-3 py-2 rounded-2xl bg-surface-low">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onRemoveHighlight?.({ bookId, chapter, verses: selectedVerses });
+                    setSelectedVerses([]);
+                    setExpandColors(false);
+                  }}
+                  className="w-8 h-8 rounded-full shrink-0 border border-foreground/30 bg-card hover:bg-surface-mid text-foreground/75 flex items-center justify-center transition-transform active:scale-90"
+                  title="Clear highlight"
+                  aria-label="Clear highlight"
+                >
+                  <X className="w-3.5 h-3.5 stroke-[2.2]" />
+                </button>
                 {(expandColors ? [...primaryColors, ...extraColors] : primaryColors).map((c) => (
                   <button
                     key={c}
