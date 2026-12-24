@@ -630,15 +630,8 @@ export function App() {
         </div>
       ) : !activeNote && bibleOnlyMode ? (
         <div className="flex-1 flex flex-col overflow-hidden">
-          {/* Clean Portrait Switcher: tapping Notes opens NotesPage since no active note is open */}
-          <div
-            className={cn(
-              'shrink-0 px-3 bg-card border-border/60 flex items-center gap-1.5 transition-all duration-300 ease-out overflow-hidden',
-              bibleImmersive
-                ? 'max-h-0 py-0 opacity-0 -translate-y-full border-b-0 pointer-events-none'
-                : 'max-h-16 py-1.5 opacity-100 translate-y-0 border-b'
-            )}
-          >
+          {/* Clean Portrait Switcher: fixed height so BiblePane never resizes mid-scroll */}
+          <div className="shrink-0 px-3 py-1.5 bg-card border-b border-border/60 flex items-center gap-1.5">
             <button
               onClick={() => {
                 setBibleOnlyMode(false);
@@ -718,16 +711,9 @@ export function App() {
         </div>
       ) : (
         <div className="flex-1 flex flex-col overflow-hidden">
-          {/* Portrait Mode Clean 2-Tab Switcher + Split Icon Button (collapses smoothly during fullscreen Bible reading) */}
+          {/* Portrait Mode Clean 2-Tab Switcher + Split Icon Button (fixed height for zero scroll jitter) */}
           {!isSideBySide && (
-            <div
-              className={cn(
-                'shrink-0 px-3 bg-card border-border/60 flex items-center gap-1.5 transition-all duration-300 ease-out overflow-hidden',
-                bibleImmersive && primaryTab === 'bible' && !companionOpen
-                  ? 'max-h-0 py-0 opacity-0 -translate-y-full border-b-0 pointer-events-none'
-                  : 'max-h-16 py-1.5 opacity-100 translate-y-0 border-b'
-              )}
-            >
+            <div className="shrink-0 px-3 py-1.5 bg-card border-b border-border/60 flex items-center gap-1.5">
               <button
                 onClick={() => {
                   setPrimaryTab('note');

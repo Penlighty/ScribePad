@@ -104,6 +104,8 @@ export function BiblePane({
   const [retryCount, setRetryCount] = useState<number>(0);
   const [isImmersive, setIsImmersive] = useState<boolean>(false);
   const lastScrollTopRef = useRef<number>(0);
+  const immersiveLockUntilRef = useRef<number>(0);
+  const scrollRafRef = useRef<number | null>(null);
 
   // Multi-verse selection for highlighting
   const [selectedVerses, setSelectedVerses] = useState<number[]>([]);
@@ -471,13 +473,13 @@ export function BiblePane({
 
   return (
     <div className="relative flex flex-col h-full bg-background overflow-hidden select-text">
-      {/* Bible Top Navigation Bar — slides away on scroll down for fullscreen reading */}
+      {/* Bible Top Navigation Bar — GPU overlay slides away on scroll down with ZERO layout shift */}
       <div
         className={cn(
-          'shrink-0 border-border/70 bg-card/85 backdrop-blur-sm flex items-center justify-between gap-2 z-30 transition-all duration-300 ease-out overflow-hidden',
+          'absolute top-0 left-0 right-0 h-[56px] px-3 border-b border-border/70 bg-card/90 backdrop-blur-md flex items-center justify-between gap-2 z-30 transition-[transform,opacity] duration-200 ease-out will-change-transform',
           isImmersive
-            ? 'max-h-0 py-0 px-3 opacity-0 -translate-y-full border-b-0 pointer-events-none'
-            : 'max-h-16 px-3 py-2.5 opacity-100 translate-y-0 border-b'
+            ? 'opacity-0 -translate-y-full pointer-events-none'
+            : 'opacity-100 translate-y-0'
         )}
       >
         <div className="flex items-center gap-1.5 min-w-0">
@@ -834,7 +836,7 @@ export function BiblePane({
 
       {/* Search Keyword Drawer */}
       {showSearch && (
-        <div className="shrink-0 border-b border-border bg-card p-3 space-y-2.5 z-20 max-h-[50%] overflow-y-auto">
+        <div className="absolute top-[56px] left-0 right-0 border-b border-border bg-card shadow-lg p-3 space-y-2.5 z-30 max-h-[55%] overflow-y-auto">
           <form onSubmit={handleSearchSubmit} className="flex gap-2">
             <input
               type="text"
@@ -894,24 +896,42 @@ export function BiblePane({
           }
         }}
         onScroll={(e) => {
-          if (spotlightVerses.length > 0 && Date.now() > spotlightLockUntilRef.current) {
-            clearSpotlight();
-          }
-          if (showBookPicker || showSearch || showPrefs || selectedVerses.length > 0) return;
           const el = e.currentTarget;
-          const st = el.scrollTop;
-          const delta = st - lastScrollTopRef.current;
-          if (st <= 24) {
-            setIsImmersive(false);
-          } else if (delta > 8 && st > 56) {
-            setIsImmersive(true);
-          } else if (delta < -8) {
-            setIsImmersive(false);
-          }
-          lastScrollTopRef.current = st;
+          if (scrollRafRef.current !== null) return;
+          scrollRafRef.current = requestAnimationFrame(() => {
+            scrollRafRef.current = null;
+            if (spotlightVerses.length > 0 && Date.now() > spotlightLockUntilRef.current) {
+              clearSpotlight();
+            }
+            if (showBookPicker || showSearch || showPrefs || selectedVerses.length > 0) return;
+            const now = Date.now();
+            if (now < immersiveLockUntilRef.current) {
+              lastScrollTopRef.current = el.scrollTop;
+              return;
+            }
+            const st = el.scrollTop;
+            const delta = st - lastScrollTopRef.current;
+            if (st <= 28) {
+              if (isImmersive) {
+                setIsImmersive(false);
+                immersiveLockUntilRef.current = now + 260;
+              }
+            } else if (delta > 16 && st > 72) {
+              if (!isImmersive) {
+                setIsImmersive(true);
+                immersiveLockUntilRef.current = now + 260;
+              }
+            } else if (delta < -16) {
+              if (isImmersive) {
+                setIsImmersive(false);
+                immersiveLockUntilRef.current = now + 260;
+              }
+            }
+            lastScrollTopRef.current = st;
+          });
         }}
-        style={{ filter: `brightness(${readerBrightness})` }}
-        className="flex-1 overflow-y-auto px-5 py-6 pb-20"
+        style={readerBrightness < 1 ? { filter: `brightness(${readerBrightness})` } : undefined}
+        className="flex-1 overflow-y-auto px-5 pt-[76px] pb-[88px] overscroll-contain"
       >
         <div
           className={cn(
@@ -975,7 +995,7 @@ export function BiblePane({
                       toggleVerse(v.verse);
                     }}
                     className={cn(
-                      'group relative px-2 py-1 rounded-xl cursor-pointer transition-all duration-300',
+                      'group relative px-2 py-1 rounded-xl cursor-pointer transition-opacity duration-200',
                       hasSpotlight && !isSpotlighted && 'opacity-30',
                       hasSpotlight && isSpotlighted && 'opacity-100 bg-primary/12 shadow-[0_2px_14px_rgba(249,189,59,0.16)]',
                       !hasSpotlight && !linkedAnchor && !isSelected && 'hover:bg-surface-low/60'
@@ -986,7 +1006,6 @@ export function BiblePane({
                     </sup>
                     <span
                       className={cn(
-                        'transition-all',
                         isSelected
                           ? 'underline decoration-dotted decoration-2 decoration-foreground/60 underline-offset-[5px] bg-primary/10 rounded px-0.5'
                           : linkedAnchor && colorMeta
@@ -1018,14 +1037,14 @@ export function BiblePane({
         </div>
       </div>
 
-      {/* Sleek Lower Previous / Next Chapter Footer (hidden when verse action sheet or fullscreen reading is active) */}
+      {/* Sleek Lower Previous / Next Chapter Footer — GPU overlay slides away with ZERO layout shift */}
       {selectedVerses.length === 0 && (
         <div
           className={cn(
-            'shrink-0 z-20 px-4 bg-background/95 backdrop-blur-sm border-border/40 flex items-center justify-between gap-3 transition-all duration-300 ease-out overflow-hidden',
+            'absolute bottom-0 left-0 right-0 h-[58px] z-20 px-4 bg-background/92 backdrop-blur-md border-t border-border/40 flex items-center justify-between gap-3 transition-[transform,opacity] duration-200 ease-out will-change-transform',
             isImmersive
-              ? 'max-h-0 py-0 opacity-0 translate-y-full border-t-0 pointer-events-none'
-              : 'max-h-16 py-2 opacity-100 translate-y-0 border-t'
+              ? 'opacity-0 translate-y-full pointer-events-none'
+              : 'opacity-100 translate-y-0'
           )}
         >
           <button
