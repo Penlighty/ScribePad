@@ -188,3 +188,101 @@
   filter: brightness(0.95);
   transform: translateY(-1px);
 }
+
+/* Dedicated Full-Page Rich Text Editor */
+.scribepad-editor {
+  outline: none;
+  min-height: 50vh;
+  word-wrap: break-word;
+}
+.scribepad-editor:empty::before {
+  content: attr(data-placeholder);
+  color: hsl(var(--muted-foreground) / 0.5);
+  pointer-events: none;
+}
+.scribepad-editor p {
+  margin-bottom: 0.85em;
+}
+.scribepad-editor h2 {
+  font-size: 1.35em;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  margin-top: 1.25em;
+  margin-bottom: 0.45em;
+  color: hsl(var(--foreground));
+}
+.scribepad-editor h3 {
+  font-size: 1.12em;
+  font-weight: 700;
+  margin-top: 1em;
+  margin-bottom: 0.35em;
+  color: hsl(var(--foreground));
+}
+.scribepad-editor ul {
+  list-style-type: disc;
+  padding-left: 1.4em;
+  margin-bottom: 0.85em;
+}
+.scribepad-editor ol {
+  list-style-type: decimal;
+  padding-left: 1.4em;
+  margin-bottom: 0.85em;
+}
+.scribepad-editor li {
+  margin-bottom: 0.25em;
+}
+.scribepad-editor blockquote {
+  margin: 1em 0;
+  padding: 0.35em 0 0.35em 1em;
+  border-left: 2px solid hsl(var(--border));
+  color: hsl(var(--muted-foreground));
+  font-family: Lora, Georgia, serif;
+  font-style: italic;
+}
+.scribepad-editor .sp-inline-ref {
+  display: inline;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+  font-weight: 600;
+  cursor: pointer;
+  border-radius: 4px;
+  padding: 0 2px;
+  transition: opacity 0.15s ease;
+}
+.scribepad-editor .sp-inline-ref:hover {
+  opacity: 0.72;
+}
+.scribepad-editor .sp-scripture-block {
+  margin: 1.1em 0;
+  padding: 0.85em 1em;
+  border-radius: 0.85rem;
+  background-color: hsl(var(--surface-container-low));
+  border: 1px solid hsl(var(--border) / 0.7);
+  font-family: Lora, Georgia, serif;
+  font-style: italic;
+  color: hsl(var(--foreground) / 0.88);
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+.scribepad-editor .sp-scripture-block:hover {
+  border-color: hsl(var(--primary) / 0.8);
+}
+.scribepad-editor .sp-scripture-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+  font-style: normal;
+  font-size: 0.72em;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  margin-bottom: 0.3em;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.scribepad-editor mark {
+  border-radius: 4px;
+  padding: 0 3px;
+  color: inherit;
+}

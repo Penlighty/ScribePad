@@ -30,7 +30,8 @@ export interface SermonNote {
   speaker: string;
   series: string;
   date: string;            // ISO YYYY-MM-DD
-  body: string;            // main freeform sermon notes / outline
+  body: string;            // plain text sermon notes (synced for search)
+  richContent?: string;    // sanitized HTML for dedicated full-page rich text editor
   anchors: ScriptureAnchor[]; // scripture-linked highlights & commentary
   highlights?: NoteHighlight[]; // inline colored phrase highlights inside body
   pinned?: boolean;

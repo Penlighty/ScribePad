@@ -7,3 +7,17 @@ export function sanitizeScriptureHTML(dirty: string): string {
     ALLOWED_ATTR: ['class', 'style'],
   });
 }
+
+export function sanitizeNoteHTML(dirty: string): string {
+  if (!dirty) return '';
+  return DOMPurify.sanitize(dirty, {
+    ALLOWED_TAGS: [
+      'p', 'br', 'div', 'span', 'strong', 'b', 'em', 'i', 'u', 's', 'strike',
+      'h1', 'h2', 'h3', 'ul', 'ol', 'li', 'blockquote', 'mark', 'hr',
+    ],
+    ALLOWED_ATTR: [
+      'class', 'style', 'contenteditable',
+      'data-anchor-id', 'data-book-id', 'data-chapter', 'data-verses', 'data-version', 'data-ref',
+    ],
+  });
+}

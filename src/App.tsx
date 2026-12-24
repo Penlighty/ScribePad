@@ -9,7 +9,7 @@ import {
   saveSettings,
 } from '@/services/storage';
 import { LibraryView } from '@/components/LibraryView';
-import { NoteEditorPane } from '@/components/NoteEditorPane';
+import { NoteEditorPane, buildScriptureBlockHTML } from '@/components/NoteEditorPane';
 import { BibleJumpTarget, BiblePane } from '@/components/BiblePane';
 import { FloatingBubble, QuickNoteOverlay } from '@/components/FloatingQuickNote';
 import { SettingsModal } from '@/components/SettingsModal';
@@ -129,9 +129,11 @@ export function App() {
       note: '',
       createdAt: new Date().toISOString(),
     };
+    const snippet = buildScriptureBlockHTML(newAnchor);
     const updated: SermonNote = {
       ...activeNote,
       anchors: [...activeNote.anchors, newAnchor],
+      richContent: `${activeNote.richContent || ''}${snippet}`,
       updatedAt: new Date().toISOString(),
     };
     handleUpdateNote(updated);
@@ -156,10 +158,13 @@ export function App() {
     anchor: ScriptureAnchor,
     titleIfNew: string
   ) => {
+    const snippet = buildScriptureBlockHTML(anchor);
     if (targetNoteId === 'NEW') {
       const fresh = createNewNote(anchor.version);
       fresh.title = titleIfNew;
       fresh.anchors = [anchor];
+      fresh.richContent = `${snippet}${anchor.note ? `<p>${anchor.note}</p>` : ''}`;
+      fresh.body = anchor.note || anchor.reference;
       setNotes((prev) => [fresh, ...prev]);
       setActiveNoteId(fresh.id);
       setActiveVersion(anchor.version);
@@ -175,6 +180,7 @@ export function App() {
           ? {
               ...n,
               anchors: [...n.anchors, anchor],
+              richContent: `${n.richContent || ''}${snippet}${anchor.note ? `<p>${anchor.note}</p>` : ''}`,
               updatedAt: new Date().toISOString(),
             }
           : n
