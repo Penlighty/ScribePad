@@ -193,24 +193,130 @@ export function App() {
     setMobileTab('note');
   };
 
-  // Drag-to-resize split divider (desktop)
-  const startResize = () => {
+  const [bottomSplitRatio, setBottomSplitRatio] = useState<number>(0.46); // top pane height ratio in portrait split
+  const [splitOrder, setSplitOrder] = useState<'note-top' | 'bible-top'>('note-top');
+  const [portraitMode, setPortraitMode] = useState<'note' | 'split' | 'bible'>('note');
+  const [isSideBySide, setIsSideBySide] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 || (window.innerWidth > window.innerHeight && window.innerWidth >= 560) : true
+  );
+
+  // React to resize / phone orientation change (landscape => side-by-side)
+  useEffect(() => {
+    const updateLayout = () => {
+      const side =
+        window.innerWidth >= 768 ||
+        (window.innerWidth > window.innerHeight && window.innerWidth >= 560);
+      setIsSideBySide(side);
+    };
+    updateLayout();
+    window.addEventListener('resize', updateLayout);
+    window.addEventListener('orientationchange', updateLayout);
+    return () => {
+      window.removeEventListener('resize', updateLayout);
+      window.removeEventListener('orientationchange', updateLayout);
+    };
+  }, []);
+
+  // Drag-to-resize split divider (vertical in side-by-side, horizontal in portrait bottom sheet)
+  const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
     isResizingRef.current = true;
-    const onMove = (e: MouseEvent) => {
+    const handle = e.currentTarget;
+    handle.setPointerCapture(e.pointerId);
+
+    const onMove = (ev: PointerEvent) => {
       if (!isResizingRef.current || !splitContainerRef.current) return;
       const rect = splitContainerRef.current.getBoundingClientRect();
-      const ratio = (e.clientX - rect.left) / rect.width;
-      const clamped = Math.max(0.32, Math.min(0.68, ratio));
-      updateSettings({ splitRatio: clamped });
+      if (isSideBySide) {
+        const ratio = (ev.clientX - rect.left) / rect.width;
+        const clamped = Math.max(0.3, Math.min(0.7, ratio));
+        updateSettings({ splitRatio: clamped });
+      } else {
+        const ratio = (ev.clientY - rect.top) / rect.height;
+        const clamped = Math.max(0.24, Math.min(0.76, ratio));
+        setBottomSplitRatio(clamped);
+      }
     };
+
     const onUp = () => {
       isResizingRef.current = false;
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      handle.removeEventListener('pointermove', onMove);
+      handle.removeEventListener('pointerup', onUp);
+      handle.removeEventListener('pointercancel', onUp);
     };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+
+    handle.addEventListener('pointermove', onMove);
+    handle.addEventListener('pointerup', onUp);
+    handle.addEventListener('pointercancel', onUp);
   };
+
+  // Sync portraitMode when Bible is toggled or jumped from note/bible actions
+  const handleToggleBiblePane = () => {
+    if (isSideBySide) {
+      setIsBibleOpen((v) => !v);
+      return;
+    }
+    if (portraitMode === 'note') {
+      setIsBibleOpen(true);
+      setSplitOrder('note-top');
+      setPortraitMode('split');
+    } else if (portraitMode === 'bible') {
+      setSplitOrder('bible-top');
+      setPortraitMode('split');
+    } else {
+      setPortraitMode(splitOrder === 'note-top' ? 'note' : 'bible');
+    }
+  };
+
+  const renderBiblePane = () => (
+    <BiblePane
+      activeVersion={activeVersion}
+      onVersionChange={(v) => {
+        setActiveVersion(v);
+        if (activeNote) handleUpdateNote({ ...activeNote, defaultVersion: v });
+      }}
+      existingAnchors={activeNote?.anchors || []}
+      jumpTarget={jumpTarget}
+      fontSize={settings.fontSize}
+      onCreateAnchor={handleCreateAnchorFromBible}
+      onSelectExistingAnchor={(id) => {
+        setActiveAnchorId(id);
+        if (!isSideBySide) {
+          setSplitOrder('bible-top');
+          setPortraitMode('split');
+        }
+      }}
+      onClose={() => {
+        if (isSideBySide) {
+          setIsBibleOpen(false);
+        } else {
+          setPortraitMode('note');
+        }
+      }}
+    />
+  );
+
+  const renderNotePane = () =>
+    activeNote ? (
+      <NoteEditorPane
+        note={activeNote}
+        isBibleOpen={isSideBySide ? isBibleOpen : portraitMode !== 'note'}
+        activeAnchorId={activeAnchorId}
+        autoDetectRefs={settings.autoDetectRefs}
+        fontSize={settings.fontSize}
+        onBack={() => setActiveNoteId(null)}
+        onToggleBible={handleToggleBiblePane}
+        onUpdateNote={handleUpdateNote}
+        onDeleteNote={handleDeleteNote}
+        onJumpToScripture={(target) => {
+          handleJumpToScripture(target);
+          if (!isSideBySide) {
+            setSplitOrder('note-top');
+            setPortraitMode('split');
+          }
+        }}
+      />
+    ) : null;
 
   return (
     <div className="h-screen w-screen overflow-hidden bg-background text-foreground flex flex-col">
@@ -227,102 +333,128 @@ export function App() {
         </div>
       ) : (
         <div className="flex-1 flex flex-col overflow-hidden">
-          {/* Mobile Tab Switcher (only shown on narrow screens when Bible is open) */}
-          {isBibleOpen && (
-            <div className="md:hidden shrink-0 px-3 py-2 bg-card border-b border-border/70 flex items-center gap-2">
+          {/* Portrait Mode Compact Switcher: Note | Split | Bible + Swap */}
+          {!isSideBySide && (
+            <div className="shrink-0 px-3 py-1.5 bg-card border-b border-border/60 flex items-center gap-1.5">
               <button
-                onClick={() => setMobileTab('note')}
+                onClick={() => setPortraitMode('note')}
                 className={cn(
-                  'flex-1 flex items-center justify-center gap-1.5 py-2 rounded-full text-xs font-bold transition-colors',
-                  mobileTab === 'note' ? 'bg-foreground text-background' : 'bg-surface-low text-muted-foreground'
+                  'flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-full text-xs font-bold transition-colors',
+                  portraitMode === 'note'
+                    ? 'bg-secondary text-secondary-foreground'
+                    : 'bg-surface-low text-muted-foreground'
                 )}
               >
                 <StickyNote className="w-3.5 h-3.5" />
                 Note
               </button>
               <button
-                onClick={() => setMobileTab('bible')}
+                onClick={() => {
+                  setIsBibleOpen(true);
+                  setPortraitMode('split');
+                }}
                 className={cn(
-                  'flex-1 flex items-center justify-center gap-1.5 py-2 rounded-full text-xs font-bold transition-colors',
-                  mobileTab === 'bible' ? 'bg-primary text-primary-foreground' : 'bg-surface-low text-muted-foreground'
+                  'flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-full text-xs font-bold transition-colors',
+                  portraitMode === 'split'
+                    ? 'bg-primary text-primary-foreground'
+                    : 'bg-surface-low text-muted-foreground'
+                )}
+              >
+                Split
+              </button>
+              <button
+                onClick={() => {
+                  setIsBibleOpen(true);
+                  setPortraitMode('bible');
+                }}
+                className={cn(
+                  'flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-full text-xs font-bold transition-colors',
+                  portraitMode === 'bible'
+                    ? 'bg-secondary text-secondary-foreground'
+                    : 'bg-surface-low text-muted-foreground'
                 )}
               >
                 <BookOpen className="w-3.5 h-3.5" />
-                Bible ({activeVersion})
+                {activeVersion}
               </button>
+              {portraitMode === 'split' && (
+                <button
+                  onClick={() =>
+                    setSplitOrder((prev) => (prev === 'note-top' ? 'bible-top' : 'note-top'))
+                  }
+                  className="px-2 py-1.5 rounded-full bg-surface-low hover:bg-surface-mid text-xs font-bold shrink-0"
+                  title="Swap top and bottom panes"
+                >
+                  ⇅
+                </button>
+              )}
             </div>
           )}
 
-          {/* Desktop Resizable Split Screen + Mobile Tabbed Container */}
-          <div ref={splitContainerRef} className="flex-1 flex overflow-hidden relative">
-            {/* Bible Split Pane */}
-            {isBibleOpen && (
-              <div
-                className={cn(
-                  'h-full overflow-hidden border-r border-border/70',
-                  'hidden md:block',
-                  mobileTab === 'bible' && 'block w-full md:w-auto'
+          {/* Split Container: Side-by-Side (Landscape / Desktop) OR Resizable Bottom Drawer (Portrait) */}
+          <div
+            ref={splitContainerRef}
+            className={cn(
+              'flex-1 flex overflow-hidden relative',
+              isSideBySide ? 'flex-row' : 'flex-col'
+            )}
+          >
+            {isSideBySide ? (
+              <>
+                {isBibleOpen && (
+                  <>
+                    <div
+                      className="h-full overflow-hidden border-r border-border/70 shrink-0"
+                      style={{ width: `${Math.round(settings.splitRatio * 100)}%` }}
+                    >
+                      {renderBiblePane()}
+                    </div>
+                    <div
+                      onPointerDown={startResize}
+                      style={{ touchAction: 'none' }}
+                      className="w-2 cursor-col-resize bg-transparent hover:bg-primary/40 active:bg-primary/60 transition-colors shrink-0 flex items-center justify-center z-10 -mx-1"
+                      title="Drag to resize split screen"
+                    >
+                      <span className="w-1 h-10 rounded-full bg-border" />
+                    </div>
+                  </>
                 )}
-                style={{
-                  width: window.innerWidth >= 768 ? `${Math.round(settings.splitRatio * 100)}%` : undefined,
-                }}
-              >
-                <BiblePane
-                  activeVersion={activeVersion}
-                  onVersionChange={(v) => {
-                    setActiveVersion(v);
-                    handleUpdateNote({ ...activeNote, defaultVersion: v });
-                  }}
-                  existingAnchors={activeNote.anchors}
-                  jumpTarget={jumpTarget}
-                  fontSize={settings.fontSize}
-                  onCreateAnchor={handleCreateAnchorFromBible}
-                  onSelectExistingAnchor={(id) => {
-                    setActiveAnchorId(id);
-                    setMobileTab('note');
-                  }}
-                  onClose={() => setIsBibleOpen(false)}
-                />
-              </div>
-            )}
+                <div className="flex-1 h-full overflow-hidden">{renderNotePane()}</div>
+              </>
+            ) : portraitMode === 'note' ? (
+              <div className="flex-1 overflow-hidden">{renderNotePane()}</div>
+            ) : portraitMode === 'bible' ? (
+              <div className="flex-1 overflow-hidden">{renderBiblePane()}</div>
+            ) : (
+              /* Portrait Resizable Bottom Sheet / Split View */
+              <>
+                <div
+                  className="w-full overflow-hidden shrink-0"
+                  style={{ height: `${Math.round(bottomSplitRatio * 100)}%` }}
+                >
+                  {splitOrder === 'note-top' ? renderNotePane() : renderBiblePane()}
+                </div>
 
-            {/* Draggable Split Divider (Desktop only) */}
-            {isBibleOpen && (
-              <div
-                onMouseDown={startResize}
-                className="hidden md:block w-1.5 cursor-col-resize bg-transparent hover:bg-primary/40 transition-colors shrink-0 -ml-0.5 z-10"
-                title="Drag to resize split screen"
-              />
-            )}
+                {/* Touch-Friendly Horizontal Drag Handle */}
+                <div
+                  onPointerDown={startResize}
+                  style={{ touchAction: 'none' }}
+                  className="shrink-0 h-5 w-full bg-surface-low border-y border-border/70 flex items-center justify-center cursor-row-resize select-none z-20 active:bg-surface-mid transition-colors"
+                  title="Drag up or down to resize"
+                >
+                  <span className="w-11 h-1.5 rounded-full bg-muted-foreground/35" />
+                </div>
 
-            {/* Note Editor Pane */}
-            <div
-              className={cn(
-                'flex-1 h-full overflow-hidden',
-                isBibleOpen && mobileTab === 'bible' && 'hidden md:block'
-              )}
-            >
-              <NoteEditorPane
-                note={activeNote}
-                isBibleOpen={isBibleOpen}
-                activeAnchorId={activeAnchorId}
-                autoDetectRefs={settings.autoDetectRefs}
-                fontSize={settings.fontSize}
-                onBack={() => setActiveNoteId(null)}
-                onToggleBible={() => {
-                  setIsBibleOpen((v) => !v);
-                  setMobileTab((prev) => (isBibleOpen ? 'note' : prev));
-                }}
-                onUpdateNote={handleUpdateNote}
-                onDeleteNote={handleDeleteNote}
-                onJumpToScripture={handleJumpToScripture}
-              />
-            </div>
+                <div className="flex-1 w-full overflow-hidden">
+                  {splitOrder === 'note-top' ? renderBiblePane() : renderNotePane()}
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}
 
-      {/* Draggable Floating Quick-Note Bubble (visible while studying a note, enabled in Settings) */}
+      {/* Draggable Floating Quick-Note Bubble (visible while studying, positioned cleanly above bottom bars) */}
       <FloatingBubble
         enabled={settings.floatingBubbleEnabled && !!activeNote}
         onTap={() => setShowQuickNote(true)}

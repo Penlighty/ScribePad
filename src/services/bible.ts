@@ -13,8 +13,8 @@ export interface BibleTranslation {
 }
 
 export const BIBLE_TRANSLATIONS: BibleTranslation[] = [
+  { id: 'NKJV', label: 'NKJV', title: 'New King James Version' },
   { id: 'KJV', label: 'KJV', title: 'King James Version' },
-  { id: 'NIV', label: 'NIV', title: 'New International Version' },
   { id: 'ESV', label: 'ESV', title: 'English Standard Version' },
   { id: 'NLT', label: 'NLT', title: 'New Living Translation' },
   { id: 'NASB', label: 'NASB', title: 'New American Standard Bible' },
@@ -237,19 +237,35 @@ export async function fetchChapter(
   bookId: number,
   chapter: number
 ): Promise<ChapterVerse[]> {
-  const ver = translation.toUpperCase();
+  let ver = translation.toUpperCase();
+  if (ver === 'NIV') ver = 'NKJV';
   const cacheKey = `${CACHE_PREFIX}ch_${ver}_${bookId}_${chapter}`;
 
   const cached = localStorage.getItem(cacheKey);
   if (cached) {
     try {
-      return JSON.parse(cached) as ChapterVerse[];
+      const parsed = JSON.parse(cached) as ChapterVerse[];
+      if (
+        Array.isArray(parsed) &&
+        parsed.length > 0 &&
+        !parsed[0].text.toLowerCase().includes('biblica, inc. has prohibited')
+      ) {
+        return parsed;
+      }
+      localStorage.removeItem(cacheKey);
     } catch {
       // ignore invalid cache
     }
   }
 
-  const data = await fetchBollsJSON(`/get-text/${ver}/${bookId}/${chapter}/`);
+  let data = await fetchBollsJSON(`/get-text/${ver}/${bookId}/${chapter}/`);
+  if (
+    Array.isArray(data) &&
+    data.length > 0 &&
+    String(data[0]?.text || '').toLowerCase().includes('biblica, inc. has prohibited')
+  ) {
+    data = await fetchBollsJSON(`/get-text/NKJV/${bookId}/${chapter}/`);
+  }
   if (!Array.isArray(data) || data.length === 0) {
     throw new Error(`No verses found for ${getBookById(bookId).name} ${chapter} (${ver})`);
   }

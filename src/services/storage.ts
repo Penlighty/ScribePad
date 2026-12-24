@@ -10,7 +10,7 @@ const fiveDaysAgoISO = new Date(Date.now() - 5 * 86400000).toISOString().slice(0
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'light',
   fontSize: 16,
-  defaultVersion: 'NIV',
+  defaultVersion: 'NKJV',
   floatingBubbleEnabled: true,
   floatingBubblePosition: { x: 24, y: 120 },
   autoDetectRefs: true,
@@ -25,7 +25,7 @@ const SEED_NOTES: SermonNote[] = [
     speaker: 'Pastor David Adeyemi',
     series: 'Songs of Trust',
     date: todayISO,
-    defaultVersion: 'NIV',
+    defaultVersion: 'NKJV',
     pinned: true,
     tags: ['Sunday', 'Peace', 'Psalms'],
     body: `True peace has remained steady even when life feels loud. When David reads Psalms 23:1-3, notice that provision comes before direction—rest is not a reward for finishing everything.\n\nLater in Psalms 23:4 he shifts from speaking about God to speaking directly to God. When pressure hits this week, remember to pray slowly and choose stillness over panic.`,
@@ -60,9 +60,9 @@ const SEED_NOTES: SermonNote[] = [
         bookName: 'Psalms',
         chapter: 23,
         verses: [1, 2, 3],
-        version: 'NIV',
+        version: 'NKJV',
         textSnapshot:
-          'The LORD is my shepherd, I lack nothing. He makes me lie down in green pastures, he leads me beside quiet waters, he refreshes my soul.',
+          'The LORD is my shepherd; I shall not want. He makes me to lie down in green pastures; He leads me beside the still waters. He restores my soul.',
         color: 'green',
         note: 'Provision comes before direction. Rest is the posture from which God refreshes our soul.',
         createdAt: new Date().toISOString(),
@@ -192,7 +192,15 @@ export function loadNotes(): SermonNote[] {
       return SEED_NOTES;
     }
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : SEED_NOTES;
+    if (!Array.isArray(parsed)) return SEED_NOTES;
+    return parsed.map((n: SermonNote) => ({
+      ...n,
+      defaultVersion: n.defaultVersion === 'NIV' ? 'NKJV' : n.defaultVersion,
+      anchors: (n.anchors || []).map((a) => ({
+        ...a,
+        version: a.version === 'NIV' ? 'NKJV' : a.version,
+      })),
+    }));
   } catch {
     return SEED_NOTES;
   }
@@ -210,7 +218,9 @@ export function loadSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return DEFAULT_SETTINGS;
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    const merged = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    if (merged.defaultVersion === 'NIV') merged.defaultVersion = 'NKJV';
+    return merged;
   } catch {
     return DEFAULT_SETTINGS;
   }

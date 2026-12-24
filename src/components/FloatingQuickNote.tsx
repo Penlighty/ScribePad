@@ -20,14 +20,14 @@ interface FloatingBubbleProps {
  * mirrors this behavior system-wide over other apps.
  */
 export function FloatingBubble({ enabled, onTap }: FloatingBubbleProps) {
-  const [pos, setPos] = useState<{ right: number; bottom: number }>({ right: 20, bottom: 24 });
+  const [pos, setPos] = useState<{ right: number; bottom: number }>({ right: 16, bottom: 118 });
   const draggingRef = useRef(false);
   const movedRef = useRef(false);
   const startRef = useRef<{ x: number; y: number; right: number; bottom: number }>({
     x: 0,
     y: 0,
-    right: 20,
-    bottom: 24,
+    right: 16,
+    bottom: 118,
   });
 
   if (!enabled) return null;
@@ -44,8 +44,8 @@ export function FloatingBubble({ enabled, onTap }: FloatingBubbleProps) {
     const dx = e.clientX - startRef.current.x;
     const dy = e.clientY - startRef.current.y;
     if (Math.abs(dx) > 4 || Math.abs(dy) > 4) movedRef.current = true;
-    const nextRight = Math.max(12, Math.min(window.innerWidth - 68, startRef.current.right - dx));
-    const nextBottom = Math.max(12, Math.min(window.innerHeight - 68, startRef.current.bottom - dy));
+    const nextRight = Math.max(10, Math.min(window.innerWidth - 58, startRef.current.right - dx));
+    const nextBottom = Math.max(88, Math.min(window.innerHeight - 100, startRef.current.bottom - dy));
     setPos({ right: nextRight, bottom: nextBottom });
   };
 
@@ -64,11 +64,11 @@ export function FloatingBubble({ enabled, onTap }: FloatingBubbleProps) {
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       style={{ right: `${pos.right}px`, bottom: `${pos.bottom}px`, touchAction: 'none' }}
-      className="fixed z-40 w-14 h-14 rounded-full btn-honey shadow-[0_12px_32px_rgba(25,28,28,0.28)] flex items-center justify-center cursor-grab active:cursor-grabbing hover:scale-105 transition-transform border-2 border-card"
+      className="fixed z-40 w-11 h-11 rounded-full btn-honey shadow-[0_8px_22px_rgba(25,28,28,0.22)] flex items-center justify-center cursor-grab active:cursor-grabbing hover:scale-105 transition-transform border-2 border-card opacity-95"
       title="ScribePad Quick Note (drag to move, tap to jot)"
       aria-label="Quick Scripture Note"
     >
-      <PenLine className="w-6 h-6" />
+      <PenLine className="w-5 h-5" />
     </button>
   );
 }
