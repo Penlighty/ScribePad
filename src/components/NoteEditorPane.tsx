@@ -283,6 +283,8 @@ export function NoteEditorPane({
   const savedRangeRef = useRef<Range | null>(null);
   const consumedInsertIdRef = useRef<number>(0);
   const voiceSessionRef = useRef<ActiveSpeechSession | null>(null);
+  const allowQuoteFormatRef = useRef(false);
+  const quoteTextSnapshotRef = useRef<Map<string, string>>(new Map());
 
   const [toolbarExpanded, setToolbarExpanded] = useState(true);
   const [showHighlights, setShowHighlights] = useState(false);
@@ -624,6 +626,7 @@ export function NoteEditorPane({
       if (autoDetectRefs) {
         autoLinkScriptureInElement(el, note.defaultVersion);
       }
+      captureQuoteTextSnapshots(el);
       lastNoteIdRef.current = note.id;
       lastRichLenRef.current = (note.richContent ?? el.innerHTML).length;
       if (isNewNote) savedRangeRef.current = null;
@@ -697,6 +700,7 @@ export function NoteEditorPane({
       }
     }
 
+    captureQuoteTextSnapshots(el);
     const cleanHTML = sanitizeNoteHTML(el.innerHTML);
     const plainText = (el.innerText || '').trim();
     lastRichLenRef.current = cleanHTML.length;
@@ -740,9 +744,54 @@ export function NoteEditorPane({
     });
   };
 
+  const isSelectionInsideQuote = (): boolean => {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return false;
+    const range = sel.getRangeAt(0);
+    const startEl =
+      range.startContainer.nodeType === Node.ELEMENT_NODE
+        ? (range.startContainer as HTMLElement)
+        : range.startContainer.parentElement;
+    const endEl =
+      range.endContainer.nodeType === Node.ELEMENT_NODE
+        ? (range.endContainer as HTMLElement)
+        : range.endContainer.parentElement;
+    return Boolean(
+      startEl?.closest('.sp-scripture-block') ||
+      endEl?.closest('.sp-scripture-block')
+    );
+  };
+
+  const captureQuoteTextSnapshots = (root: HTMLElement) => {
+    const next = new Map<string, string>();
+    root.querySelectorAll('.sp-scripture-block').forEach((block, idx) => {
+      const id = block.getAttribute('data-anchor-id') || `q-${idx}`;
+      const textEl = block.querySelector('.sp-scripture-text') || block;
+      next.set(id, (textEl.textContent || '').trim());
+    });
+    quoteTextSnapshotRef.current = next;
+  };
+
+  const runWithQuoteFormatAllowed = (fn: () => void) => {
+    allowQuoteFormatRef.current = true;
+    try {
+      fn();
+    } finally {
+      allowQuoteFormatRef.current = false;
+    }
+  };
+
   const runCmd = (command: string, value?: string) => {
+    const inQuote = isSelectionInsideQuote();
+    const isStructural =
+      command === 'formatBlock' ||
+      command === 'insertUnorderedList' ||
+      command === 'insertOrderedList';
+    if (inQuote && isStructural) return;
     editorRef.current?.focus();
-    document.execCommand(command, false, value);
+    runWithQuoteFormatAllowed(() => {
+      document.execCommand(command, false, value);
+    });
     emitEditorContent();
   };
 
@@ -750,7 +799,9 @@ export function NoteEditorPane({
     const selection = window.getSelection();
     if (!selection || selection.isCollapsed) return;
     editorRef.current?.focus();
-    document.execCommand('hiliteColor', false, HIGHLIGHT_HEX[color]);
+    runWithQuoteFormatAllowed(() => {
+      document.execCommand('hiliteColor', false, HIGHLIGHT_HEX[color]);
+    });
     emitEditorContent();
   };
 
@@ -758,19 +809,24 @@ export function NoteEditorPane({
     const selection = window.getSelection();
     if (!selection || selection.isCollapsed) return;
     editorRef.current?.focus();
-    document.execCommand('hiliteColor', false, 'transparent');
-    document.execCommand('backColor', false, 'transparent');
+    runWithQuoteFormatAllowed(() => {
+      document.execCommand('hiliteColor', false, 'transparent');
+      document.execCommand('backColor', false, 'transparent');
+    });
     emitEditorContent();
   };
 
   const clearFormatting = () => {
     editorRef.current?.focus();
-    document.execCommand('removeFormat', false);
-    document.execCommand('hiliteColor', false, 'transparent');
+    runWithQuoteFormatAllowed(() => {
+      document.execCommand('removeFormat', false);
+      document.execCommand('hiliteColor', false, 'transparent');
+    });
     emitEditorContent();
   };
 
   const toggleHeadingLevel = (level: 'H1' | 'H2' | 'H3') => {
+    if (isSelectionInsideQuote()) return;
     editorRef.current?.focus();
     const block = (document.queryCommandValue('formatBlock') || '').toLowerCase();
     if (block.includes(level.toLowerCase())) {
@@ -1170,8 +1226,53 @@ export function NoteEditorPane({
             ref={editorRef}
             contentEditable
             suppressContentEditableWarning
+            onBeforeInput={(e) => {
+              if (allowQuoteFormatRef.current) return;
+              if (isSelectionInsideQuote()) {
+                e.preventDefault();
+              }
+            }}
+            onKeyDown={(e) => {
+              if (!isSelectionInsideQuote()) return;
+              const navKeys = [
+                'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown',
+                'Home', 'End', 'PageUp', 'PageDown', 'Shift', 'Control', 'Alt', 'Meta', 'Escape',
+              ];
+              if (navKeys.includes(e.key)) return;
+              if ((e.ctrlKey || e.metaKey) && ['c', 'a', 'C', 'A'].includes(e.key)) return;
+              // Block all typing, backspace, delete, enter, tab, cut, paste inside quoted scripture
+              e.preventDefault();
+            }}
+            onCut={(e) => {
+              if (isSelectionInsideQuote()) {
+                e.preventDefault();
+              }
+            }}
+            onDrop={(e) => {
+              const target = e.target as HTMLElement | null;
+              if (target?.closest('.sp-scripture-block') || isSelectionInsideQuote()) {
+                e.preventDefault();
+              }
+            }}
             onInput={() => {
               const el = editorRef.current;
+              // Android Gboard safety net: verify quoted scripture text was not mutated
+              if (el && !allowQuoteFormatRef.current && quoteTextSnapshotRef.current.size > 0) {
+                let mutated = false;
+                el.querySelectorAll('.sp-scripture-block').forEach((block, idx) => {
+                  const id = block.getAttribute('data-anchor-id') || `q-${idx}`;
+                  const expected = quoteTextSnapshotRef.current.get(id);
+                  const textEl = block.querySelector('.sp-scripture-text') || block;
+                  if (expected !== undefined && (textEl.textContent || '').trim() !== expected) {
+                    textEl.textContent = expected;
+                    mutated = true;
+                  }
+                });
+                if (mutated) {
+                  emitEditorContent();
+                  return;
+                }
+              }
               if (autoDetectRefs && el) {
                 const sel = window.getSelection();
                 if (sel && sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).startContainer)) {
@@ -1213,6 +1314,10 @@ export function NoteEditorPane({
               emitEditorContent();
             }}
             onPaste={(e) => {
+              if (isSelectionInsideQuote()) {
+                e.preventDefault();
+                return;
+              }
               if (!autoDetectRefs) return;
               const text = e.clipboardData?.getData('text/plain');
               if (!text || !/\d+:\d+/.test(text)) return;

@@ -366,6 +366,7 @@
   line-height: 1.6;
   color: hsl(var(--foreground) / 0.88);
   cursor: text;
+  caret-color: transparent;
   transition: border-color 0.15s ease;
 }
 .scribepad-editor .sp-scripture-block:hover {
