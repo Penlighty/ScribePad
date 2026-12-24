@@ -16,7 +16,15 @@ import {
   buildScriptureBlockHTML,
   buildScriptureRefHTML,
 } from '@/components/NoteEditorPane';
-import { BibleJumpTarget, BiblePane } from '@/components/BiblePane';
+import { BibleJumpTarget, BiblePane, VerseAnnotationPayload } from '@/components/BiblePane';
+import {
+  BibleHighlightMap,
+  loadBibleHighlights,
+  loadHighlightsFromDevice,
+  makeHighlightKey,
+  persistHighlightsLocally,
+  saveBibleHighlights,
+} from '@/services/bible-highlights';
 import { QuickNoteOverlay } from '@/components/FloatingQuickNote';
 import {
   loadNotesFromDevice,
@@ -59,10 +67,14 @@ const BibleVersionsPage = lazy(() =>
 const CompareVersesPage = lazy(() =>
   import('@/components/CompareVersesPage').then((m) => ({ default: m.CompareVersesPage }))
 );
+const VerseNotesPage = lazy(() =>
+  import('@/components/VerseNotesPage').then((m) => ({ default: m.VerseNotesPage }))
+);
 
 export function App() {
   const [notes, setNotes] = useState<SermonNote[]>(() => loadNotes());
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
+  const [verseHighlights, setVerseHighlights] = useState<BibleHighlightMap>(() => loadBibleHighlights());
   const initialAppStateRef = useRef(loadAppState(settings.defaultVersion));
 
   const [activeNoteId, setActiveNoteId] = useState<string | null>(() => {
@@ -86,6 +98,7 @@ export function App() {
     chapter: number;
     verses: number[];
   } | null>(null);
+  const [verseNotesTarget, setVerseNotesTarget] = useState<VerseAnnotationPayload | null>(null);
   const [settingsFocusProfile, setSettingsFocusProfile] = useState(false);
   const [showNotesPage, setShowNotesPage] = useState(initialAppStateRef.current.showNotesPage);
   const [searchResultsQuery, setSearchResultsQuery] = useState<string | null>(null);
@@ -131,6 +144,11 @@ export function App() {
         setSettings((prev) => ({ ...prev, ...deviceSettings }));
       }
     });
+    loadHighlightsFromDevice().then((deviceHighlights) => {
+      if (deviceHighlights && Object.keys(deviceHighlights).length > 0) {
+        setVerseHighlights((prev) => ({ ...deviceHighlights, ...prev }));
+      }
+    });
     hydrateOfflineBiblesFromDevice().catch(() => {});
   }, []);
 
@@ -144,6 +162,11 @@ export function App() {
     saveSettings(settings);
     persistSettingsLocally(settings);
   }, [settings]);
+
+  useEffect(() => {
+    saveBibleHighlights(verseHighlights);
+    persistHighlightsLocally(verseHighlights);
+  }, [verseHighlights]);
 
   // Handle widget / floating bubble deep links on launch & when resuming from background
   useEffect(() => {
@@ -354,6 +377,10 @@ export function App() {
         setSearchResultsQuery(null);
         return true;
       }
+      if (verseNotesTarget) {
+        setVerseNotesTarget(null);
+        return true;
+      }
       if (compareTarget) {
         setCompareTarget(null);
         return true;
@@ -415,6 +442,7 @@ export function App() {
     showOnboarding,
     showVersionsPage,
     searchResultsQuery,
+    verseNotesTarget,
     compareTarget,
     showNoteSettings,
     showReaderSettings,
@@ -686,6 +714,8 @@ export function App() {
         if (activeNote) handleUpdateNote({ ...activeNote, defaultVersion: v });
       }}
       existingAnchors={activeNote?.anchors || []}
+      allNotes={notes}
+      verseHighlights={verseHighlights}
       jumpTarget={jumpTarget}
       fontSize={settings.fontSize}
       theme={settings.theme}
@@ -707,27 +737,42 @@ export function App() {
         !isSideBySide && primaryTab === 'bible' ? () => setCompanionOpen((v) => !v) : undefined
       }
       onCreateAnchor={handleCreateAnchorFromBible}
+      onApplyVerseHighlight={({ version, bookId, chapter, verses, color }) => {
+        setVerseHighlights((prev) => {
+          const next = { ...prev };
+          verses.forEach((v) => {
+            next[makeHighlightKey(version, bookId, chapter, v)] = color;
+          });
+          return next;
+        });
+      }}
+      onOpenVerseNotes={(payload) => {
+        setBibleImmersive(false);
+        if (payload.matches.length === 1) {
+          const { note: targetNote, anchor } = payload.matches[0];
+          setActiveNoteId(targetNote.id);
+          setActiveAnchorId(anchor.id);
+          setActiveVersion(anchor.version || activeVersion);
+          setBibleOnlyMode(false);
+          setShowNotesPage(false);
+          setPrimaryTab('note');
+          setCompanionOpen(false);
+        } else {
+          setVerseNotesTarget(payload);
+        }
+      }}
       onSelectExistingAnchor={(id) => {
         setActiveAnchorId(id);
         if (!isSideBySide) setCompanionOpen(true);
       }}
-      onRemoveHighlight={({ bookId, chapter, verses }) => {
-        if (!activeNote) return;
-        const verseSet = new Set(verses);
-        const remaining = activeNote.anchors.filter((a) => {
-          if (a.bookId !== bookId || a.chapter !== chapter) return true;
-          return !a.verses.some((v) => verseSet.has(v));
-        });
-        if (remaining.length !== activeNote.anchors.length) {
-          handleUpdateNote({
-            ...activeNote,
-            anchors: remaining,
-            updatedAt: new Date().toISOString(),
+      onRemoveHighlight={({ bookId, chapter, verses, version }) => {
+        setVerseHighlights((prev) => {
+          const next = { ...prev };
+          verses.forEach((v) => {
+            delete next[makeHighlightKey(version, bookId, chapter, v)];
           });
-          if (activeAnchorId && !remaining.some((a) => a.id === activeAnchorId)) {
-            setActiveAnchorId(null);
-          }
-        }
+          return next;
+        });
       }}
       onCompareVerses={(target) => {
         setBibleImmersive(false);
@@ -849,6 +894,31 @@ export function App() {
                 setBibleOnlyMode(false);
                 handleOpenNote(noteId);
               }}
+            />
+          </Suspense>
+        </div>
+      ) : verseNotesTarget ? (
+        <div className="flex-1 overflow-y-auto">
+          <Suspense fallback={pageFallback}>
+            <VerseNotesPage
+              reference={verseNotesTarget.reference}
+              version={verseNotesTarget.version}
+              verseNumber={verseNotesTarget.verseNumber}
+              verseText={verseNotesTarget.verseText}
+              highlightColor={verseNotesTarget.highlightColor}
+              readerFont={settings.readerFont}
+              fontSize={settings.fontSize}
+              matches={verseNotesTarget.matches}
+              onOpenNoteAtAnchor={(noteId, anchorId) => {
+                setVerseNotesTarget(null);
+                setActiveNoteId(noteId);
+                setActiveAnchorId(anchorId);
+                setBibleOnlyMode(false);
+                setShowNotesPage(false);
+                setPrimaryTab('note');
+                setCompanionOpen(false);
+              }}
+              onBack={() => setVerseNotesTarget(null)}
             />
           </Suspense>
         </div>

@@ -168,6 +168,52 @@
   color: #fef3d6;
 }
 
+/* Realistic hand-drawn pen highlighter effect following each line's exact text length */
+.bible-pen-highlight {
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  padding: 0.08em 0.32em 0.05em 0.22em;
+  margin: 0 -0.1em;
+  border-radius: 0.75em 0.28em 0.82em 0.22em / 0.34em 0.56em 0.26em 0.62em;
+  background-repeat: no-repeat;
+}
+.bible-pen-yellow {
+  background-image: linear-gradient(103deg, transparent 0.8%, rgba(255, 224, 92, 0.42) 2.5%, rgba(255, 212, 58, 0.52) 52%, rgba(255, 224, 92, 0.36) 95.5%, transparent 98.2%);
+}
+.bible-pen-green {
+  background-image: linear-gradient(103deg, transparent 0.8%, rgba(114, 224, 148, 0.38) 2.5%, rgba(86, 206, 128, 0.46) 52%, rgba(114, 224, 148, 0.32) 95.5%, transparent 98.2%);
+}
+.bible-pen-blue {
+  background-image: linear-gradient(103deg, transparent 0.8%, rgba(122, 198, 255, 0.38) 2.5%, rgba(92, 176, 245, 0.46) 52%, rgba(122, 198, 255, 0.32) 95.5%, transparent 98.2%);
+}
+.bible-pen-orange {
+  background-image: linear-gradient(103deg, transparent 0.8%, rgba(255, 184, 132, 0.42) 2.5%, rgba(246, 158, 98, 0.50) 52%, rgba(255, 184, 132, 0.36) 95.5%, transparent 98.2%);
+}
+.bible-pen-pink {
+  background-image: linear-gradient(103deg, transparent 0.8%, rgba(255, 162, 205, 0.40) 2.5%, rgba(242, 132, 182, 0.48) 52%, rgba(255, 162, 205, 0.34) 95.5%, transparent 98.2%);
+}
+.bible-pen-purple {
+  background-image: linear-gradient(103deg, transparent 0.8%, rgba(196, 172, 255, 0.40) 2.5%, rgba(168, 138, 246, 0.48) 52%, rgba(196, 172, 255, 0.34) 95.5%, transparent 98.2%);
+}
+.dark .bible-pen-yellow {
+  background-image: linear-gradient(103deg, transparent 0.8%, rgba(251, 195, 65, 0.28) 2.5%, rgba(251, 195, 65, 0.34) 52%, rgba(251, 195, 65, 0.22) 95.5%, transparent 98.2%);
+}
+.dark .bible-pen-green {
+  background-image: linear-gradient(103deg, transparent 0.8%, rgba(74, 222, 128, 0.24) 2.5%, rgba(74, 222, 128, 0.30) 52%, rgba(74, 222, 128, 0.20) 95.5%, transparent 98.2%);
+}
+.dark .bible-pen-blue {
+  background-image: linear-gradient(103deg, transparent 0.8%, rgba(96, 165, 250, 0.26) 2.5%, rgba(96, 165, 250, 0.32) 52%, rgba(96, 165, 250, 0.22) 95.5%, transparent 98.2%);
+}
+.dark .bible-pen-orange {
+  background-image: linear-gradient(103deg, transparent 0.8%, rgba(251, 146, 60, 0.26) 2.5%, rgba(251, 146, 60, 0.32) 52%, rgba(251, 146, 60, 0.22) 95.5%, transparent 98.2%);
+}
+.dark .bible-pen-pink {
+  background-image: linear-gradient(103deg, transparent 0.8%, rgba(244, 114, 182, 0.26) 2.5%, rgba(244, 114, 182, 0.32) 52%, rgba(244, 114, 182, 0.22) 95.5%, transparent 98.2%);
+}
+.dark .bible-pen-purple {
+  background-image: linear-gradient(103deg, transparent 0.8%, rgba(167, 139, 250, 0.28) 2.5%, rgba(167, 139, 250, 0.34) 52%, rgba(167, 139, 250, 0.22) 95.5%, transparent 98.2%);
+}
+
 /* Pulse highlight when jumping to a verse from a note */
 @keyframes verse-flash {
   0% {

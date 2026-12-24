@@ -19,6 +19,7 @@ import {
   getTranslationLabel,
   searchBible,
 } from '@/services/bible';
+import { BibleHighlightMap, makeHighlightKey } from '@/services/bible-highlights';
 import { formatVerseRange, parseScriptureReference } from '@/lib/scripture-utils';
 import {
   HIGHLIGHT_COLORS,
@@ -26,6 +27,7 @@ import {
   ReaderAlign,
   ReaderFont,
   ScriptureAnchor,
+  SermonNote,
   ThemeMode,
 } from '@/types';
 import { cn } from '@/lib/utils';
@@ -45,10 +47,21 @@ export interface BibleJumpTarget {
   ts: number;
 }
 
+export interface VerseAnnotationPayload {
+  reference: string;
+  version: string;
+  verseNumber: number;
+  verseText: string;
+  highlightColor?: HighlightColor;
+  matches: { note: SermonNote; anchor: ScriptureAnchor }[];
+}
+
 interface BiblePaneProps {
   activeVersion: string;
   onVersionChange: (version: string) => void;
   existingAnchors: ScriptureAnchor[];
+  allNotes?: SermonNote[];
+  verseHighlights?: BibleHighlightMap;
   jumpTarget: BibleJumpTarget | null;
   fontSize: number;
   theme?: ThemeMode;
@@ -79,8 +92,16 @@ interface BiblePaneProps {
     color: HighlightColor;
     mode: 'quote' | 'annotate';
   }) => void;
+  onApplyVerseHighlight?: (payload: {
+    version: string;
+    bookId: number;
+    chapter: number;
+    verses: number[];
+    color: HighlightColor;
+  }) => void;
+  onOpenVerseNotes?: (payload: VerseAnnotationPayload) => void;
   onSelectExistingAnchor?: (anchorId: string) => void;
-  onRemoveHighlight?: (payload: { bookId: number; chapter: number; verses: number[] }) => void;
+  onRemoveHighlight?: (payload: { bookId: number; chapter: number; verses: number[]; version: string }) => void;
   onCompareVerses?: (payload: { bookId: number; chapter: number; verses: number[] }) => void;
   onImmersiveChange?: (immersive: boolean) => void;
   onClose?: () => void;
@@ -90,6 +111,8 @@ export function BiblePane({
   activeVersion,
   onVersionChange,
   existingAnchors,
+  allNotes = [],
+  verseHighlights = {},
   jumpTarget,
   fontSize,
   readerFont = 'serif',
@@ -101,6 +124,8 @@ export function BiblePane({
   isNoteSplitOpen = false,
   onToggleNoteSplit,
   onCreateAnchor,
+  onApplyVerseHighlight,
+  onOpenVerseNotes,
   onSelectExistingAnchor,
   onRemoveHighlight,
   onCompareVerses,
@@ -345,7 +370,7 @@ export function BiblePane({
     });
   }, [activeVersion, bookId, chapter, isLoading, loadedKey, verses, scrollSignal]);
 
-  // Map verses in the current chapter to existing note anchors
+  // Map verses in the current chapter to existing note anchors (active note)
   const verseAnchorMap = useMemo(() => {
     const map = new Map<number, ScriptureAnchor>();
     existingAnchors
@@ -355,6 +380,28 @@ export function BiblePane({
       });
     return map;
   }, [existingAnchors, bookId, chapter]);
+
+  // Map verses in the current chapter & EXACT active version to ALL notes that annotated them
+  const verseAnnotationsMap = useMemo(() => {
+    const activeUpper = activeVersion.toUpperCase();
+    const map = new Map<number, { note: SermonNote; anchor: ScriptureAnchor }[]>();
+    allNotes.forEach((n) => {
+      (n.anchors || []).forEach((a) => {
+        if (
+          a.bookId === bookId &&
+          a.chapter === chapter &&
+          (a.version || '').toUpperCase() === activeUpper
+        ) {
+          a.verses.forEach((v) => {
+            const list = map.get(v) || [];
+            list.push({ note: n, anchor: a });
+            map.set(v, list);
+          });
+        }
+      });
+    });
+    return map;
+  }, [allNotes, bookId, chapter, activeVersion]);
 
   const toggleVerse = (vNum: number) => {
     setSelectedVerses((prev) =>
@@ -1111,9 +1158,11 @@ export function BiblePane({
               {verses.map((v) => {
                 const isSelected = selectedVerses.includes(v.verse);
                 const linkedAnchor = verseAnchorMap.get(v.verse);
+                const versionMatches = verseAnnotationsMap.get(v.verse) || [];
+                const markerColor = verseHighlights[makeHighlightKey(activeVersion, bookId, chapter, v.verse)];
                 const hasSpotlight = spotlightVerses.length > 0;
                 const isSpotlighted = spotlightVerses.includes(v.verse);
-                const colorMeta = linkedAnchor ? HIGHLIGHT_COLORS[linkedAnchor.color] : null;
+                const activeColor: HighlightColor | undefined = markerColor;
 
                 return (
                   <div
@@ -1129,7 +1178,7 @@ export function BiblePane({
                       'group relative px-2 py-1 rounded-xl cursor-pointer transition-opacity duration-200',
                       hasSpotlight && !isSpotlighted && 'opacity-30',
                       hasSpotlight && isSpotlighted && 'opacity-100 bg-primary/12 shadow-[0_2px_14px_rgba(249,189,59,0.16)]',
-                      !hasSpotlight && !linkedAnchor && !isSelected && 'hover:bg-surface-low/60'
+                      !hasSpotlight && !markerColor && !linkedAnchor && !isSelected && 'hover:bg-surface-low/60'
                     )}
                   >
                     <sup className="font-sans font-bold text-[0.7em] text-amber-600/90 dark:text-amber-400 mr-1.5 select-none">
@@ -1137,27 +1186,44 @@ export function BiblePane({
                     </sup>
                     <span
                       className={cn(
-                        isSelected
-                          ? 'underline decoration-dotted decoration-2 decoration-foreground/60 underline-offset-[5px] bg-primary/10 rounded px-0.5'
-                          : linkedAnchor && colorMeta
-                            ? `underline ${colorMeta.underline}`
-                            : ''
+                        activeColor && `bible-pen-highlight bible-pen-${activeColor}`,
+                        isSelected && 'underline decoration-dotted decoration-2 decoration-foreground/60 underline-offset-[5px]'
                       )}
                     >
                       {v.text}
                     </span>
-                    {linkedAnchor && colorMeta && (
+                    {versionMatches.length > 0 && (
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          onSelectExistingAnchor?.(linkedAnchor.id);
+                          if (onOpenVerseNotes) {
+                            onOpenVerseNotes({
+                              reference: `${currentBook.name} ${chapter}:${v.verse}`,
+                              version: activeVersion.toUpperCase(),
+                              verseNumber: v.verse,
+                              verseText: v.text,
+                              highlightColor: activeColor,
+                              matches: versionMatches,
+                            });
+                          } else if (versionMatches[0]) {
+                            onSelectExistingAnchor?.(versionMatches[0].anchor.id);
+                          }
                         }}
-                        className="inline-flex items-center gap-1 ml-1.5 px-1.5 py-0 rounded-full text-[9px] font-sans font-bold text-muted-foreground hover:text-foreground align-middle transition-colors"
-                        title={`Open linked note (${linkedAnchor.version})`}
+                        className="inline-flex items-center gap-0.5 ml-1.5 px-1.5 py-0.5 rounded-full bg-surface-low hover:bg-primary/25 text-muted-foreground hover:text-foreground align-middle transition-colors border border-border/50"
+                        title={
+                          versionMatches.length === 1
+                            ? `Open note: ${versionMatches[0].note.title || 'Untitled Note'}`
+                            : `Annotated in ${versionMatches.length} notes — tap to view all`
+                        }
+                        aria-label={`View ${versionMatches.length} ${versionMatches.length === 1 ? 'note' : 'notes'} for ${currentBook.name} ${chapter}:${v.verse}`}
                       >
-                        <span className={cn('w-1.5 h-1.5 rounded-full', colorMeta.dot)} />
-                        {linkedAnchor.version}
+                        <NoteIcon className="w-3 h-3" />
+                        {versionMatches.length > 1 && (
+                          <span className="text-[9px] font-sans font-extrabold leading-none">
+                            {versionMatches.length}
+                          </span>
+                        )}
                       </button>
                     )}
                   </div>
@@ -1255,7 +1321,12 @@ export function BiblePane({
                 <button
                   type="button"
                   onClick={() => {
-                    onRemoveHighlight?.({ bookId, chapter, verses: selectedVerses });
+                    onRemoveHighlight?.({
+                      bookId,
+                      chapter,
+                      verses: selectedVerses,
+                      version: activeVersion,
+                    });
                     setSelectedVerses([]);
                     setExpandColors(false);
                   }}
@@ -1268,13 +1339,22 @@ export function BiblePane({
                 {(expandColors ? [...primaryColors, ...extraColors] : primaryColors).map((c) => (
                   <button
                     key={c}
-                    onClick={() => setSelectedColor(c)}
+                    onClick={() => {
+                      setSelectedColor(c);
+                      onApplyVerseHighlight?.({
+                        version: activeVersion,
+                        bookId,
+                        chapter,
+                        verses: selectedVerses,
+                        color: c,
+                      });
+                    }}
                     className={cn(
                       'w-8 h-8 rounded-full shrink-0 transition-transform active:scale-90',
                       HIGHLIGHT_COLORS[c].dot,
                       selectedColor === c && 'ring-2 ring-offset-2 ring-foreground/60 scale-105'
                     )}
-                    title={HIGHLIGHT_COLORS[c].label}
+                    title={`Highlight ${HIGHLIGHT_COLORS[c].label}`}
                   />
                 ))}
                 {!expandColors && (
