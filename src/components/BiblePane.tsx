@@ -832,17 +832,17 @@ export function BiblePane({
               {pickerStep === 'book' && (() => {
                 const getBookSectionClass = (id: number) => {
                   // Old Testament
-                  if (id <= 5) return 'bg-amber-500/10 hover:bg-amber-500/20 border-l-[3px] border-l-amber-500/80 text-foreground';
-                  if (id <= 17) return 'bg-orange-500/10 hover:bg-orange-500/20 border-l-[3px] border-l-orange-500/75 text-foreground';
-                  if (id <= 22) return 'bg-emerald-500/10 hover:bg-emerald-500/20 border-l-[3px] border-l-emerald-500/75 text-foreground';
-                  if (id <= 27) return 'bg-sky-500/10 hover:bg-sky-500/20 border-l-[3px] border-l-sky-500/75 text-foreground';
-                  if (id <= 39) return 'bg-violet-500/10 hover:bg-violet-500/20 border-l-[3px] border-l-violet-500/75 text-foreground';
+                  if (id <= 5) return 'bg-amber-500/10 hover:bg-amber-500/20 text-foreground';
+                  if (id <= 17) return 'bg-orange-500/10 hover:bg-orange-500/20 text-foreground';
+                  if (id <= 22) return 'bg-emerald-500/10 hover:bg-emerald-500/20 text-foreground';
+                  if (id <= 27) return 'bg-sky-500/10 hover:bg-sky-500/20 text-foreground';
+                  if (id <= 39) return 'bg-violet-500/10 hover:bg-violet-500/20 text-foreground';
                   // New Testament
-                  if (id <= 43) return 'bg-rose-500/10 hover:bg-rose-500/20 border-l-[3px] border-l-rose-500/80 text-foreground';
-                  if (id === 44) return 'bg-orange-500/10 hover:bg-orange-500/20 border-l-[3px] border-l-orange-500/75 text-foreground';
-                  if (id <= 57) return 'bg-teal-500/10 hover:bg-teal-500/20 border-l-[3px] border-l-teal-500/75 text-foreground';
-                  if (id <= 65) return 'bg-indigo-500/10 hover:bg-indigo-500/20 border-l-[3px] border-l-indigo-500/75 text-foreground';
-                  return 'bg-fuchsia-500/10 hover:bg-fuchsia-500/20 border-l-[3px] border-l-fuchsia-500/80 text-foreground';
+                  if (id <= 43) return 'bg-rose-500/10 hover:bg-rose-500/20 text-foreground';
+                  if (id === 44) return 'bg-orange-500/10 hover:bg-orange-500/20 text-foreground';
+                  if (id <= 57) return 'bg-teal-500/10 hover:bg-teal-500/20 text-foreground';
+                  if (id <= 65) return 'bg-indigo-500/10 hover:bg-indigo-500/20 text-foreground';
+                  return 'bg-fuchsia-500/10 hover:bg-fuchsia-500/20 text-foreground';
                 };
 
                 const otBooks = filteredBooks.filter((b) => b.id <= 39);
