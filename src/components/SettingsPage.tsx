@@ -1,6 +1,7 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Check,
   Download,
   FolderOpen,
   HardDrive,
@@ -18,6 +19,7 @@ import {
 } from '@/services/local-device-storage';
 import { SCRIBERA_URL } from '@/services/daily-thoughts';
 import { BibleIcon } from '@/components/icons/ScribeIcons';
+import { M3Slider } from '@/components/ui/M3Slider';
 import { cn } from '@/lib/utils';
 
 interface SettingsPageProps {
@@ -38,12 +40,28 @@ export function SettingsPage({
   onImportNotes,
 }: SettingsPageProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [nameDraft, setNameDraft] = useState(settings.userName || '');
+  const [nameSaved, setNameSaved] = useState(false);
   const [storageMsg, setStorageMsg] = useState<string>('');
-  const storageInfo = getDeviceStorageInfo();
+  const [storageInfo, setStorageInfo] = useState(() => getDeviceStorageInfo());
+
+  useEffect(() => {
+    setNameDraft(settings.userName || '');
+  }, [settings.userName]);
+
+  const hasUnsavedName = nameDraft.trim() !== (settings.userName || '').trim();
+
+  const handleSaveName = (e: React.FormEvent) => {
+    e.preventDefault();
+    onUpdate({ userName: nameDraft.trim() });
+    setNameSaved(true);
+    window.setTimeout(() => setNameSaved(false), 2000);
+  };
 
   const handleRequestStorage = async () => {
-    const res = await requestDeviceStorageAccess();
+    const res = await requestDeviceStorageAccess(notes);
     setStorageMsg(res.message);
+    setStorageInfo(getDeviceStorageInfo());
   };
 
   const handleImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -81,29 +99,62 @@ export function SettingsPage({
 
       {/* Clean, Flat Grouped Sections (no card-in-card clutter) */}
       <main className="w-full max-w-xl mx-auto px-5 py-6 pb-20 space-y-8 flex-1">
-        {/* Profile Section */}
+        {/* Profile Section with explicit Save Changes authorization */}
         <section className="space-y-2.5">
           <h2 className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground px-1">
             Profile
           </h2>
-          <div className="rounded-2xl bg-card border border-border/50 px-4 py-3.5 flex items-center gap-3.5">
-            <div className="w-11 h-11 rounded-full btn-honey flex items-center justify-center text-base font-extrabold shrink-0">
-              {(settings.userName?.trim()?.[0] || 'F').toUpperCase()}
+          <form
+            onSubmit={handleSaveName}
+            className="rounded-2xl bg-card border border-border/50 p-4 space-y-3.5"
+          >
+            <div className="flex items-center gap-3.5">
+              <div className="w-11 h-11 rounded-full btn-honey flex items-center justify-center text-base font-extrabold shrink-0">
+                {(nameDraft.trim()?.[0] || 'F').toUpperCase()}
+              </div>
+              <div className="flex-1 min-w-0">
+                <label
+                  htmlFor="scribepad-display-name"
+                  className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block"
+                >
+                  Display Name
+                </label>
+                <input
+                  id="scribepad-display-name"
+                  type="text"
+                  value={nameDraft}
+                  onChange={(e) => {
+                    setNameDraft(e.target.value);
+                    if (nameSaved) setNameSaved(false);
+                  }}
+                  placeholder="Enter your name"
+                  autoFocus={focusProfile}
+                  className="w-full bg-transparent text-base font-bold outline-none placeholder:text-muted-foreground/45"
+                />
+              </div>
             </div>
-            <div className="flex-1 min-w-0">
-              <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block">
-                Display Name
-              </label>
-              <input
-                type="text"
-                value={settings.userName || ''}
-                onChange={(e) => onUpdate({ userName: e.target.value })}
-                placeholder="Enter your name"
-                autoFocus={focusProfile}
-                className="w-full bg-transparent text-base font-bold outline-none placeholder:text-muted-foreground/45"
-              />
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-border/40">
+              {nameSaved && (
+                <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                  <Check className="w-3.5 h-3.5" />
+                  Saved
+                </span>
+              )}
+              <button
+                type="submit"
+                disabled={!hasUnsavedName && !nameSaved}
+                className={cn(
+                  'px-4 py-2 rounded-full text-xs font-bold transition-all active:scale-95',
+                  hasUnsavedName
+                    ? 'btn-honey shadow-sm'
+                    : 'bg-surface-low text-muted-foreground opacity-60 cursor-default'
+                )}
+              >
+                Save Changes
+              </button>
             </div>
-          </div>
+          </form>
         </section>
 
         {/* Appearance & Reading */}
@@ -155,19 +206,20 @@ export function SettingsPage({
               </select>
             </div>
 
-            <div className="p-4 space-y-2">
+            <div className="p-4 space-y-1.5">
               <div className="flex items-center justify-between">
                 <span className="text-sm font-semibold">Text Size</span>
-                <span className="text-xs font-bold text-muted-foreground">{settings.fontSize}px</span>
+                <span className="text-xs font-extrabold tabular-nums px-2 py-0.5 rounded-full bg-surface-low text-foreground">
+                  {settings.fontSize}px
+                </span>
               </div>
-              <input
-                type="range"
+              <M3Slider
                 min={13}
                 max={24}
                 step={1}
                 value={settings.fontSize}
-                onChange={(e) => onUpdate({ fontSize: Number(e.target.value) })}
-                className="w-full accent-[#f9bd3b]"
+                onChange={(val) => onUpdate({ fontSize: val })}
+                ariaLabel="Default text size"
               />
             </div>
           </div>
@@ -246,7 +298,7 @@ export function SettingsPage({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-low hover:bg-surface-mid text-[11px] font-bold shrink-0 transition-colors"
               >
                 <FolderOpen className="w-3.5 h-3.5" />
-                Access
+                {storageInfo.permissionGranted ? 'Manage' : 'Grant Access'}
               </button>
             </div>
 

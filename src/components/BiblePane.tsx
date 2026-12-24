@@ -1,14 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlignCenter,
-  AlignLeft,
   Check,
   ChevronLeft,
   ChevronRight,
   Loader2,
-  Moon,
   Search,
-  Sun,
   X,
 } from 'lucide-react';
 import {
@@ -64,6 +60,7 @@ interface BiblePaneProps {
     readerAlign?: ReaderAlign;
     readerBrightness?: number;
   }) => void;
+  onOpenReaderSettings?: () => void;
   isNoteSplitOpen?: boolean;
   onToggleNoteSplit?: () => void;
   onCreateAnchor: (payload: {
@@ -88,17 +85,15 @@ export function BiblePane({
   existingAnchors,
   jumpTarget,
   fontSize,
-  theme = 'light',
   readerFont = 'serif',
   readerAlign = 'left',
   readerBrightness = 1,
-  onUpdatePrefs,
+  onOpenReaderSettings,
   isNoteSplitOpen = false,
   onToggleNoteSplit,
   onCreateAnchor,
   onSelectExistingAnchor,
   onImmersiveChange,
-  onClose,
 }: BiblePaneProps) {
   const [bookId, setBookId] = useState<number>(43); // John
   const [chapter, setChapter] = useState<number>(3);
@@ -539,14 +534,15 @@ export function BiblePane({
           </button>
           <button
             onClick={() => {
-              setShowPrefs((v) => !v);
               setShowBookPicker(false);
               setShowSearch(false);
+              if (onOpenReaderSettings) {
+                onOpenReaderSettings();
+              } else {
+                setShowPrefs((v) => !v);
+              }
             }}
-            className={cn(
-              'px-2.5 py-1.5 rounded-full font-serif text-sm font-extrabold transition-colors',
-              showPrefs ? 'bg-primary text-primary-foreground' : 'hover:bg-surface-mid text-muted-foreground hover:text-foreground'
-            )}
+            className="px-2.5 py-1.5 rounded-full font-serif text-sm font-extrabold transition-colors hover:bg-surface-mid text-muted-foreground hover:text-foreground"
             title="Reader Preferences (font, size, color)"
             aria-label="Bible reader preferences"
           >
@@ -568,151 +564,6 @@ export function BiblePane({
           )}
         </div>
       </div>
-
-      {/* Scribera-Style Compact Bible Reader Preferences Popover */}
-      {showPrefs && (
-        <>
-          <div
-            className="absolute inset-0 z-20 bg-black/15 backdrop-blur-[1px]"
-            onClick={() => setShowPrefs(false)}
-          />
-          <div className="absolute right-2.5 top-[54px] z-30 w-[min(320px,calc(100%-20px))] rounded-2xl bg-card border border-border/80 shadow-[0_18px_40px_rgba(40,35,31,0.16)] p-4 space-y-4 sheet-enter">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground">
-                Reader Settings
-              </h3>
-              <button
-                onClick={() => setShowPrefs(false)}
-                className="p-1 rounded-full hover:bg-surface-mid text-muted-foreground"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            {/* Brightness Slider */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-muted-foreground">Brightness</span>
-                <span className="font-bold">{Math.round(readerBrightness * 100)}%</span>
-              </div>
-              <input
-                type="range"
-                min={65}
-                max={100}
-                step={5}
-                value={Math.round(readerBrightness * 100)}
-                onChange={(e) => onUpdatePrefs?.({ readerBrightness: Number(e.target.value) / 100 })}
-                className="w-full accent-[#f9bd3b]"
-              />
-            </div>
-
-            {/* Font Size Slider */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold text-muted-foreground">Text Size</span>
-                <span className="font-bold">{fontSize}px</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] font-bold text-muted-foreground">A</span>
-                <input
-                  type="range"
-                  min={13}
-                  max={24}
-                  step={1}
-                  value={fontSize}
-                  onChange={(e) => onUpdatePrefs?.({ fontSize: Number(e.target.value) })}
-                  className="flex-1 accent-[#f9bd3b]"
-                />
-                <span className="text-base font-extrabold">A</span>
-              </div>
-            </div>
-
-            {/* Font Family */}
-            <div className="space-y-1.5">
-              <span className="text-xs font-semibold text-muted-foreground">Font</span>
-              <div className="grid grid-cols-3 gap-1.5">
-                {([
-                  { id: 'serif', label: 'Serif', cls: 'font-serif' },
-                  { id: 'sans', label: 'Sans', cls: 'font-sans' },
-                  { id: 'mono', label: 'Mono', cls: 'font-mono' },
-                ] as { id: ReaderFont; label: string; cls: string }[]).map((f) => (
-                  <button
-                    key={f.id}
-                    onClick={() => onUpdatePrefs?.({ readerFont: f.id })}
-                    className={cn(
-                      'py-1.5 rounded-xl text-xs font-semibold border transition-colors',
-                      f.cls,
-                      readerFont === f.id
-                        ? 'bg-primary text-primary-foreground border-primary'
-                        : 'bg-surface-low border-transparent hover:border-border'
-                    )}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Text Alignment */}
-            <div className="space-y-1.5">
-              <span className="text-xs font-semibold text-muted-foreground">Alignment</span>
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  onClick={() => onUpdatePrefs?.({ readerAlign: 'left' })}
-                  className={cn(
-                    'flex items-center justify-center gap-1.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors',
-                    readerAlign === 'left'
-                      ? 'bg-primary text-primary-foreground border-primary'
-                      : 'bg-surface-low border-transparent hover:border-border'
-                  )}
-                >
-                  <AlignLeft className="w-3.5 h-3.5" /> Left
-                </button>
-                <button
-                  onClick={() => onUpdatePrefs?.({ readerAlign: 'center' })}
-                  className={cn(
-                    'flex items-center justify-center gap-1.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors',
-                    readerAlign === 'center'
-                      ? 'bg-primary text-primary-foreground border-primary'
-                      : 'bg-surface-low border-transparent hover:border-border'
-                  )}
-                >
-                  <AlignCenter className="w-3.5 h-3.5" /> Center
-                </button>
-              </div>
-            </div>
-
-            {/* Color Mode */}
-            <div className="space-y-1.5">
-              <span className="text-xs font-semibold text-muted-foreground">Color Mode</span>
-              <div className="grid grid-cols-3 gap-1.5">
-                {([
-                  { id: 'light', label: 'Light', icon: Sun },
-                  { id: 'sepia', label: 'Sepia', icon: Sun },
-                  { id: 'dark', label: 'Dark', icon: Moon },
-                ] as { id: ThemeMode; label: string; icon: React.ElementType }[]).map((m) => {
-                  const Icon = m.icon;
-                  return (
-                    <button
-                      key={m.id}
-                      onClick={() => onUpdatePrefs?.({ theme: m.id })}
-                      className={cn(
-                        'flex items-center justify-center gap-1 py-1.5 rounded-xl text-xs font-semibold border transition-colors',
-                        theme === m.id
-                          ? 'bg-primary text-primary-foreground border-primary'
-                          : 'bg-surface-low border-transparent hover:border-border'
-                      )}
-                    >
-                      <Icon className="w-3.5 h-3.5" />
-                      {m.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        </>
-      )}
 
       {/* Unified Compact Floating Stepped Reference Picker (Book → Ch → Verse) */}
       {showBookPicker && (

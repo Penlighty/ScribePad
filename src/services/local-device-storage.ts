@@ -3,14 +3,21 @@ import { SermonNote } from '@/types';
 const STORAGE_DIR = 'ScribePad';
 const STORAGE_FILE = `${STORAGE_DIR}/notes.json`;
 const NOTES_KEY = 'scribepad_notes_v2';
+const IDB_NAME = 'scribepad_fs_v1';
+const IDB_STORE = 'handles';
+const IDB_HANDLE_KEY = 'notes_file';
 
-export type StorageLocationStatus = 'device' | 'browser';
+export type StorageLocationStatus = 'device' | 'web-file' | 'browser';
 
 export interface DeviceStorageInfo {
   status: StorageLocationStatus;
   locationLabel: string;
   permissionGranted: boolean;
+  supportsDirectFileAccess: boolean;
 }
+
+let cachedWebHandle: any | null = null;
+let writeTimer: number | null = null;
 
 function getCapacitorFilesystem(): any | null {
   try {
@@ -24,6 +31,63 @@ function getCapacitorFilesystem(): any | null {
   return null;
 }
 
+export function isWebFileSystemSupported(): boolean {
+  return typeof window !== 'undefined' && typeof (window as any).showSaveFilePicker === 'function';
+}
+
+function openHandleDB(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) {
+          db.createObjectStore(IDB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function saveWebHandle(handle: any): Promise<void> {
+  cachedWebHandle = handle;
+  const db = await openHandleDB();
+  if (!db) return;
+  try {
+    await new Promise<void>((resolve) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).put(handle, IDB_HANDLE_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  } catch {
+    // ignore
+  }
+}
+
+async function getSavedWebHandle(): Promise<any | null> {
+  if (cachedWebHandle) return cachedWebHandle;
+  const db = await openHandleDB();
+  if (!db) return null;
+  try {
+    const handle = await new Promise<any>((resolve) => {
+      const tx = db.transaction(IDB_STORE, 'readonly');
+      const req = tx.objectStore(IDB_STORE).get(IDB_HANDLE_KEY);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => resolve(null);
+    });
+    if (handle) cachedWebHandle = handle;
+    return handle;
+  } catch {
+    return null;
+  }
+}
+
 export function getDeviceStorageInfo(): DeviceStorageInfo {
   const fs = getCapacitorFilesystem();
   if (fs) {
@@ -31,68 +95,132 @@ export function getDeviceStorageInfo(): DeviceStorageInfo {
       status: 'device',
       locationLabel: `Device storage (Documents/${STORAGE_DIR})`,
       permissionGranted: true,
+      supportsDirectFileAccess: true,
+    };
+  }
+  if (cachedWebHandle) {
+    return {
+      status: 'web-file',
+      locationLabel: `Linked file: ${cachedWebHandle.name || 'scribepad-notes.json'}`,
+      permissionGranted: true,
+      supportsDirectFileAccess: true,
+    };
+  }
+  if (isWebFileSystemSupported()) {
+    return {
+      status: 'browser',
+      locationLabel: 'Browser storage (tap Grant Access to link a local file)',
+      permissionGranted: false,
+      supportsDirectFileAccess: true,
     };
   }
   return {
     status: 'browser',
     locationLabel: 'Local device storage (offline ready)',
     permissionGranted: true,
+    supportsDirectFileAccess: false,
   };
 }
 
 /**
- * Requests local file storage permission on native Android/iOS builds.
- * On web browsers, localStorage is already available with no prompt required.
+ * Requests local file access permission:
+ * - On Android/iOS APK: uses Capacitor Filesystem.requestPermissions().
+ * - On Web (Chrome/Edge): uses File System Access API to link a local JSON file with read/write permission.
  */
-export async function requestDeviceStorageAccess(): Promise<{ granted: boolean; message: string }> {
+export async function requestDeviceStorageAccess(
+  notesToSync?: SermonNote[]
+): Promise<{ granted: boolean; message: string }> {
   const fs = getCapacitorFilesystem();
-  if (!fs) {
-    return {
-      granted: true,
-      message: 'Notes are saved locally on this device.',
-    };
+  if (fs) {
+    try {
+      if (typeof fs.requestPermissions === 'function') {
+        const result = await fs.requestPermissions();
+        const state = result?.publicStorage || result?.storage || 'granted';
+        if (state === 'denied') {
+          return {
+            granted: false,
+            message: 'Storage permission denied. Enable it in device Settings to save locally.',
+          };
+        }
+      }
+      if (notesToSync) {
+        await writeToCapacitor(fs, notesToSync);
+      }
+      return {
+        granted: true,
+        message: `File access granted. Saving directly to Documents/${STORAGE_DIR}.`,
+      };
+    } catch {
+      return {
+        granted: false,
+        message: 'Could not request device storage access.',
+      };
+    }
   }
 
-  try {
-    if (typeof fs.requestPermissions === 'function') {
-      const result = await fs.requestPermissions();
-      const state = result?.publicStorage || result?.storage || 'granted';
-      if (state === 'denied') {
+  // Web File System Access API
+  if (isWebFileSystemSupported()) {
+    try {
+      let handle = await getSavedWebHandle();
+      if (handle && typeof handle.requestPermission === 'function') {
+        const perm = await handle.requestPermission({ mode: 'readwrite' });
+        if (perm === 'granted') {
+          if (notesToSync) await writeToWebHandle(handle, notesToSync);
+          return {
+            granted: true,
+            message: `Access granted to ${handle.name || 'scribepad-notes.json'}.`,
+          };
+        }
+      }
+
+      handle = await (window as any).showSaveFilePicker({
+        suggestedName: 'scribepad-notes.json',
+        types: [
+          {
+            description: 'ScribePad Notes Backup (JSON)',
+            accept: { 'application/json': ['.json'] },
+          },
+        ],
+      });
+      await saveWebHandle(handle);
+      if (notesToSync) await writeToWebHandle(handle, notesToSync);
+      return {
+        granted: true,
+        message: `Linked ${handle.name || 'scribepad-notes.json'} for local auto-save.`,
+      };
+    } catch (err: any) {
+      if (err?.name === 'AbortError') {
         return {
           granted: false,
-          message: 'Storage permission denied. Enable it in device Settings to save backups.',
+          message: 'File access cancelled. Notes remain saved in offline browser storage.',
         };
       }
+      return {
+        granted: false,
+        message: 'Could not open local file picker. Using offline browser storage.',
+      };
     }
-    return {
-      granted: true,
-      message: `Saving directly to Documents/${STORAGE_DIR}.`,
-    };
-  } catch {
-    return {
-      granted: false,
-      message: 'Could not request device storage access.',
-    };
   }
+
+  return {
+    granted: true,
+    message: 'Direct file picker is not supported in this browser. Notes are saved offline locally.',
+  };
 }
 
-/**
- * Persists notes to native device filesystem (when available) AND localStorage cache.
- */
-export async function persistNotesLocally(notes: SermonNote[]): Promise<void> {
-  try {
-    localStorage.setItem(NOTES_KEY, JSON.stringify(notes));
-  } catch {
-    // ignore storage quota errors
-  }
+function serializeNotesPayload(notes: SermonNote[]): string {
+  return JSON.stringify(
+    { app: 'ScribePad', version: 2, updatedAt: new Date().toISOString(), notes },
+    null,
+    2
+  );
+}
 
-  const fs = getCapacitorFilesystem();
-  if (!fs) return;
-
+async function writeToCapacitor(fs: any, notes: SermonNote[]): Promise<void> {
   try {
     await fs.writeFile({
       path: STORAGE_FILE,
-      data: JSON.stringify({ app: 'ScribePad', version: 2, updatedAt: new Date().toISOString(), notes }, null, 2),
+      data: serializeNotesPayload(notes),
       directory: 'DOCUMENTS',
       encoding: 'utf8',
       recursive: true,
@@ -102,24 +230,80 @@ export async function persistNotesLocally(notes: SermonNote[]): Promise<void> {
   }
 }
 
+async function writeToWebHandle(handle: any, notes: SermonNote[]): Promise<void> {
+  try {
+    if (typeof handle.queryPermission === 'function') {
+      const perm = await handle.queryPermission({ mode: 'readwrite' });
+      if (perm !== 'granted') return;
+    }
+    const writable = await handle.createWritable();
+    await writable.write(serializeNotesPayload(notes));
+    await writable.close();
+  } catch {
+    // Ignore transient file errors
+  }
+}
+
 /**
- * Reads notes from native device filesystem if present, returning null if unavailable.
+ * Persists notes immediately to localStorage and debounces disk/file writes
+ * so rapid typing stays fast and responsive.
+ */
+export function persistNotesLocally(notes: SermonNote[]): void {
+  try {
+    localStorage.setItem(NOTES_KEY, JSON.stringify(notes));
+  } catch {
+    // ignore storage quota errors
+  }
+
+  if (writeTimer) window.clearTimeout(writeTimer);
+  writeTimer = window.setTimeout(async () => {
+    const fs = getCapacitorFilesystem();
+    if (fs) {
+      await writeToCapacitor(fs, notes);
+      return;
+    }
+    const handle = await getSavedWebHandle();
+    if (handle) {
+      await writeToWebHandle(handle, notes);
+    }
+  }, 350);
+}
+
+/**
+ * Reads notes from native device filesystem OR previously granted web file handle.
  */
 export async function loadNotesFromDevice(): Promise<SermonNote[] | null> {
   const fs = getCapacitorFilesystem();
-  if (!fs) return null;
+  if (fs) {
+    try {
+      const file = await fs.readFile({
+        path: STORAGE_FILE,
+        directory: 'DOCUMENTS',
+        encoding: 'utf8',
+      });
+      const parsed = JSON.parse(file?.data || '{}');
+      if (Array.isArray(parsed?.notes)) return parsed.notes;
+      if (Array.isArray(parsed)) return parsed;
+    } catch {
+      // File not yet created
+    }
+    return null;
+  }
 
-  try {
-    const file = await fs.readFile({
-      path: STORAGE_FILE,
-      directory: 'DOCUMENTS',
-      encoding: 'utf8',
-    });
-    const parsed = JSON.parse(file?.data || '{}');
-    if (Array.isArray(parsed?.notes)) return parsed.notes;
-    if (Array.isArray(parsed)) return parsed;
-  } catch {
-    // File not yet created — caller falls back to localStorage/seed
+  const handle = await getSavedWebHandle();
+  if (handle && typeof handle.queryPermission === 'function') {
+    try {
+      const perm = await handle.queryPermission({ mode: 'read' });
+      if (perm === 'granted') {
+        const file = await handle.getFile();
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        if (Array.isArray(parsed?.notes)) return parsed.notes;
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore read errors
+    }
   }
   return null;
 }

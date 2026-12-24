@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { AppSettings, HighlightColor, ScriptureAnchor, SermonNote } from '@/types';
 import {
   createNewNote,
@@ -16,8 +16,6 @@ import {
 } from '@/components/NoteEditorPane';
 import { BibleJumpTarget, BiblePane } from '@/components/BiblePane';
 import { QuickNoteOverlay } from '@/components/FloatingQuickNote';
-import { SettingsPage } from '@/components/SettingsPage';
-import { NotesPage } from '@/components/NotesPage';
 import { loadNotesFromDevice, persistNotesLocally } from '@/services/local-device-storage';
 import {
   BibleIcon,
@@ -28,6 +26,16 @@ import {
 } from '@/components/icons/ScribeIcons';
 import { DailyThoughtSlide } from '@/services/daily-thoughts';
 import { cn } from '@/lib/utils';
+
+const SettingsPage = lazy(() =>
+  import('@/components/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+);
+const ReaderSettingsPage = lazy(() =>
+  import('@/components/ReaderSettingsPage').then((m) => ({ default: m.ReaderSettingsPage }))
+);
+const NotesPage = lazy(() =>
+  import('@/components/NotesPage').then((m) => ({ default: m.NotesPage }))
+);
 
 export function App() {
   const [notes, setNotes] = useState<SermonNote[]>(() => loadNotes());
@@ -41,10 +49,15 @@ export function App() {
   const [mobileTab, setMobileTab] = useState<'note' | 'bible'>('note');
 
   const [showSettings, setShowSettings] = useState(false);
+  const [showReaderSettings, setShowReaderSettings] = useState(false);
   const [settingsFocusProfile, setSettingsFocusProfile] = useState(false);
   const [showNotesPage, setShowNotesPage] = useState(false);
   const [bibleImmersive, setBibleImmersive] = useState(false);
   const [showQuickNote, setShowQuickNote] = useState(false);
+
+  const handleImmersiveChange = useCallback((immersive: boolean) => {
+    setBibleImmersive(immersive);
+  }, []);
 
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
   const isResizingRef = useRef(false);
@@ -373,6 +386,10 @@ export function App() {
       readerFont={settings.readerFont}
       readerAlign={settings.readerAlign}
       readerBrightness={settings.readerBrightness}
+      onOpenReaderSettings={() => {
+        setBibleImmersive(false);
+        setShowReaderSettings(true);
+      }}
       onUpdatePrefs={(patch) => updateSettings(patch)}
       isNoteSplitOpen={isSideBySide ? true : primaryTab === 'bible' && companionOpen}
       onToggleNoteSplit={
@@ -383,7 +400,7 @@ export function App() {
         setActiveAnchorId(id);
         if (!isSideBySide) setCompanionOpen(true);
       }}
-      onImmersiveChange={setBibleImmersive}
+      onImmersiveChange={handleImmersiveChange}
       onClose={() => {
         if (isSideBySide) {
           setIsBibleOpen(false);
@@ -433,59 +450,86 @@ export function App() {
     setCompanionOpen(false);
     setShowNotesPage(false);
     setShowSettings(false);
+    setShowReaderSettings(false);
     setBibleImmersive(false);
   };
 
   const handleOpenNotesDirect = () => {
     setActiveNoteId(null);
     setShowSettings(false);
+    setShowReaderSettings(false);
     setShowNotesPage(true);
     setBibleImmersive(false);
   };
 
+  const pageFallback = (
+    <div className="flex-1 flex items-center justify-center bg-background text-xs text-muted-foreground">
+      Loading…
+    </div>
+  );
+
   return (
     <div className="h-screen w-screen overflow-hidden bg-background text-foreground flex flex-col">
-      {showSettings ? (
+      {showReaderSettings ? (
         <div className="flex-1 overflow-y-auto">
-          <SettingsPage
-            settings={settings}
-            notes={notes}
-            focusProfile={settingsFocusProfile}
-            onBack={() => {
-              setShowSettings(false);
-              setSettingsFocusProfile(false);
-            }}
-            onUpdate={updateSettings}
-            onImportNotes={(imported) => {
-              setNotes(imported);
-              saveNotes(imported);
-              persistNotesLocally(imported);
-            }}
-          />
+          <Suspense fallback={pageFallback}>
+            <ReaderSettingsPage
+              settings={settings}
+              activeVersion={activeVersion}
+              onVersionChange={(v) => {
+                setActiveVersion(v);
+                if (activeNote) handleUpdateNote({ ...activeNote, defaultVersion: v });
+              }}
+              onUpdate={updateSettings}
+              onBack={() => setShowReaderSettings(false)}
+            />
+          </Suspense>
+        </div>
+      ) : showSettings ? (
+        <div className="flex-1 overflow-y-auto">
+          <Suspense fallback={pageFallback}>
+            <SettingsPage
+              settings={settings}
+              notes={notes}
+              focusProfile={settingsFocusProfile}
+              onBack={() => {
+                setShowSettings(false);
+                setSettingsFocusProfile(false);
+              }}
+              onUpdate={updateSettings}
+              onImportNotes={(imported) => {
+                setNotes(imported);
+                saveNotes(imported);
+                persistNotesLocally(imported);
+              }}
+            />
+          </Suspense>
         </div>
       ) : !activeNote && showNotesPage ? (
         <div className="flex-1 overflow-y-auto">
-          <NotesPage
-            notes={notes}
-            viewMode={settings.homeViewMode}
-            customTags={settings.customTags}
-            onChangeViewMode={(mode) => updateSettings({ homeViewMode: mode })}
-            onAddCustomTag={handleAddCustomTag}
-            onCreateNote={(initialTag) => handleCreateNote(initialTag)}
-            onOpenNote={(noteId) => {
-              setShowNotesPage(false);
-              handleOpenNote(noteId);
-            }}
-            onOpenHome={() => {
-              setShowNotesPage(false);
-              setActiveNoteId(null);
-            }}
-            onOpenBible={handleOpenBibleDirect}
-            onOpenSettings={() => {
-              setSettingsFocusProfile(false);
-              setShowSettings(true);
-            }}
-          />
+          <Suspense fallback={pageFallback}>
+            <NotesPage
+              notes={notes}
+              viewMode={settings.homeViewMode}
+              customTags={settings.customTags}
+              onChangeViewMode={(mode) => updateSettings({ homeViewMode: mode })}
+              onAddCustomTag={handleAddCustomTag}
+              onCreateNote={(initialTag) => handleCreateNote(initialTag)}
+              onOpenNote={(noteId) => {
+                setShowNotesPage(false);
+                handleOpenNote(noteId);
+              }}
+              onOpenHome={() => {
+                setShowNotesPage(false);
+                setActiveNoteId(null);
+              }}
+              onOpenBible={handleOpenBibleDirect}
+              onOpenSettings={() => {
+                setSettingsFocusProfile(false);
+                setShowSettings(true);
+              }}
+            />
+          </Suspense>
         </div>
       ) : !activeNote ? (
         <div className="flex-1 overflow-y-auto">
