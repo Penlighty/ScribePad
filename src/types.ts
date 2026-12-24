@@ -42,6 +42,7 @@ export interface SermonNote {
 }
 
 export type ReaderFont = 'serif' | 'sans' | 'mono';
+export type NoteFont = 'serif' | 'sans' | 'mono' | 'script';
 export type ReaderAlign = 'left' | 'center';
 export type HomeViewMode = 'list' | 'grid';
 export type NotesSortMode = 'modified' | 'created' | 'name' | 'size';
@@ -66,7 +67,7 @@ export interface AppSettings {
   readerLineHeight?: number;    // 1.3 - 2.4 (Bible)
   noteFontSize?: number;        // 13 - 24 px (Notes)
   noteLineHeight?: number;      // 1.3 - 2.4 (Notes)
-  noteFont?: ReaderFont;        // serif | sans | mono (Notes)
+  noteFont?: NoteFont;          // serif | sans | mono | script (Notes)
   defaultVersion: string;       // e.g. "NKJV", "KJV", "ESV", "NLT"
   floatingBubbleEnabled: boolean;
   floatingBubblePosition: { x: number; y: number };

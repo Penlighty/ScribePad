@@ -33,6 +33,9 @@ const SettingsPage = lazy(() =>
 const ReaderSettingsPage = lazy(() =>
   import('@/components/ReaderSettingsPage').then((m) => ({ default: m.ReaderSettingsPage }))
 );
+const NoteSettingsPage = lazy(() =>
+  import('@/components/NoteSettingsPage').then((m) => ({ default: m.NoteSettingsPage }))
+);
 const NotesPage = lazy(() =>
   import('@/components/NotesPage').then((m) => ({ default: m.NotesPage }))
 );
@@ -59,6 +62,7 @@ export function App() {
 
   const [showSettings, setShowSettings] = useState(false);
   const [showReaderSettings, setShowReaderSettings] = useState(false);
+  const [showNoteSettings, setShowNoteSettings] = useState(false);
   const [showVersionsPage, setShowVersionsPage] = useState(false);
   const [settingsFocusProfile, setSettingsFocusProfile] = useState(false);
   const [showNotesPage, setShowNotesPage] = useState(false);
@@ -233,6 +237,10 @@ export function App() {
         setSearchResultsQuery(null);
         return true;
       }
+      if (showNoteSettings) {
+        setShowNoteSettings(false);
+        return true;
+      }
       if (showReaderSettings) {
         setShowReaderSettings(false);
         return true;
@@ -286,6 +294,7 @@ export function App() {
     showOnboarding,
     showVersionsPage,
     searchResultsQuery,
+    showNoteSettings,
     showReaderSettings,
     showSettings,
     pendingBibleAnchor,
@@ -615,6 +624,10 @@ export function App() {
           setBibleImmersive(false);
         }}
         onToggleBible={handleToggleBiblePane}
+        onOpenNoteSettings={() => {
+          setBibleImmersive(false);
+          setShowNoteSettings(true);
+        }}
         onUpdateNote={handleUpdateNote}
         onDeleteNote={handleDeleteNote}
         onJumpToScripture={handleJumpToScripture}
@@ -629,6 +642,7 @@ export function App() {
     setShowNotesPage(false);
     setShowSettings(false);
     setShowReaderSettings(false);
+    setShowNoteSettings(false);
     setBibleImmersive(false);
     setPendingBibleAnchor(null);
     if (activeNote) {
@@ -650,6 +664,7 @@ export function App() {
     setPendingBibleAnchor(null);
     setShowSettings(false);
     setShowReaderSettings(false);
+    setShowNoteSettings(false);
     setShowNotesPage(true);
     setBibleImmersive(false);
   };
@@ -688,6 +703,16 @@ export function App() {
                 setBibleOnlyMode(false);
                 handleOpenNote(noteId);
               }}
+            />
+          </Suspense>
+        </div>
+      ) : showNoteSettings ? (
+        <div className="flex-1 overflow-y-auto">
+          <Suspense fallback={pageFallback}>
+            <NoteSettingsPage
+              settings={settings}
+              onUpdate={updateSettings}
+              onBack={() => setShowNoteSettings(false)}
             />
           </Suspense>
         </div>

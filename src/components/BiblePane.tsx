@@ -789,30 +789,49 @@ export function BiblePane({
 
             {/* Compact Scrollable Picker Grid */}
             <div className="flex-1 overflow-y-auto p-2.5">
-              {pickerStep === 'book' && (
-                <div className="grid grid-cols-3 gap-1">
-                  {filteredBooks.map((b) => (
-                    <button
-                      key={b.id}
-                      onClick={() => {
-                        setPickerBookId(b.id);
-                        setPickerChapter(b.id === bookId ? chapter : 1);
-                        setPickerStep('chapter');
-                        setBookFilter('');
-                      }}
-                      className={cn(
-                        'px-2 py-2 rounded-xl text-center text-[11px] font-semibold transition-colors truncate',
-                        b.id === bookId
-                          ? 'bg-secondary text-secondary-foreground'
-                          : 'bg-surface-low/65 hover:bg-surface-mid text-foreground'
-                      )}
-                      title={b.name}
-                    >
-                      {b.name}
-                    </button>
-                  ))}
-                  {filteredBooks.length === 0 && (
-                    <div className="col-span-3 py-5 text-center space-y-2">
+              {pickerStep === 'book' && (() => {
+                const getBookSectionClass = (id: number) => {
+                  // Old Testament
+                  if (id <= 5) return 'bg-amber-500/10 hover:bg-amber-500/20 border-l-[3px] border-l-amber-500/80 text-foreground';
+                  if (id <= 17) return 'bg-orange-500/10 hover:bg-orange-500/20 border-l-[3px] border-l-orange-500/75 text-foreground';
+                  if (id <= 22) return 'bg-emerald-500/10 hover:bg-emerald-500/20 border-l-[3px] border-l-emerald-500/75 text-foreground';
+                  if (id <= 27) return 'bg-sky-500/10 hover:bg-sky-500/20 border-l-[3px] border-l-sky-500/75 text-foreground';
+                  if (id <= 39) return 'bg-violet-500/10 hover:bg-violet-500/20 border-l-[3px] border-l-violet-500/75 text-foreground';
+                  // New Testament
+                  if (id <= 43) return 'bg-rose-500/10 hover:bg-rose-500/20 border-l-[3px] border-l-rose-500/80 text-foreground';
+                  if (id === 44) return 'bg-orange-500/10 hover:bg-orange-500/20 border-l-[3px] border-l-orange-500/75 text-foreground';
+                  if (id <= 57) return 'bg-teal-500/10 hover:bg-teal-500/20 border-l-[3px] border-l-teal-500/75 text-foreground';
+                  if (id <= 65) return 'bg-indigo-500/10 hover:bg-indigo-500/20 border-l-[3px] border-l-indigo-500/75 text-foreground';
+                  return 'bg-fuchsia-500/10 hover:bg-fuchsia-500/20 border-l-[3px] border-l-fuchsia-500/80 text-foreground';
+                };
+
+                const otBooks = filteredBooks.filter((b) => b.id <= 39);
+                const ntBooks = filteredBooks.filter((b) => b.id >= 40);
+
+                const renderBookBtn = (b: (typeof filteredBooks)[number]) => (
+                  <button
+                    key={b.id}
+                    onClick={() => {
+                      setPickerBookId(b.id);
+                      setPickerChapter(b.id === bookId ? chapter : 1);
+                      setPickerStep('chapter');
+                      setBookFilter('');
+                    }}
+                    className={cn(
+                      'px-2 py-2 rounded-lg text-center text-[11px] font-semibold transition-colors truncate',
+                      b.id === bookId
+                        ? 'bg-secondary text-secondary-foreground ring-1 ring-primary/60'
+                        : getBookSectionClass(b.id)
+                    )}
+                    title={b.name}
+                  >
+                    {b.name}
+                  </button>
+                );
+
+                if (filteredBooks.length === 0) {
+                  return (
+                    <div className="py-5 text-center space-y-2">
                       <p className="text-xs text-muted-foreground">No book matches &ldquo;{bookFilter}&rdquo;</p>
                       <button
                         onClick={() => {
@@ -825,9 +844,46 @@ export function BiblePane({
                         Search keyword in {activeVersion} →
                       </button>
                     </div>
-                  )}
-                </div>
-              )}
+                  );
+                }
+
+                return (
+                  <div className="space-y-3">
+                    {otBooks.length > 0 && (
+                      <div className="space-y-1.5">
+                        {ntBooks.length > 0 && (
+                          <div className="flex items-center gap-2 px-0.5">
+                            <span className="h-px flex-1 bg-border/80" />
+                            <span className="text-[9px] font-extrabold uppercase tracking-widest text-muted-foreground/80">
+                              Old Testament
+                            </span>
+                            <span className="h-px flex-1 bg-border/80" />
+                          </div>
+                        )}
+                        <div className="grid grid-cols-3 gap-1">
+                          {otBooks.map(renderBookBtn)}
+                        </div>
+                      </div>
+                    )}
+
+                    {otBooks.length > 0 && ntBooks.length > 0 && (
+                      <div className="pt-1 flex items-center gap-2 px-0.5">
+                        <span className="h-[1.5px] flex-1 bg-primary/45 rounded-full" />
+                        <span className="text-[9px] font-extrabold uppercase tracking-widest text-foreground/80 bg-primary/15 px-2.5 py-0.5 rounded-full">
+                          New Testament
+                        </span>
+                        <span className="h-[1.5px] flex-1 bg-primary/45 rounded-full" />
+                      </div>
+                    )}
+
+                    {ntBooks.length > 0 && (
+                      <div className="grid grid-cols-3 gap-1">
+                        {ntBooks.map(renderBookBtn)}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {pickerStep === 'chapter' && (
                 <div className="grid grid-cols-7 gap-1">

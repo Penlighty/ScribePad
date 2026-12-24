@@ -11,7 +11,7 @@ import {
   Sun,
   Upload,
 } from 'lucide-react';
-import { AppSettings, ReaderFont, SermonNote, ThemeMode } from '@/types';
+import { AppSettings, NoteFont, SermonNote, ThemeMode } from '@/types';
 import { BIBLE_TRANSLATIONS } from '@/services/bible';
 import { exportNotesAsJSON } from '@/services/storage';
 import {
@@ -266,12 +266,13 @@ export function SettingsPage({
           <div className="rounded-2xl bg-card border border-border/50 divide-y divide-border/50">
             <div className="p-4 space-y-2">
               <span className="text-sm font-semibold block">Font Style</span>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-4 gap-2">
                 {([
                   { id: 'serif', label: 'Serif', cls: 'font-serif' },
                   { id: 'sans', label: 'Sans', cls: 'font-sans' },
                   { id: 'mono', label: 'Mono', cls: 'font-mono' },
-                ] as { id: ReaderFont; label: string; cls: string }[]).map((f) => {
+                  { id: 'script', label: 'Script', cls: 'font-script' },
+                ] as { id: NoteFont; label: string; cls: string }[]).map((f) => {
                   const active = (settings.noteFont || 'sans') === f.id;
                   return (
                     <button

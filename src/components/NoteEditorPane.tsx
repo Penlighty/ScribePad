@@ -23,7 +23,7 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import { HIGHLIGHT_COLORS, HighlightColor, PRESET_TAGS, ReaderFont, ScriptureAnchor, SermonNote } from '@/types';
+import { HIGHLIGHT_COLORS, HighlightColor, NoteFont, PRESET_TAGS, ScriptureAnchor, SermonNote } from '@/types';
 import { sanitizeNoteHTML } from '@/lib/sanitize';
 import { cn, formatRelativeDate } from '@/lib/utils';
 import { BibleIcon } from '@/components/icons/ScribeIcons';
@@ -41,13 +41,14 @@ interface NoteEditorPaneProps {
   autoDetectRefs: boolean;
   fontSize: number;
   noteLineHeight?: number;
-  noteFont?: ReaderFont;
+  noteFont?: NoteFont;
   pendingInsert?: PendingScriptureInsert | null;
   onInsertConsumed?: () => void;
   customTags?: string[];
   onAddCustomTag?: (tag: string) => void;
   onBack: () => void;
   onToggleBible: () => void;
+  onOpenNoteSettings?: () => void;
   onUpdateNote: (updated: SermonNote) => void;
   onDeleteNote: (noteId: string) => void;
   onJumpToScripture: (target: {
@@ -155,6 +156,7 @@ export function NoteEditorPane({
   onAddCustomTag,
   onBack,
   onToggleBible,
+  onOpenNoteSettings,
   onUpdateNote,
   onDeleteNote,
   onJumpToScripture,
@@ -451,6 +453,17 @@ export function NoteEditorPane({
             <span>{isBibleOpen ? 'Bible' : 'Open Bible'}</span>
           </button>
 
+          {onOpenNoteSettings && (
+            <button
+              onClick={onOpenNoteSettings}
+              className="px-2.5 py-1.5 rounded-full font-serif text-sm font-extrabold transition-colors hover:bg-surface-low text-muted-foreground hover:text-foreground"
+              title="Note Preferences (font, size, line spacing)"
+              aria-label="Note preferences"
+            >
+              Aa
+            </button>
+          )}
+
           <div className="relative">
             <button
               onClick={() => setShowMoreMenu((v) => !v)}
@@ -674,7 +687,13 @@ export function NoteEditorPane({
             data-placeholder="Start writing your notes… Select text to format or highlight, or tap the Bible icon below to quote or annotate scripture."
             className={cn(
               'scribepad-editor text-foreground/95',
-              noteFont === 'serif' ? 'font-serif' : noteFont === 'mono' ? 'font-mono' : 'font-sans'
+              noteFont === 'serif'
+                ? 'font-serif'
+                : noteFont === 'mono'
+                  ? 'font-mono'
+                  : noteFont === 'script'
+                    ? 'font-script'
+                    : 'font-sans'
             )}
             style={{ fontSize: `${fontSize}px`, lineHeight: noteLineHeight }}
           />

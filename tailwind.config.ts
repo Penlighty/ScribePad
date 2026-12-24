@@ -46,6 +46,7 @@ export default {
         sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
         serif: ['Newsreader', 'Georgia', 'serif'],
         mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'monospace'],
+        script: ['Kalam', 'cursive'],
       },
       borderRadius: {
         lg: 'var(--radius)',
