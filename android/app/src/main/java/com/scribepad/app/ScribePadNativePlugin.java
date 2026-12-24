@@ -1,5 +1,6 @@
 package com.scribepad.app;
 
+import android.Manifest;
 import android.appwidget.AppWidgetManager;
 import android.content.ComponentName;
 import android.content.Context;
@@ -7,16 +8,54 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
+import android.os.Environment;
 import android.provider.Settings;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
 
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
 
-@CapacitorPlugin(name = "ScribePadNative")
+import org.json.JSONObject;
+
+import java.io.BufferedInputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+@CapacitorPlugin(
+    name = "ScribePadNative",
+    permissions = {
+        @Permission(
+            alias = "microphone",
+            strings = { Manifest.permission.RECORD_AUDIO }
+        )
+    }
+)
 public class ScribePadNativePlugin extends Plugin {
+
+    private SpeechRecognizer speechRecognizer;
+    private boolean isListening = false;
+    private boolean preferOfflineSpeech = false;
+    private final ExecutorService downloadExecutor = Executors.newSingleThreadExecutor();
+    private final AtomicBoolean cancelDownloadFlag = new AtomicBoolean(false);
+    private final AtomicBoolean isDownloadingFlag = new AtomicBoolean(false);
 
     private void setBubblePref(Context ctx, boolean enabled) {
         SharedPreferences prefs = ctx.getSharedPreferences("scribepad_prefs", Context.MODE_PRIVATE);
@@ -112,5 +151,407 @@ public class ScribePadNativePlugin extends Plugin {
         ret.put("bubbleEnabled", bubbleEnabled);
         ret.put("widgetActive", widgetActive);
         call.resolve(ret);
+    }
+
+    // -------------------------------------------------------------------------
+    // Native Android SpeechRecognizer (0 MB APK bloat)
+    // -------------------------------------------------------------------------
+
+    @PluginMethod
+    public void isSpeechRecognitionAvailable(PluginCall call) {
+        JSObject ret = new JSObject();
+        try {
+            ret.put("available", SpeechRecognizer.isRecognitionAvailable(getContext()));
+        } catch (Exception e) {
+            ret.put("available", false);
+        }
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void startSpeechRecognition(PluginCall call) {
+        preferOfflineSpeech = call.getBoolean("preferOffline", false);
+        if (getPermissionState("microphone") != PermissionState.GRANTED) {
+            requestPermissionForAlias("microphone", call, "micPermissionCallback");
+            return;
+        }
+        beginNativeListening(call);
+    }
+
+    @PermissionCallback
+    private void micPermissionCallback(PluginCall call) {
+        if (getPermissionState("microphone") == PermissionState.GRANTED) {
+            beginNativeListening(call);
+        } else {
+            emitSpeechState("idle");
+            call.reject("Microphone permission is required for voice typing.");
+        }
+    }
+
+    private void beginNativeListening(PluginCall call) {
+        if (getActivity() == null) {
+            call.reject("Activity unavailable.");
+            return;
+        }
+        getActivity().runOnUiThread(() -> {
+            try {
+                if (!SpeechRecognizer.isRecognitionAvailable(getContext())) {
+                    emitSpeechState("idle");
+                    call.reject("Speech recognition is not available on this device.");
+                    return;
+                }
+                if (speechRecognizer != null) {
+                    try {
+                        speechRecognizer.destroy();
+                    } catch (Exception ignored) {}
+                    speechRecognizer = null;
+                }
+
+                speechRecognizer = SpeechRecognizer.createSpeechRecognizer(getContext());
+                speechRecognizer.setRecognitionListener(new RecognitionListener() {
+                    @Override
+                    public void onReadyForSpeech(Bundle params) {
+                        isListening = true;
+                        emitSpeechState("listening");
+                    }
+
+                    @Override
+                    public void onBeginningOfSpeech() {
+                        emitSpeechState("listening");
+                    }
+
+                    @Override
+                    public void onRmsChanged(float rmsdB) {}
+
+                    @Override
+                    public void onBufferReceived(byte[] buffer) {}
+
+                    @Override
+                    public void onEndOfSpeech() {
+                        emitSpeechState("processing");
+                    }
+
+                    @Override
+                    public void onError(int error) {
+                        isListening = false;
+                        JSObject err = new JSObject();
+                        err.put("code", error);
+                        err.put("message", mapSpeechError(error));
+                        notifyListeners("speechError", err);
+                        emitSpeechState("idle");
+                    }
+
+                    @Override
+                    public void onResults(Bundle results) {
+                        isListening = false;
+                        ArrayList<String> matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                        if (matches != null && !matches.isEmpty()) {
+                            String best = matches.get(0);
+                            if (best != null && !best.trim().isEmpty()) {
+                                JSObject data = new JSObject();
+                                data.put("text", best.trim());
+                                notifyListeners("speechResult", data);
+                            }
+                        }
+                        emitSpeechState("idle");
+                    }
+
+                    @Override
+                    public void onPartialResults(Bundle partialResults) {
+                        ArrayList<String> matches = partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                        if (matches != null && !matches.isEmpty()) {
+                            String partial = matches.get(0);
+                            if (partial != null) {
+                                JSObject data = new JSObject();
+                                data.put("text", partial);
+                                notifyListeners("speechPartial", data);
+                            }
+                        }
+                    }
+
+                    @Override
+                    public void onEvent(int eventType, Bundle params) {}
+                });
+
+                Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag());
+                intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+                intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && preferOfflineSpeech) {
+                    intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
+                }
+
+                speechRecognizer.startListening(intent);
+                isListening = true;
+                emitSpeechState("listening");
+
+                JSObject ret = new JSObject();
+                ret.put("started", true);
+                call.resolve(ret);
+            } catch (Exception e) {
+                isListening = false;
+                emitSpeechState("idle");
+                call.reject("Could not start speech recognition: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void stopSpeechRecognition(PluginCall call) {
+        if (getActivity() != null) {
+            getActivity().runOnUiThread(() -> {
+                try {
+                    if (speechRecognizer != null && isListening) {
+                        speechRecognizer.stopListening();
+                    }
+                } catch (Exception ignored) {}
+                isListening = false;
+                emitSpeechState("idle");
+                call.resolve();
+            });
+        } else {
+            call.resolve();
+        }
+    }
+
+    private void emitSpeechState(String state) {
+        JSObject obj = new JSObject();
+        obj.put("state", state);
+        notifyListeners("speechState", obj);
+    }
+
+    private String mapSpeechError(int code) {
+        switch (code) {
+            case SpeechRecognizer.ERROR_AUDIO:
+                return "Audio recording error.";
+            case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS:
+                return "Microphone permission denied.";
+            case SpeechRecognizer.ERROR_NETWORK:
+            case SpeechRecognizer.ERROR_NETWORK_TIMEOUT:
+                return "Network unavailable. Switch to Offline Voice Model in Settings for 100% offline dictation.";
+            case SpeechRecognizer.ERROR_NO_MATCH:
+                return "No speech detected. Try speaking again.";
+            case SpeechRecognizer.ERROR_RECOGNIZER_BUSY:
+                return "Speech recognizer is busy. Please try again.";
+            case SpeechRecognizer.ERROR_SPEECH_TIMEOUT:
+                return "No speech heard.";
+            default:
+                return "Speech recognition stopped.";
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Offline Voice Model Vault (Documents/ScribePad/voice-model/)
+    // -------------------------------------------------------------------------
+
+    private File getVoiceModelDir() {
+        try {
+            File docs = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS);
+            File dir = new File(docs, "ScribePad/voice-model");
+            if (!dir.exists()) {
+                dir.mkdirs();
+            }
+            if (dir.exists() && dir.canWrite()) {
+                return dir;
+            }
+        } catch (Exception ignored) {}
+        File fallback = new File(getContext().getFilesDir(), "ScribePad/voice-model");
+        if (!fallback.exists()) {
+            fallback.mkdirs();
+        }
+        return fallback;
+    }
+
+    private long getFolderSize(File dir) {
+        long size = 0;
+        if (dir == null || !dir.exists()) return 0;
+        File[] files = dir.listFiles();
+        if (files == null) return 0;
+        for (File f : files) {
+            if (f.isDirectory()) {
+                size += getFolderSize(f);
+            } else {
+                size += f.length();
+            }
+        }
+        return size;
+    }
+
+    private void deleteRecursive(File target) {
+        if (target == null || !target.exists()) return;
+        if (target.isDirectory()) {
+            File[] children = target.listFiles();
+            if (children != null) {
+                for (File child : children) {
+                    deleteRecursive(child);
+                }
+            }
+        }
+        target.delete();
+    }
+
+    @PluginMethod
+    public void getVoiceModelStatus(PluginCall call) {
+        File dir = getVoiceModelDir();
+        File marker = new File(dir, ".ready");
+        File encoder = new File(dir, "onnx/encoder_model_int8.onnx");
+        File decoder = new File(dir, "onnx/decoder_model_merged_int8.onnx");
+        boolean downloaded = marker.exists() && encoder.exists() && decoder.exists();
+        long totalBytes = downloaded ? getFolderSize(dir) : 0;
+
+        JSObject ret = new JSObject();
+        ret.put("downloaded", downloaded);
+        ret.put("downloading", isDownloadingFlag.get());
+        ret.put("totalBytes", totalBytes);
+        ret.put("path", dir.getAbsolutePath());
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void cancelVoiceModelDownload(PluginCall call) {
+        cancelDownloadFlag.set(true);
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void deleteVoiceModel(PluginCall call) {
+        File dir = getVoiceModelDir();
+        deleteRecursive(dir);
+        JSObject ret = new JSObject();
+        ret.put("deleted", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void downloadVoiceModel(PluginCall call) {
+        if (isDownloadingFlag.get()) {
+            call.reject("Voice model download is already in progress.");
+            return;
+        }
+        JSArray files = call.getArray("files");
+        if (files == null || files.length() == 0) {
+            call.reject("No model files specified.");
+            return;
+        }
+
+        cancelDownloadFlag.set(false);
+        isDownloadingFlag.set(true);
+        File dir = getVoiceModelDir();
+
+        downloadExecutor.execute(() -> {
+            long totalExpected = 0;
+            try {
+                for (int i = 0; i < files.length(); i++) {
+                    JSONObject item = files.getJSONObject(i);
+                    totalExpected += item.optLong("size", 0);
+                }
+
+                long totalRead = 0;
+                for (int i = 0; i < files.length(); i++) {
+                    if (cancelDownloadFlag.get()) {
+                        isDownloadingFlag.set(false);
+                        call.reject("Download cancelled.");
+                        return;
+                    }
+                    JSONObject item = files.getJSONObject(i);
+                    String relPath = item.getString("path");
+                    String urlStr = item.getString("url");
+
+                    File dest = new File(dir, relPath);
+                    File parent = dest.getParentFile();
+                    if (parent != null && !parent.exists()) {
+                        parent.mkdirs();
+                    }
+                    File tmp = new File(dest.getAbsolutePath() + ".part");
+
+                    HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(30000);
+                    conn.setInstanceFollowRedirects(true);
+                    int code = conn.getResponseCode();
+                    if (code < 200 || code >= 300) {
+                        conn.disconnect();
+                        throw new Exception("HTTP " + code + " downloading " + relPath);
+                    }
+
+                    long lastEmit = 0;
+                    try (InputStream in = new BufferedInputStream(conn.getInputStream());
+                         FileOutputStream out = new FileOutputStream(tmp)) {
+                        byte[] buf = new byte[16384];
+                        int n;
+                        while ((n = in.read(buf)) != -1) {
+                            if (cancelDownloadFlag.get()) {
+                                tmp.delete();
+                                conn.disconnect();
+                                isDownloadingFlag.set(false);
+                                call.reject("Download cancelled.");
+                                return;
+                            }
+                            out.write(buf, 0, n);
+                            totalRead += n;
+
+                            long now = System.currentTimeMillis();
+                            if (now - lastEmit > 180) {
+                                lastEmit = now;
+                                int pct = totalExpected > 0
+                                    ? (int) Math.min(99, (totalRead * 100L) / totalExpected)
+                                    : 0;
+                                JSObject prog = new JSObject();
+                                prog.put("file", relPath);
+                                prog.put("progress", pct);
+                                prog.put("downloadedBytes", totalRead);
+                                prog.put("totalBytes", totalExpected);
+                                notifyListeners("voiceModelProgress", prog);
+                            }
+                        }
+                    } finally {
+                        conn.disconnect();
+                    }
+
+                    if (dest.exists()) dest.delete();
+                    if (!tmp.renameTo(dest)) {
+                        throw new Exception("Failed to save " + relPath);
+                    }
+                }
+
+                // Write ready marker
+                try (FileOutputStream mark = new FileOutputStream(new File(dir, ".ready"))) {
+                    mark.write(("moonshine-tiny-int8:" + System.currentTimeMillis()).getBytes());
+                }
+
+                JSObject doneProg = new JSObject();
+                doneProg.put("file", "complete");
+                doneProg.put("progress", 100);
+                doneProg.put("downloadedBytes", totalRead);
+                doneProg.put("totalBytes", totalRead);
+                notifyListeners("voiceModelProgress", doneProg);
+
+                isDownloadingFlag.set(false);
+                JSObject ret = new JSObject();
+                ret.put("downloaded", true);
+                ret.put("totalBytes", totalRead);
+                ret.put("path", dir.getAbsolutePath());
+                call.resolve(ret);
+            } catch (Exception e) {
+                isDownloadingFlag.set(false);
+                call.reject("Offline model download failed: " + e.getMessage());
+            }
+        });
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        cancelDownloadFlag.set(true);
+        downloadExecutor.shutdownNow();
+        if (getActivity() != null && speechRecognizer != null) {
+            getActivity().runOnUiThread(() -> {
+                try {
+                    speechRecognizer.destroy();
+                } catch (Exception ignored) {}
+                speechRecognizer = null;
+            });
+        }
+        super.handleOnDestroy();
     }
 }

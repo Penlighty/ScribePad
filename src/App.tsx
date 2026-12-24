@@ -803,6 +803,7 @@ export function App() {
         fontSize={settings.noteFontSize ?? 16}
         noteLineHeight={settings.noteLineHeight ?? 1.7}
         noteFont={settings.noteFont ?? 'sans'}
+        voiceEngine={settings.voiceEngine ?? 'native'}
         pendingInsert={pendingInsert}
         onInsertConsumed={() => setPendingInsert(null)}
         customTags={settings.customTags}

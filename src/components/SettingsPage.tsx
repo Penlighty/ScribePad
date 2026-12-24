@@ -7,8 +7,10 @@ import {
   FolderOpen,
   HardDrive,
   LayoutGrid,
+  Mic,
   Moon,
   Sun,
+  Trash2,
   Upload,
 } from 'lucide-react';
 import { AppSettings, NoteFont, SermonNote, ThemeMode } from '@/types';
@@ -30,6 +32,15 @@ import {
   requestDrawOverPermission,
   stopDrawOverBubble,
 } from '@/services/device-prompts';
+import {
+  cancelVoiceModelDownload,
+  deleteVoiceModel,
+  downloadVoiceModel,
+  formatModelSize,
+  getVoiceModelStatus,
+  MOONSHINE_EXPECTED_BYTES,
+  type VoiceModelStatus,
+} from '@/services/speech-to-text';
 import { SCRIBERA_URL } from '@/services/daily-thoughts';
 import { BibleIcon } from '@/components/icons/ScribeIcons';
 import { M3Slider } from '@/components/ui/M3Slider';
@@ -68,10 +79,61 @@ export function SettingsPage({
     }
   });
   const [storageInfo, setStorageInfo] = useState(() => getDeviceStorageInfo());
+  const [voiceModel, setVoiceModel] = useState<VoiceModelStatus>({
+    downloaded: false,
+    downloading: false,
+    totalBytes: 0,
+    expectedBytes: MOONSHINE_EXPECTED_BYTES,
+    locationLabel: 'Documents/ScribePad/voice-model',
+    modelName: 'Moonshine Tiny (int8)',
+  });
+  const [voiceProgress, setVoiceProgress] = useState<number>(0);
+  const [voiceMsg, setVoiceMsg] = useState<string>('');
+  const [voiceBusy, setVoiceBusy] = useState<boolean>(false);
 
   useEffect(() => {
     setNameDraft(settings.userName || '');
   }, [settings.userName]);
+
+  useEffect(() => {
+    getVoiceModelStatus().then(setVoiceModel).catch(() => {});
+  }, []);
+
+  const handleDownloadVoiceModel = async () => {
+    setVoiceBusy(true);
+    setVoiceProgress(0);
+    setVoiceMsg('Downloading Moonshine Tiny (~32 MB)…');
+    try {
+      const next = await downloadVoiceModel((p) => {
+        setVoiceProgress(p.progress);
+      });
+      setVoiceModel(next);
+      onUpdate({ voiceEngine: 'offline' });
+      setVoiceMsg(`Ready offline in ${next.locationLabel}.`);
+    } catch (err: any) {
+      setVoiceMsg(err?.message || 'Download stopped.');
+    } finally {
+      setVoiceBusy(false);
+    }
+  };
+
+  const handleCancelVoiceDownload = async () => {
+    await cancelVoiceModelDownload();
+    setVoiceBusy(false);
+    setVoiceProgress(0);
+    setVoiceMsg('Download cancelled.');
+  };
+
+  const handleDeleteVoiceModel = async () => {
+    await deleteVoiceModel();
+    const next = await getVoiceModelStatus();
+    setVoiceModel(next);
+    setVoiceProgress(0);
+    if (settings.voiceEngine === 'offline') {
+      onUpdate({ voiceEngine: 'native' });
+    }
+    setVoiceMsg('Offline voice model removed. Switched back to Native.');
+  };
 
   useEffect(() => {
     const syncNative = async () => {
@@ -465,6 +527,128 @@ export function SettingsPage({
 
             {extrasMsg && (
               <p className="px-4 py-2.5 text-xs font-medium text-muted-foreground">{extrasMsg}</p>
+            )}
+          </div>
+        </section>
+
+        {/* Voice Typing (Speech-to-Text) */}
+        <section className="space-y-2.5">
+          <h2 className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground px-1">
+            Voice Typing
+          </h2>
+          <div className="rounded-2xl bg-card border border-border/50 divide-y divide-border/50">
+            <div className="p-4 space-y-3">
+              <div className="flex items-center gap-3">
+                <Mic className="w-4 h-4 text-muted-foreground shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold">Speech Engine</p>
+                  <p className="text-xs text-muted-foreground">
+                    Default uses built-in device speech (0 MB)
+                  </p>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-surface-low">
+                <button
+                  type="button"
+                  onClick={() => onUpdate({ voiceEngine: 'native' })}
+                  className={cn(
+                    'py-2 px-2.5 rounded-lg text-xs font-bold transition-colors',
+                    (settings.voiceEngine ?? 'native') === 'native'
+                      ? 'bg-card text-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  Native · 0 MB
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!voiceModel.downloaded) {
+                      setVoiceMsg('Download Moonshine Tiny below to enable 100% offline voice typing.');
+                      return;
+                    }
+                    onUpdate({ voiceEngine: 'offline' });
+                  }}
+                  className={cn(
+                    'py-2 px-2.5 rounded-lg text-xs font-bold transition-colors',
+                    settings.voiceEngine === 'offline'
+                      ? 'bg-card text-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  Offline · Tiny
+                </button>
+              </div>
+            </div>
+
+            <div className="p-4 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold truncate">{voiceModel.modelName}</p>
+                  <p className="text-xs text-muted-foreground truncate">
+                    {voiceModel.downloaded
+                      ? `Ready offline · ${formatModelSize(voiceModel.totalBytes || voiceModel.expectedBytes)}`
+                      : `~${formatModelSize(voiceModel.expectedBytes)} · Saved in ${voiceModel.locationLabel}`}
+                  </p>
+                </div>
+
+                {voiceBusy ? (
+                  <button
+                    type="button"
+                    onClick={handleCancelVoiceDownload}
+                    className="px-3 py-1.5 rounded-full bg-surface-low hover:bg-surface-mid text-[11px] font-bold shrink-0 transition-colors"
+                  >
+                    Cancel
+                  </button>
+                ) : voiceModel.downloaded ? (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 text-[11px] font-bold">
+                      <Check className="w-3.5 h-3.5" />
+                      Ready
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleDeleteVoiceModel}
+                      className="w-8 h-8 rounded-full bg-surface-low hover:bg-destructive/15 text-muted-foreground hover:text-destructive flex items-center justify-center transition-colors"
+                      title="Delete offline voice model"
+                      aria-label="Delete offline voice model"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleDownloadVoiceModel}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full btn-honey text-[11px] font-bold shrink-0 transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Download
+                  </button>
+                )}
+              </div>
+
+              {voiceBusy && (
+                <div className="space-y-1">
+                  <div className="w-full h-2 rounded-full bg-surface-low overflow-hidden">
+                    <div
+                      className="h-full bg-primary transition-all duration-200 rounded-full"
+                      style={{ width: `${Math.max(4, voiceProgress)}%` }}
+                    />
+                  </div>
+                  <p className="text-[11px] font-medium text-muted-foreground text-right tabular-nums">
+                    {voiceProgress}%
+                  </p>
+                </div>
+              )}
+
+              <p className="text-[11px] text-muted-foreground leading-relaxed">
+                Stored separately inside your ScribePad folder so it survives updates without bloating the app.
+              </p>
+            </div>
+
+            {voiceMsg && (
+              <p className="px-4 py-2.5 text-xs font-medium text-muted-foreground">{voiceMsg}</p>
             )}
           </div>
         </section>

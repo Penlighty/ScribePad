@@ -17,6 +17,9 @@ import {
   Link2,
   List,
   ListOrdered,
+  Loader2,
+  Mic,
+  MicOff,
   MoreVertical,
   Pin,
   Plus,
@@ -33,6 +36,12 @@ import { HIGHLIGHT_COLORS, HighlightColor, NoteFont, PRESET_TAGS, ScriptureAncho
 import { sanitizeNoteHTML } from '@/lib/sanitize';
 import { SCRIPTURE_REGEX, parseScriptureReference } from '@/lib/scripture-utils';
 import { findBookByName } from '@/services/bible';
+import {
+  type ActiveSpeechSession,
+  type SpeechState,
+  startVoiceTypingSession,
+  type VoiceEngine,
+} from '@/services/speech-to-text';
 import { cn, formatRelativeDate } from '@/lib/utils';
 import { BibleIcon } from '@/components/icons/ScribeIcons';
 
@@ -51,6 +60,7 @@ interface NoteEditorPaneProps {
   fontSize: number;
   noteLineHeight?: number;
   noteFont?: NoteFont;
+  voiceEngine?: VoiceEngine;
   pendingInsert?: PendingScriptureInsert | null;
   onInsertConsumed?: () => void;
   customTags?: string[];
@@ -251,6 +261,7 @@ export function NoteEditorPane({
   fontSize,
   noteLineHeight = 1.7,
   noteFont = 'sans',
+  voiceEngine = 'native',
   pendingInsert,
   onInsertConsumed,
   customTags = [],
@@ -269,6 +280,7 @@ export function NoteEditorPane({
   const lastScrollTopRef = useRef<number>(0);
   const savedRangeRef = useRef<Range | null>(null);
   const consumedInsertIdRef = useRef<number>(0);
+  const voiceSessionRef = useRef<ActiveSpeechSession | null>(null);
 
   const [toolbarExpanded, setToolbarExpanded] = useState(true);
   const [showHighlights, setShowHighlights] = useState(false);
@@ -277,6 +289,70 @@ export function NoteEditorPane({
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [showVersesList, setShowVersesList] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+
+  // Voice typing state
+  const [speechState, setSpeechState] = useState<SpeechState>('idle');
+  const [speechPartial, setSpeechPartial] = useState('');
+  const [speechNotice, setSpeechNotice] = useState('');
+
+  useEffect(() => {
+    return () => {
+      voiceSessionRef.current?.stop();
+      voiceSessionRef.current = null;
+    };
+  }, []);
+
+  const insertDictatedText = (spoken: string) => {
+    const clean = spoken.trim();
+    if (!clean) return;
+    const el = editorRef.current;
+    if (!el) return;
+    el.focus();
+    const sel = window.getSelection();
+    if (savedRangeRef.current && el.contains(savedRangeRef.current.startContainer)) {
+      sel?.removeAllRanges();
+      sel?.addRange(savedRangeRef.current);
+    }
+    const prefix = el.innerText.trim().length > 0 ? ' ' : '';
+    document.execCommand('insertText', false, `${prefix}${clean} `);
+    if (sel && sel.rangeCount > 0) {
+      savedRangeRef.current = sel.getRangeAt(0).cloneRange();
+    }
+    if (autoDetectRefs) {
+      autoLinkScriptureInElement(el, note.defaultVersion);
+    }
+    emitEditorContent();
+  };
+
+  const handleToggleVoice = async () => {
+    if (speechState === 'listening' || speechState === 'loading') {
+      await voiceSessionRef.current?.stop();
+      voiceSessionRef.current = null;
+      return;
+    }
+    // Save current caret before mic starts
+    const el = editorRef.current;
+    const sel = window.getSelection();
+    if (el && sel && sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).startContainer)) {
+      savedRangeRef.current = sel.getRangeAt(0).cloneRange();
+    }
+    setSpeechNotice('');
+    setSpeechPartial('');
+    const session = await startVoiceTypingSession({
+      engine: voiceEngine,
+      onPartial: (text) => setSpeechPartial(text),
+      onFinal: (text) => {
+        insertDictatedText(text);
+        setSpeechPartial('');
+      },
+      onStateChange: (st) => setSpeechState(st),
+      onError: (msg) => {
+        setSpeechNotice(msg);
+        window.setTimeout(() => setSpeechNotice(''), 3600);
+      },
+    });
+    voiceSessionRef.current = session;
+  };
 
   // Hyperlink modal state (External URL | Another Note | Section Heading)
   const [showLinkModal, setShowLinkModal] = useState(false);
@@ -1007,7 +1083,52 @@ export function NoteEditorPane({
       </div>
 
       {/* Sleek Rounded-Top Rich Text Bottom Action Sheet with Smooth In/Out Animation */}
-      <div className="shrink-0 z-30">
+      <div className="shrink-0 z-30 relative">
+        {(speechState !== 'idle' || speechPartial || speechNotice) && (
+          <div className="px-4 pb-2">
+            <div
+              className={cn(
+                'mx-auto max-w-md rounded-2xl px-3.5 py-2 shadow-lg border flex items-center gap-2.5 text-xs font-medium backdrop-blur-md transition-all',
+                speechState === 'listening'
+                  ? 'bg-card/95 border-primary/50 text-foreground'
+                  : speechState === 'loading' || speechState === 'processing'
+                  ? 'bg-card/95 border-border text-muted-foreground'
+                  : 'bg-card/95 border-border/70 text-muted-foreground'
+              )}
+            >
+              {speechState === 'listening' ? (
+                <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse shrink-0" />
+              ) : speechState === 'loading' || speechState === 'processing' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-primary" />
+              ) : (
+                <MicOff className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span className="flex-1 truncate">
+                {speechNotice
+                  ? speechNotice
+                  : speechPartial
+                  ? speechPartial
+                  : speechState === 'loading'
+                  ? 'Loading offline Moonshine Tiny…'
+                  : speechState === 'processing'
+                  ? 'Transcribing speech…'
+                  : voiceEngine === 'offline'
+                  ? 'Listening (Offline) — tap Mic to stop'
+                  : 'Listening — speak your note…'}
+              </span>
+              {(speechState === 'listening' || speechState === 'loading') && (
+                <button
+                  type="button"
+                  onClick={handleToggleVoice}
+                  className="px-2.5 py-1 rounded-full bg-rose-500/15 text-rose-600 dark:text-rose-300 text-[10px] font-bold shrink-0"
+                >
+                  Stop
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
         {!toolbarExpanded ? (
           <div className="w-full py-2 px-4 bg-card/95 backdrop-blur-md border-t border-border/50 flex items-center justify-between gap-2">
             <button
@@ -1017,6 +1138,29 @@ export function NoteEditorPane({
             >
               <ChevronUp className="w-3.5 h-3.5" />
               <span>Tap for formatting</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleToggleVoice}
+              className={cn(
+                'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold transition-colors shrink-0',
+                speechState === 'listening'
+                  ? 'bg-rose-500 text-white animate-pulse'
+                  : speechState === 'loading' || speechState === 'processing'
+                  ? 'bg-primary/20 text-foreground'
+                  : 'bg-surface-low hover:bg-surface-mid text-foreground'
+              )}
+              title={speechState === 'listening' ? 'Stop voice typing' : 'Start voice typing'}
+              aria-label={speechState === 'listening' ? 'Stop voice typing' : 'Start voice typing'}
+            >
+              {speechState === 'loading' || speechState === 'processing' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : speechState === 'listening' ? (
+                <MicOff className="w-3.5 h-3.5" />
+              ) : (
+                <Mic className="w-3.5 h-3.5" />
+              )}
+              <span>{speechState === 'listening' ? 'Stop' : 'Voice'}</span>
             </button>
             <button
               onClick={onToggleBible}
@@ -1097,6 +1241,40 @@ export function NoteEditorPane({
                   </button>
                 )}
               </div>
+
+              {/* Voice Typing Tile */}
+              <button
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  void handleToggleVoice();
+                }}
+                className={cn(
+                  'shrink-0 min-w-[60px] px-2.5 py-2 rounded-2xl flex flex-col items-center justify-center gap-1 transition-colors active:scale-95',
+                  speechState === 'listening'
+                    ? 'bg-rose-500 text-white'
+                    : speechState === 'loading' || speechState === 'processing'
+                    ? 'bg-primary/20 text-foreground'
+                    : 'bg-surface-low hover:bg-surface-mid'
+                )}
+                title={
+                  voiceEngine === 'offline'
+                    ? 'Voice typing (Offline Moonshine Tiny)'
+                    : 'Voice typing (Native)'
+                }
+                aria-label="Toggle voice typing"
+              >
+                {speechState === 'loading' || speechState === 'processing' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : speechState === 'listening' ? (
+                  <MicOff className="w-4 h-4" />
+                ) : (
+                  <Mic className="w-4 h-4" />
+                )}
+                <span className="text-[10px] font-semibold">
+                  {speechState === 'listening' ? 'Stop' : 'Voice'}
+                </span>
+              </button>
 
               {/* Bible Quick-Toggle Tile (opens/closes resizable Bible below on portrait or side-by-side on landscape) */}
               <button
