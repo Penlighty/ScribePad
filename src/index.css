@@ -254,6 +254,14 @@
   color: hsl(var(--muted-foreground) / 0.5);
   pointer-events: none;
 }
+/* Prevent Android WebView / pasted inline font-size or font-family from making individual lines or bullets disproportionate */
+.scribepad-editor :is(span, li, p, font)[style*="font-size"],
+.scribepad-editor :is(span, li, p, font)[style*="font-family"],
+.scribepad-editor div[style*="font-size"]:not(.sp-scripture-block):not(.sp-scripture-label),
+.scribepad-editor div[style*="font-family"]:not(.sp-scripture-block):not(.sp-scripture-label) {
+  font-family: inherit !important;
+  font-size: inherit !important;
+}
 .scribepad-editor p {
   margin-bottom: 0.85em;
 }
