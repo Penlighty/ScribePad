@@ -98,6 +98,7 @@ export function BiblePane({
   const [bookId, setBookId] = useState<number>(43); // John
   const [chapter, setChapter] = useState<number>(3);
   const [verses, setVerses] = useState<ChapterVerse[]>([]);
+  const [loadedKey, setLoadedKey] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [error, setError] = useState<string>('');
   const [retryCount, setRetryCount] = useState<number>(0);
@@ -238,6 +239,7 @@ export function BiblePane({
   useEffect(() => {
     let cancelled = false;
     const bookChapKey = `${bookId}_${chapter}`;
+    const targetKey = `${activeVersion.toUpperCase()}_${bookChapKey}`;
     const changedLocation = prevBookChapRef.current !== bookChapKey;
     prevBookChapRef.current = bookChapKey;
 
@@ -253,12 +255,14 @@ export function BiblePane({
       .then((data) => {
         if (cancelled) return;
         setVerses(data);
+        setLoadedKey(targetKey);
         setIsLoading(false);
       })
       .catch((err: Error) => {
         if (cancelled) return;
         setError(err.message || 'Failed to load chapter. Check your connection.');
         setVerses([]);
+        setLoadedKey('');
         setIsLoading(false);
       });
 
@@ -267,15 +271,18 @@ export function BiblePane({
     };
   }, [activeVersion, bookId, chapter, retryCount]);
 
-  // Smoothly scroll to jumped verse & spotlight it (works for BOTH new and already-loaded chapters)
+  // Smoothly scroll to jumped/preserved verse & spotlight it once the EXACT requested chapter+translation is rendered
   useEffect(() => {
-    if (isLoading || verses.length === 0 || !pendingScrollVerses.current) return;
+    const currentKey = `${activeVersion.toUpperCase()}_${bookId}_${chapter}`;
+    if (isLoading || loadedKey !== currentKey || verses.length === 0 || !pendingScrollVerses.current) {
+      return;
+    }
     const targetVerses = [...pendingScrollVerses.current];
     const first = Math.min(...targetVerses);
     pendingScrollVerses.current = null;
 
     setSpotlightVerses(targetVerses);
-    spotlightLockUntilRef.current = Date.now() + 850;
+    spotlightLockUntilRef.current = Date.now() + 900;
 
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
@@ -285,7 +292,7 @@ export function BiblePane({
         }
       });
     });
-  }, [isLoading, verses, scrollSignal]);
+  }, [activeVersion, bookId, chapter, isLoading, loadedKey, verses, scrollSignal]);
 
   // Map verses in the current chapter to existing note anchors
   const verseAnchorMap = useMemo(() => {
