@@ -301,14 +301,21 @@ public class ScribePadNativePlugin extends Plugin {
     public void stopSpeechRecognition(PluginCall call) {
         if (getActivity() != null) {
             getActivity().runOnUiThread(() -> {
+                boolean wasListening = isListening;
                 try {
                     if (speechRecognizer != null && isListening) {
                         speechRecognizer.stopListening();
+                        emitSpeechState("processing");
+                    } else {
+                        emitSpeechState("idle");
                     }
-                } catch (Exception ignored) {}
+                } catch (Exception ignored) {
+                    emitSpeechState("idle");
+                }
                 isListening = false;
-                emitSpeechState("idle");
-                call.resolve();
+                JSObject ret = new JSObject();
+                ret.put("wasListening", wasListening);
+                call.resolve(ret);
             });
         } else {
             call.resolve();

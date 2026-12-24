@@ -448,6 +448,8 @@ export async function startVoiceTypingSession(
   recognition.interimResults = true;
 
   let active = true;
+  let lastInterim = '';
+  let deliveredFinalForStop = false;
   recognition.onstart = () => {
     if (active) opts.onStateChange?.('listening');
   };
@@ -457,12 +459,17 @@ export async function startVoiceTypingSession(
       const item = event.results[i];
       const text = item?.[0]?.transcript || '';
       if (item.isFinal) {
-        if (text.trim()) opts.onFinal(text.trim());
+        if (text.trim()) {
+          deliveredFinalForStop = true;
+          lastInterim = '';
+          opts.onFinal(text.trim());
+        }
       } else {
         interim += text;
       }
     }
-    opts.onPartial?.(interim.trim());
+    lastInterim = interim.trim();
+    opts.onPartial?.(lastInterim);
   };
   recognition.onerror = (event: any) => {
     if (event?.error === 'aborted' || event?.error === 'no-speech') return;
@@ -474,6 +481,10 @@ export async function startVoiceTypingSession(
   };
   recognition.onend = () => {
     active = false;
+    if (!deliveredFinalForStop && lastInterim) {
+      opts.onFinal(lastInterim);
+      lastInterim = '';
+    }
     opts.onPartial?.('');
     opts.onStateChange?.('idle');
   };
@@ -488,13 +499,17 @@ export async function startVoiceTypingSession(
   return {
     stop: async () => {
       active = false;
+      deliveredFinalForStop = false;
       try {
         recognition.stop();
       } catch {
-        // ignore
+        if (lastInterim) {
+          opts.onFinal(lastInterim);
+          lastInterim = '';
+        }
+        opts.onPartial?.('');
+        opts.onStateChange?.('idle');
       }
-      opts.onPartial?.('');
-      opts.onStateChange?.('idle');
     },
   };
 }
@@ -505,7 +520,27 @@ async function startNativeAndroidSpeech(
   preferOffline: boolean
 ): Promise<ActiveSpeechSession> {
   const listeners: any[] = [];
+  let cleanedUp = false;
+  let lastPartial = '';
+  let gotFinal = false;
+  let stopTimer: number | null = null;
+
+  const flushPartialIfNeeded = () => {
+    if (!gotFinal && lastPartial.trim()) {
+      const fallback = lastPartial.trim();
+      gotFinal = true;
+      lastPartial = '';
+      opts.onFinal(fallback);
+    }
+  };
+
   const cleanup = async () => {
+    if (cleanedUp) return;
+    cleanedUp = true;
+    if (stopTimer !== null) {
+      window.clearTimeout(stopTimer);
+      stopTimer = null;
+    }
     for (const l of listeners) {
       try {
         await l?.remove?.();
@@ -519,13 +554,19 @@ async function startNativeAndroidSpeech(
   if (bridge.addListener) {
     listeners.push(
       await bridge.addListener('speechPartial', (d: any) => {
-        opts.onPartial?.(String(d?.text || ''));
+        const p = String(d?.text || '');
+        lastPartial = p;
+        opts.onPartial?.(p);
       })
     );
     listeners.push(
       await bridge.addListener('speechResult', (d: any) => {
         const txt = String(d?.text || '').trim();
-        if (txt) opts.onFinal(txt);
+        if (txt) {
+          gotFinal = true;
+          lastPartial = '';
+          opts.onFinal(txt);
+        }
         opts.onPartial?.('');
       })
     );
@@ -534,14 +575,22 @@ async function startNativeAndroidSpeech(
         const st = d?.state as SpeechState;
         if (st) opts.onStateChange?.(st);
         if (st === 'idle') {
+          flushPartialIfNeeded();
+          opts.onPartial?.('');
           void cleanup();
         }
       })
     );
     listeners.push(
       await bridge.addListener('speechError', (d: any) => {
-        const msg = String(d?.message || 'Speech recognition error.');
-        opts.onError?.(msg);
+        // Flush any already-spoken partial text before showing error
+        flushPartialIfNeeded();
+        const code = Number(d?.code ?? -1);
+        // Ignore silent timeout codes if we already captured text
+        if (!gotFinal || (code !== 6 && code !== 7)) {
+          const msg = String(d?.message || 'Speech recognition error.');
+          opts.onError?.(msg);
+        }
       })
     );
   }
@@ -557,10 +606,22 @@ async function startNativeAndroidSpeech(
   return {
     stop: async () => {
       try {
-        await bridge.stopSpeechRecognition?.();
+        const res = await bridge.stopSpeechRecognition?.();
+        if (res?.wasListening) {
+          // Give Android SpeechRecognizer up to 1.5s to deliver final onResults
+          if (stopTimer !== null) window.clearTimeout(stopTimer);
+          stopTimer = window.setTimeout(() => {
+            flushPartialIfNeeded();
+            opts.onPartial?.('');
+            opts.onStateChange?.('idle');
+            void cleanup();
+          }, 1500);
+          return;
+        }
       } catch {
-        // ignore
+        // fall through to immediate cleanup
       }
+      flushPartialIfNeeded();
       await cleanup();
       opts.onPartial?.('');
       opts.onStateChange?.('idle');

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
+  ArrowUp,
   Bold,
   BookOpen,
   ChevronDown,
@@ -25,6 +26,7 @@ import {
   Plus,
   Quote,
   Redo2,
+  Square,
   Strikethrough,
   Tag,
   Trash2,
@@ -290,68 +292,221 @@ export function NoteEditorPane({
   const [showVersesList, setShowVersesList] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
-  // Voice typing state
+  // Voice typing state (90s max per recording, editable capture box before sending to note)
+  const MAX_VOICE_SECONDS = 90;
+  const [voiceBoxOpen, setVoiceBoxOpen] = useState(false);
+  const [voiceDraft, setVoiceDraft] = useState('');
+  const [voiceSecondsLeft, setVoiceSecondsLeft] = useState(MAX_VOICE_SECONDS);
   const [speechState, setSpeechState] = useState<SpeechState>('idle');
   const [speechPartial, setSpeechPartial] = useState('');
   const [speechNotice, setSpeechNotice] = useState('');
+  const voiceTimerRef = useRef<number | null>(null);
+  const voiceTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const clearVoiceTimer = () => {
+    if (voiceTimerRef.current !== null) {
+      window.clearInterval(voiceTimerRef.current);
+      voiceTimerRef.current = null;
+    }
+  };
 
   useEffect(() => {
     return () => {
+      clearVoiceTimer();
       voiceSessionRef.current?.stop();
       voiceSessionRef.current = null;
     };
   }, []);
 
+  // Countdown timer: ticks every second while actively listening, auto-stops at 0:00
+  useEffect(() => {
+    if (speechState !== 'listening') {
+      clearVoiceTimer();
+      return;
+    }
+    clearVoiceTimer();
+    voiceTimerRef.current = window.setInterval(() => {
+      setVoiceSecondsLeft((prev) => {
+        if (prev <= 1) {
+          clearVoiceTimer();
+          void voiceSessionRef.current?.stop();
+          voiceSessionRef.current = null;
+          setSpeechNotice('90-second limit reached. Review or tap ↑ to insert.');
+          window.setTimeout(() => setSpeechNotice(''), 4000);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearVoiceTimer();
+  }, [speechState]);
+
+  // Keep textarea scrolled to bottom as live speech streams in
+  useEffect(() => {
+    if (voiceBoxOpen && speechState === 'listening' && voiceTextareaRef.current) {
+      voiceTextareaRef.current.scrollTop = voiceTextareaRef.current.scrollHeight;
+    }
+  }, [voiceDraft, speechPartial, voiceBoxOpen, speechState]);
+
+  const formatVoiceCountdown = (sec: number) => {
+    const s = Math.max(0, Math.floor(sec));
+    const mins = Math.floor(s / 60);
+    const rem = s % 60;
+    return `${mins}:${rem.toString().padStart(2, '0')}`;
+  };
+
   const insertDictatedText = (spoken: string) => {
     const clean = spoken.trim();
-    if (!clean) return;
+    if (!clean) return false;
     const el = editorRef.current;
-    if (!el) return;
+    if (!el) return false;
+
     el.focus();
     const sel = window.getSelection();
-    if (savedRangeRef.current && el.contains(savedRangeRef.current.startContainer)) {
-      sel?.removeAllRanges();
-      sel?.addRange(savedRangeRef.current);
+    let inserted = false;
+
+    try {
+      const hasValidSavedRange =
+        savedRangeRef.current &&
+        el.contains(savedRangeRef.current.startContainer);
+
+      if (hasValidSavedRange && sel && savedRangeRef.current) {
+        const range = savedRangeRef.current.cloneRange();
+        range.collapse(false);
+        const precedingText = el.innerText.trim().length > 0 ? ' ' : '';
+        const textNode = document.createTextNode(`${precedingText}${clean} `);
+        range.insertNode(textNode);
+        range.setStartAfter(textNode);
+        range.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(range);
+        savedRangeRef.current = range.cloneRange();
+        inserted = true;
+      }
+    } catch {
+      inserted = false;
     }
-    const prefix = el.innerText.trim().length > 0 ? ' ' : '';
-    document.execCommand('insertText', false, `${prefix}${clean} `);
-    if (sel && sel.rangeCount > 0) {
-      savedRangeRef.current = sel.getRangeAt(0).cloneRange();
+
+    if (!inserted) {
+      // Guaranteed fallback: append cleanly at the end of the note editor
+      const hasExisting = el.innerText.trim().length > 0;
+      const textNode = document.createTextNode(`${hasExisting ? ' ' : ''}${clean} `);
+      el.appendChild(textNode);
+      if (sel) {
+        const endRange = document.createRange();
+        endRange.setStartAfter(textNode);
+        endRange.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(endRange);
+        savedRangeRef.current = endRange.cloneRange();
+      }
     }
+
     if (autoDetectRefs) {
       autoLinkScriptureInElement(el, note.defaultVersion);
     }
     emitEditorContent();
+    return true;
   };
 
-  const handleToggleVoice = async () => {
-    if (speechState === 'listening' || speechState === 'loading') {
-      await voiceSessionRef.current?.stop();
-      voiceSessionRef.current = null;
-      return;
+  const startVoiceCapture = async (resetTimer: boolean) => {
+    // Save current caret before mic starts if voice box wasn't already open
+    if (!voiceBoxOpen) {
+      const el = editorRef.current;
+      const sel = window.getSelection();
+      if (el && sel && sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).startContainer)) {
+        savedRangeRef.current = sel.getRangeAt(0).cloneRange();
+      }
     }
-    // Save current caret before mic starts
-    const el = editorRef.current;
-    const sel = window.getSelection();
-    if (el && sel && sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).startContainer)) {
-      savedRangeRef.current = sel.getRangeAt(0).cloneRange();
-    }
+    setVoiceBoxOpen(true);
     setSpeechNotice('');
     setSpeechPartial('');
+    if (resetTimer || voiceSecondsLeft <= 0) {
+      setVoiceSecondsLeft(MAX_VOICE_SECONDS);
+    }
     const session = await startVoiceTypingSession({
       engine: voiceEngine,
       onPartial: (text) => setSpeechPartial(text),
       onFinal: (text) => {
-        insertDictatedText(text);
+        const trimmed = text.trim();
+        if (!trimmed) return;
+        setVoiceDraft((prev) => (prev.trim() ? `${prev.trim()} ${trimmed}` : trimmed));
         setSpeechPartial('');
       },
-      onStateChange: (st) => setSpeechState(st),
+      onStateChange: (st) => {
+        setSpeechState(st);
+      },
       onError: (msg) => {
         setSpeechNotice(msg);
-        window.setTimeout(() => setSpeechNotice(''), 3600);
+        window.setTimeout(() => setSpeechNotice(''), 3800);
       },
     });
     voiceSessionRef.current = session;
+  };
+
+  const handleStopVoice = async () => {
+    clearVoiceTimer();
+    const pendingPartial = speechPartial.trim();
+    const activeSession = voiceSessionRef.current;
+    voiceSessionRef.current = null;
+    if (activeSession) {
+      await activeSession.stop();
+    } else {
+      setSpeechState('idle');
+    }
+    // Safety net: ensure any visible partial text is preserved in voiceDraft if native hasn't flushed it
+    if (pendingPartial) {
+      setVoiceDraft((prev) => {
+        const cleanPrev = prev.trim();
+        if (cleanPrev.endsWith(pendingPartial)) return cleanPrev;
+        return cleanPrev ? `${cleanPrev} ${pendingPartial}` : pendingPartial;
+      });
+      setSpeechPartial('');
+    }
+  };
+
+  const handleToggleVoice = async () => {
+    if (speechState === 'listening' || speechState === 'loading') {
+      await handleStopVoice();
+      return;
+    }
+    await startVoiceCapture(!voiceBoxOpen || voiceSecondsLeft <= 0);
+  };
+
+  const handleSendVoiceToNote = async () => {
+    if (speechState === 'listening' || speechState === 'loading') {
+      await handleStopVoice();
+    }
+    const combined = [voiceDraft.trim(), speechPartial.trim()].filter(Boolean).join(' ').trim();
+    if (!combined) {
+      setSpeechNotice('Nothing to insert yet — speak or type first.');
+      window.setTimeout(() => setSpeechNotice(''), 2500);
+      return;
+    }
+    const ok = insertDictatedText(combined);
+    if (ok) {
+      clearVoiceTimer();
+      setVoiceDraft('');
+      setSpeechPartial('');
+      setSpeechNotice('');
+      setVoiceSecondsLeft(MAX_VOICE_SECONDS);
+      setVoiceBoxOpen(false);
+    }
+  };
+
+  const handleCloseVoiceBox = async () => {
+    clearVoiceTimer();
+    if (voiceSessionRef.current) {
+      const s = voiceSessionRef.current;
+      voiceSessionRef.current = null;
+      await s.stop();
+    }
+    setSpeechState('idle');
+    setSpeechPartial('');
+    setVoiceDraft('');
+    setSpeechNotice('');
+    setVoiceSecondsLeft(MAX_VOICE_SECONDS);
+    setVoiceBoxOpen(false);
   };
 
   // Hyperlink modal state (External URL | Another Note | Section Heading)
@@ -1084,47 +1239,154 @@ export function NoteEditorPane({
 
       {/* Sleek Rounded-Top Rich Text Bottom Action Sheet with Smooth In/Out Animation */}
       <div className="shrink-0 z-30 relative">
-        {(speechState !== 'idle' || speechPartial || speechNotice) && (
-          <div className="px-4 pb-2">
-            <div
-              className={cn(
-                'mx-auto max-w-md rounded-2xl px-3.5 py-2 shadow-lg border flex items-center gap-2.5 text-xs font-medium backdrop-blur-md transition-all',
-                speechState === 'listening'
-                  ? 'bg-card/95 border-primary/50 text-foreground'
-                  : speechState === 'loading' || speechState === 'processing'
-                  ? 'bg-card/95 border-border text-muted-foreground'
-                  : 'bg-card/95 border-border/70 text-muted-foreground'
-              )}
-            >
-              {speechState === 'listening' ? (
-                <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse shrink-0" />
-              ) : speechState === 'loading' || speechState === 'processing' ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-primary" />
-              ) : (
-                <MicOff className="w-3.5 h-3.5 shrink-0" />
-              )}
-              <span className="flex-1 truncate">
-                {speechNotice
-                  ? speechNotice
-                  : speechPartial
-                  ? speechPartial
-                  : speechState === 'loading'
-                  ? 'Loading offline Moonshine Tiny…'
-                  : speechState === 'processing'
-                  ? 'Transcribing speech…'
-                  : voiceEngine === 'offline'
-                  ? 'Listening (Offline) — tap Mic to stop'
-                  : 'Listening — speak your note…'}
-              </span>
-              {(speechState === 'listening' || speechState === 'loading') && (
+        {(voiceBoxOpen || speechState !== 'idle' || speechPartial || speechNotice) && (
+          <div className="px-3.5 pb-2.5">
+            <div className="mx-auto max-w-xl rounded-2xl bg-card border border-border/70 shadow-lg overflow-hidden">
+              {/* Header: Live status + MM:SS countdown + engine tag + close */}
+              <div className="px-3.5 pt-2.5 pb-1.5 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  {speechState === 'listening' ? (
+                    <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse shrink-0" />
+                  ) : speechState === 'loading' || speechState === 'processing' ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0 text-primary" />
+                  ) : (
+                    <Mic className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />
+                  )}
+                  <span className="text-[11px] font-bold tracking-tight truncate">
+                    {speechState === 'loading'
+                      ? 'Loading Moonshine Tiny…'
+                      : speechState === 'processing'
+                      ? 'Finishing transcription…'
+                      : speechState === 'listening'
+                      ? 'Recording'
+                      : voiceSecondsLeft === 0
+                      ? 'Time limit reached'
+                      : 'Voice Draft'}
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded-md bg-surface-low text-[10px] font-bold text-muted-foreground uppercase shrink-0">
+                    {voiceEngine === 'offline' ? 'Offline' : 'Native'}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <span
+                    className={cn(
+                      'text-[11px] font-extrabold tabular-nums px-2 py-0.5 rounded-full',
+                      voiceSecondsLeft <= 10
+                        ? 'bg-rose-500/15 text-rose-600 dark:text-rose-300'
+                        : voiceSecondsLeft <= 25
+                        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                        : 'bg-surface-low text-foreground/80'
+                    )}
+                  >
+                    {formatVoiceCountdown(voiceSecondsLeft)} left
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCloseVoiceBox}
+                    className="w-6 h-6 rounded-full bg-surface-low hover:bg-surface-mid flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors"
+                    title="Discard voice draft"
+                    aria-label="Discard voice draft"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Smooth Countdown Progress Bar (1:30 -> 0:00) */}
+              <div className="w-full h-1 bg-surface-low overflow-hidden">
+                <div
+                  className={cn(
+                    'h-full transition-all duration-1000 linear',
+                    voiceSecondsLeft <= 10
+                      ? 'bg-rose-500'
+                      : voiceSecondsLeft <= 25
+                      ? 'bg-amber-500'
+                      : 'bg-primary'
+                  )}
+                  style={{ width: `${Math.max(0, Math.min(100, (voiceSecondsLeft / MAX_VOICE_SECONDS) * 100))}%` }}
+                />
+              </div>
+
+              {/* Editable Voice Draft Box */}
+              <div className="px-3.5 pt-2.5 pb-2">
+                <textarea
+                  ref={voiceTextareaRef}
+                  rows={3}
+                  value={
+                    speechPartial
+                      ? voiceDraft.trim()
+                        ? `${voiceDraft.trim()} ${speechPartial}`
+                        : speechPartial
+                      : voiceDraft
+                  }
+                  onChange={(e) => {
+                    setSpeechPartial('');
+                    setVoiceDraft(e.target.value);
+                  }}
+                  placeholder={
+                    speechState === 'listening'
+                      ? 'Speak now — your words appear here and can be edited…'
+                      : 'Tap Record to speak, or edit your text before inserting…'
+                  }
+                  className="w-full resize-none rounded-xl bg-surface-low/70 border border-border/50 px-3 py-2 text-sm leading-relaxed text-foreground placeholder:text-muted-foreground/70 outline-none focus:border-primary/60"
+                />
+                {speechNotice && (
+                  <p className="mt-1.5 text-[11px] font-medium text-muted-foreground">
+                    {speechNotice}
+                  </p>
+                )}
+              </div>
+
+              {/* Controls: Stop / Record More + ArrowUp Insert Button */}
+              <div className="px-3.5 pb-2.5 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  {speechState === 'listening' || speechState === 'loading' ? (
+                    <button
+                      type="button"
+                      onClick={handleStopVoice}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-rose-500 hover:bg-rose-600 text-white text-xs font-bold transition-colors active:scale-95"
+                      title="Stop recording and keep text to edit"
+                    >
+                      <Square className="w-3 h-3 fill-current" />
+                      <span>Stop</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void startVoiceCapture(voiceSecondsLeft <= 0)}
+                      disabled={speechState === 'processing'}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-low hover:bg-surface-mid text-foreground text-xs font-bold transition-colors active:scale-95 disabled:opacity-50"
+                      title={voiceSecondsLeft <= 0 ? 'Start a new 1:30 recording' : 'Continue recording'}
+                    >
+                      <Mic className="w-3.5 h-3.5" />
+                      <span>{voiceSecondsLeft <= 0 ? 'Record again' : voiceDraft ? 'Continue' : 'Record'}</span>
+                    </button>
+                  )}
+                  {(voiceDraft || speechPartial) && (
+                    <span className="text-[10px] font-medium text-muted-foreground">
+                      Editable before sending
+                    </span>
+                  )}
+                </div>
+
+                {/* ArrowUp Send/Insert into Main Note */}
                 <button
                   type="button"
-                  onClick={handleToggleVoice}
-                  className="px-2.5 py-1 rounded-full bg-rose-500/15 text-rose-600 dark:text-rose-300 text-[10px] font-bold shrink-0"
+                  onClick={handleSendVoiceToNote}
+                  disabled={!voiceDraft.trim() && !speechPartial.trim()}
+                  className={cn(
+                    'w-9 h-9 rounded-full flex items-center justify-center transition-all active:scale-90 shrink-0',
+                    voiceDraft.trim() || speechPartial.trim()
+                      ? 'btn-honey shadow-sm'
+                      : 'bg-surface-low text-muted-foreground/50 cursor-not-allowed'
+                  )}
+                  title="Insert text into note"
+                  aria-label="Insert voice text into note"
                 >
-                  Stop
+                  <ArrowUp className="w-4 h-4 stroke-[2.5]" />
                 </button>
-              )}
+              </div>
             </div>
           </div>
         )}
