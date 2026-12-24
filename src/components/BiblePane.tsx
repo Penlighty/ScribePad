@@ -26,6 +26,13 @@ import {
 import { formatVerseRange, parseScriptureReference } from '@/lib/scripture-utils';
 import { HIGHLIGHT_COLORS, HighlightColor, ScriptureAnchor } from '@/types';
 import { cn } from '@/lib/utils';
+import {
+  AnnotateIcon,
+  BibleIcon,
+  CopyIcon,
+  NoteIcon,
+  QuoteIcon,
+} from '@/components/icons/ScribeIcons';
 
 export interface BibleJumpTarget {
   bookId: number;
@@ -286,7 +293,7 @@ export function BiblePane({
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-low hover:bg-surface-mid text-sm font-semibold transition-colors truncate"
             title="Choose Book & Chapter"
           >
-            <BookOpen className="w-3.5 h-3.5 text-secondary dark:text-primary shrink-0" />
+            <BibleIcon className="w-3.5 h-3.5 text-secondary dark:text-primary shrink-0" />
             <span className="truncate">
               {currentBook.name} {chapter}
             </span>
@@ -345,7 +352,7 @@ export function BiblePane({
               )}
               title={isNoteSplitOpen ? 'Close note split' : 'Open note below'}
             >
-              <StickyNote className="w-4 h-4" />
+              <NoteIcon className="w-4 h-4" />
             </button>
           )}
           {onClose && (
@@ -646,7 +653,7 @@ export function BiblePane({
                 className="shrink-0 min-w-[68px] px-3 py-2 rounded-2xl bg-surface-low hover:bg-surface-mid flex flex-col items-center justify-center gap-1 transition-colors active:scale-95"
                 title="Quote full verse text in your note"
               >
-                <Quote className="w-4 h-4" />
+                <QuoteIcon className="w-4 h-4" />
                 <span className="text-[11px] font-semibold">Quote</span>
               </button>
 
@@ -655,7 +662,7 @@ export function BiblePane({
                 className="shrink-0 min-w-[68px] px-3 py-2 rounded-2xl bg-surface-low hover:bg-surface-mid flex flex-col items-center justify-center gap-1 transition-colors active:scale-95"
                 title="Insert verse reference & version in your note"
               >
-                <PenLine className="w-4 h-4" />
+                <AnnotateIcon className="w-4 h-4" />
                 <span className="text-[11px] font-semibold">Annotate</span>
               </button>
 
@@ -663,7 +670,7 @@ export function BiblePane({
                 onClick={handleCopy}
                 className="shrink-0 min-w-[64px] px-3 py-2 rounded-2xl bg-surface-low hover:bg-surface-mid flex flex-col items-center justify-center gap-1 transition-colors active:scale-95"
               >
-                {copied ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
+                {copied ? <Check className="w-4 h-4 text-emerald-600" /> : <CopyIcon className="w-4 h-4" />}
                 <span className="text-[11px] font-semibold">{copied ? 'Copied' : 'Copy'}</span>
               </button>
 

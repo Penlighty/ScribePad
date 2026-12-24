@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { BookOpen, StickyNote } from 'lucide-react';
 import { AppSettings, HighlightColor, ScriptureAnchor, SermonNote } from '@/types';
 import {
   createNewNote,
@@ -11,12 +10,20 @@ import {
 import { LibraryView } from '@/components/LibraryView';
 import {
   NoteEditorPane,
+  PendingScriptureInsert,
   buildScriptureBlockHTML,
   buildScriptureRefHTML,
 } from '@/components/NoteEditorPane';
 import { BibleJumpTarget, BiblePane } from '@/components/BiblePane';
 import { QuickNoteOverlay } from '@/components/FloatingQuickNote';
 import { SettingsModal } from '@/components/SettingsModal';
+import {
+  BibleIcon,
+  NoteIcon,
+  SplitHorizontalIcon,
+  SwapHorizontalIcon,
+  SwapIcon,
+} from '@/components/icons/ScribeIcons';
 import { cn } from '@/lib/utils';
 
 export function App() {
@@ -119,6 +126,10 @@ export function App() {
   const [bottomSplitRatio, setBottomSplitRatio] = useState<number>(0.48);
   const [primaryTab, setPrimaryTab] = useState<'note' | 'bible'>('note');
   const [companionOpen, setCompanionOpen] = useState<boolean>(false);
+  const [splitFlipped, setSplitFlipped] = useState<boolean>(false);
+  const [pendingInsert, setPendingInsert] = useState<PendingScriptureInsert | null>(null);
+  const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
+
   const [isSideBySide, setIsSideBySide] = useState<boolean>(() =>
     typeof window !== 'undefined'
       ? window.innerWidth >= 768 || (window.innerWidth > window.innerHeight && window.innerWidth >= 560)
@@ -148,18 +159,20 @@ export function App() {
       mode === 'quote'
         ? buildScriptureBlockHTML(newAnchor)
         : buildScriptureRefHTML(newAnchor);
+
+    // Save anchor immediately; NoteEditorPane inserts snippet at exact cursor (Annotate) or new line (Quote)
     const updated: SermonNote = {
       ...activeNote,
       anchors: [...activeNote.anchors, newAnchor],
-      richContent: `${activeNote.richContent || ''}${snippet}`,
       updatedAt: new Date().toISOString(),
     };
     handleUpdateNote(updated);
     setActiveAnchorId(newAnchor.id);
+    setPendingInsert({ id: Date.now(), html: snippet, mode });
 
-    // Seamless flow:
-    // - On Bible tab (portrait): open Note pane underneath so user can type immediately
-    // - On Note tab (portrait): minimize Bible pane after annotating so user can keep typing full-screen
+    // Seamless flow in portrait:
+    // - From Bible tab: open Note pane underneath so user can keep typing immediately
+    // - From Note tab: minimize Bible pane after annotating so Note has full screen
     if (!isSideBySide) {
       if (primaryTab === 'bible') {
         setCompanionOpen(true);
@@ -245,6 +258,7 @@ export function App() {
 
   // Drag-to-resize split divider (vertical in side-by-side, horizontal in portrait bottom sheet)
   const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('button')) return;
     e.preventDefault();
     isResizingRef.current = true;
     const handle = e.currentTarget;
@@ -274,6 +288,30 @@ export function App() {
     handle.addEventListener('pointermove', onMove);
     handle.addEventListener('pointerup', onUp);
     handle.addEventListener('pointercancel', onUp);
+  };
+
+  // Seamless left/right touch swipe between Note and Bible (portrait single-pane mode)
+  const handleSwipeStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (isSideBySide || companionOpen) return;
+    const target = e.target as HTMLElement;
+    if (target.closest('input, select, .overflow-x-auto')) return;
+    const touch = e.touches[0];
+    swipeStartRef.current = { x: touch.clientX, y: touch.clientY };
+  };
+
+  const handleSwipeEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (!swipeStartRef.current || isSideBySide || companionOpen) return;
+    const touch = e.changedTouches[0];
+    const dx = touch.clientX - swipeStartRef.current.x;
+    const dy = touch.clientY - swipeStartRef.current.y;
+    swipeStartRef.current = null;
+    if (Math.abs(dx) < 64 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+    if (dx < 0 && primaryTab === 'note') {
+      setIsBibleOpen(true);
+      setPrimaryTab('bible');
+    } else if (dx > 0 && primaryTab === 'bible') {
+      setPrimaryTab('note');
+    }
   };
 
   // Toggle Bible pane (side-by-side on landscape/desktop, bottom split on portrait)
@@ -330,6 +368,8 @@ export function App() {
         activeAnchorId={activeAnchorId}
         autoDetectRefs={settings.autoDetectRefs}
         fontSize={settings.fontSize}
+        pendingInsert={pendingInsert}
+        onInsertConsumed={() => setPendingInsert(null)}
         onBack={() => setActiveNoteId(null)}
         onToggleBible={handleToggleBiblePane}
         onUpdateNote={handleUpdateNote}
@@ -337,6 +377,9 @@ export function App() {
         onJumpToScripture={handleJumpToScripture}
       />
     ) : null;
+
+  const topPaneIsNote = primaryTab === 'note' ? !splitFlipped : splitFlipped;
+  const leftPaneIsBible = !splitFlipped;
 
   return (
     <div className="h-screen w-screen overflow-hidden bg-background text-foreground flex flex-col">
@@ -353,22 +396,23 @@ export function App() {
         </div>
       ) : (
         <div className="flex-1 flex flex-col overflow-hidden">
-          {/* Portrait Mode Clean 2-Tab Switcher: Note | Bible (no Split tab) */}
+          {/* Portrait Mode Clean 2-Tab Switcher + Split Icon Button */}
           {!isSideBySide && (
-            <div className="shrink-0 px-3 py-1.5 bg-card border-b border-border/60 flex items-center gap-2">
+            <div className="shrink-0 px-3 py-1.5 bg-card border-b border-border/60 flex items-center gap-1.5">
               <button
                 onClick={() => {
                   setPrimaryTab('note');
                   setCompanionOpen(false);
+                  setSplitFlipped(false);
                 }}
                 className={cn(
                   'flex-1 flex items-center justify-center gap-1.5 py-2 rounded-full text-xs font-bold transition-colors',
-                  primaryTab === 'note'
+                  primaryTab === 'note' && !companionOpen
                     ? 'bg-secondary text-secondary-foreground'
                     : 'bg-surface-low text-muted-foreground'
                 )}
               >
-                <StickyNote className="w-3.5 h-3.5" />
+                <NoteIcon className="w-3.5 h-3.5" />
                 Note
               </button>
               <button
@@ -376,23 +420,42 @@ export function App() {
                   setIsBibleOpen(true);
                   setPrimaryTab('bible');
                   setCompanionOpen(false);
+                  setSplitFlipped(false);
                 }}
                 className={cn(
                   'flex-1 flex items-center justify-center gap-1.5 py-2 rounded-full text-xs font-bold transition-colors',
-                  primaryTab === 'bible'
+                  primaryTab === 'bible' && !companionOpen
                     ? 'bg-secondary text-secondary-foreground'
                     : 'bg-surface-low text-muted-foreground'
                 )}
               >
-                <BookOpen className="w-3.5 h-3.5" />
+                <BibleIcon className="w-3.5 h-3.5" />
                 Bible ({activeVersion})
+              </button>
+              <button
+                onClick={() => {
+                  setIsBibleOpen(true);
+                  setCompanionOpen((v) => !v);
+                }}
+                className={cn(
+                  'w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-colors',
+                  companionOpen
+                    ? 'bg-primary text-primary-foreground'
+                    : 'bg-surface-low text-muted-foreground hover:text-foreground'
+                )}
+                title={companionOpen ? 'Close split view' : 'Open split view'}
+                aria-label="Toggle split view"
+              >
+                <SplitHorizontalIcon className="w-4 h-4" />
               </button>
             </div>
           )}
 
-          {/* Split Container: Side-by-Side (Landscape / Desktop) OR Seamless Resizable Bottom Pane (Portrait) */}
+          {/* Split Container: Side-by-Side (Landscape / Desktop) OR Sliding Track / Resizable Bottom Pane (Portrait) */}
           <div
             ref={splitContainerRef}
+            onTouchStart={handleSwipeStart}
+            onTouchEnd={handleSwipeEnd}
             className={cn(
               'flex-1 flex overflow-hidden relative',
               isSideBySide ? 'flex-row' : 'flex-col'
@@ -406,46 +469,76 @@ export function App() {
                       className="h-full overflow-hidden border-r border-border/70 shrink-0"
                       style={{ width: `${Math.round(settings.splitRatio * 100)}%` }}
                     >
-                      {renderBiblePane()}
+                      {leftPaneIsBible ? renderBiblePane() : renderNotePane()}
                     </div>
                     <div
                       onPointerDown={startResize}
                       style={{ touchAction: 'none' }}
-                      className="w-2 cursor-col-resize bg-transparent hover:bg-primary/40 active:bg-primary/60 transition-colors shrink-0 flex items-center justify-center z-10 -mx-1"
+                      className="relative w-2.5 cursor-col-resize bg-transparent hover:bg-primary/25 transition-colors shrink-0 flex items-center justify-center z-20 -mx-1"
                       title="Drag to resize split screen"
                     >
-                      <span className="w-1 h-10 rounded-full bg-border" />
+                      <span className="w-1 h-12 rounded-full bg-border" />
+                      <button
+                        type="button"
+                        onClick={() => setSplitFlipped((v) => !v)}
+                        className="absolute w-7 h-7 rounded-full bg-card border border-border shadow-sm flex items-center justify-center text-muted-foreground hover:text-foreground hover:scale-105 transition-all"
+                        title="Swap panes"
+                        aria-label="Swap left and right panes"
+                      >
+                        <SwapHorizontalIcon className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </>
                 )}
-                <div className="flex-1 h-full overflow-hidden">{renderNotePane()}</div>
+                <div className="flex-1 h-full overflow-hidden">
+                  {!isBibleOpen || leftPaneIsBible ? renderNotePane() : renderBiblePane()}
+                </div>
               </>
             ) : !companionOpen ? (
-              <div className="flex-1 overflow-hidden">
-                {primaryTab === 'note' ? renderNotePane() : renderBiblePane()}
+              /* Smooth Horizontal Sliding Track between Note and Bible */
+              <div className="relative flex-1 w-full h-full overflow-hidden">
+                <div
+                  className="flex w-[200%] h-full transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                  style={{
+                    transform: primaryTab === 'note' ? 'translateX(0%)' : 'translateX(-50%)',
+                  }}
+                >
+                  <div className="w-1/2 h-full overflow-hidden shrink-0">{renderNotePane()}</div>
+                  <div className="w-1/2 h-full overflow-hidden shrink-0">{renderBiblePane()}</div>
+                </div>
               </div>
             ) : (
-              /* Portrait Resizable Bottom Companion Split */
+              /* Portrait Resizable Bottom Companion Split with centered Swap button */
               <>
                 <div
                   className="w-full overflow-hidden shrink-0"
                   style={{ height: `${Math.round(bottomSplitRatio * 100)}%` }}
                 >
-                  {primaryTab === 'note' ? renderNotePane() : renderBiblePane()}
+                  {topPaneIsNote ? renderNotePane() : renderBiblePane()}
                 </div>
 
-                {/* Touch-Friendly Horizontal Drag Handle */}
+                {/* Touch-Friendly Horizontal Drag Handle + Centered Swap Button */}
                 <div
                   onPointerDown={startResize}
                   style={{ touchAction: 'none' }}
-                  className="shrink-0 h-5 w-full bg-surface-low border-y border-border/70 flex items-center justify-center cursor-row-resize select-none z-20 active:bg-surface-mid transition-colors"
+                  className="relative shrink-0 h-5 w-full bg-surface-low border-y border-border/70 flex items-center justify-center cursor-row-resize select-none z-20 active:bg-surface-mid transition-colors"
                   title="Drag up or down to resize"
                 >
-                  <span className="w-11 h-1.5 rounded-full bg-muted-foreground/35" />
+                  <span className="w-14 h-1 rounded-full bg-muted-foreground/30 mr-12" />
+                  <button
+                    type="button"
+                    onClick={() => setSplitFlipped((v) => !v)}
+                    className="absolute w-7 h-7 rounded-full bg-card border border-border shadow-sm flex items-center justify-center text-muted-foreground hover:text-foreground active:scale-95 transition-all"
+                    title="Swap top and bottom panes"
+                    aria-label="Swap top and bottom panes"
+                  >
+                    <SwapIcon className="w-3.5 h-3.5" />
+                  </button>
+                  <span className="w-14 h-1 rounded-full bg-muted-foreground/30 ml-12" />
                 </div>
 
                 <div className="flex-1 w-full overflow-hidden sheet-enter">
-                  {primaryTab === 'note' ? renderBiblePane() : renderNotePane()}
+                  {topPaneIsNote ? renderBiblePane() : renderNotePane()}
                 </div>
               </>
             )}

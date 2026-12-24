@@ -22,6 +22,13 @@ import {
 import { HIGHLIGHT_COLORS, HighlightColor, ScriptureAnchor, SermonNote } from '@/types';
 import { sanitizeNoteHTML } from '@/lib/sanitize';
 import { cn, formatRelativeDate } from '@/lib/utils';
+import { BibleIcon } from '@/components/icons/ScribeIcons';
+
+export interface PendingScriptureInsert {
+  id: number;
+  html: string;
+  mode: 'quote' | 'annotate';
+}
 
 interface NoteEditorPaneProps {
   note: SermonNote;
@@ -29,6 +36,8 @@ interface NoteEditorPaneProps {
   activeAnchorId: string | null;
   autoDetectRefs: boolean;
   fontSize: number;
+  pendingInsert?: PendingScriptureInsert | null;
+  onInsertConsumed?: () => void;
   onBack: () => void;
   onToggleBible: () => void;
   onUpdateNote: (updated: SermonNote) => void;
@@ -79,7 +88,7 @@ export function buildScriptureRefHTML(anchor: ScriptureAnchor): string {
   const hex = UNDERLINE_HEX[anchor.color] || '#e0a82e';
   const ref = escapeHTML(anchor.reference);
   const ver = escapeHTML(anchor.version);
-  return `<p><span class="sp-inline-ref" contenteditable="false" style="text-decoration-color:${hex};" data-anchor-id="${escapeHTML(anchor.id)}" data-book-id="${anchor.bookId}" data-chapter="${anchor.chapter}" data-verses="${anchor.verses.join(',')}" data-version="${ver}" data-ref="${ref}">${ref} (${ver})</span>&nbsp;</p>`;
+  return `<span class="sp-inline-ref" contenteditable="false" style="text-decoration-color:${hex};" data-anchor-id="${escapeHTML(anchor.id)}" data-book-id="${anchor.bookId}" data-chapter="${anchor.chapter}" data-verses="${anchor.verses.join(',')}" data-version="${ver}" data-ref="${ref}">${ref} (${ver})</span>&nbsp;`;
 }
 
 /**
@@ -130,6 +139,8 @@ export function NoteEditorPane({
   isBibleOpen,
   activeAnchorId,
   fontSize,
+  pendingInsert,
+  onInsertConsumed,
   onBack,
   onToggleBible,
   onUpdateNote,
@@ -140,9 +151,21 @@ export function NoteEditorPane({
   const lastNoteIdRef = useRef<string | null>(null);
   const lastRichLenRef = useRef<number>(0);
   const lastScrollTopRef = useRef<number>(0);
+  const savedRangeRef = useRef<Range | null>(null);
+  const consumedInsertIdRef = useRef<number>(0);
 
   const [toolbarExpanded, setToolbarExpanded] = useState(true);
   const [showHighlights, setShowHighlights] = useState(false);
+
+  const saveSelection = () => {
+    const el = editorRef.current;
+    const sel = window.getSelection();
+    if (!el || !sel || sel.rangeCount === 0) return;
+    const range = sel.getRangeAt(0);
+    if (el.contains(range.commonAncestorContainer)) {
+      savedRangeRef.current = range.cloneRange();
+    }
+  };
 
   const handleCanvasScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const st = e.currentTarget.scrollTop;
@@ -163,6 +186,7 @@ export function NoteEditorPane({
     const isNewNote = lastNoteIdRef.current !== note.id;
     const isExternalAppend =
       !isNewNote &&
+      !pendingInsert &&
       note.richContent !== undefined &&
       note.richContent.length !== lastRichLenRef.current &&
       document.activeElement !== el;
@@ -171,8 +195,88 @@ export function NoteEditorPane({
       el.innerHTML = incomingHTML;
       lastNoteIdRef.current = note.id;
       lastRichLenRef.current = (note.richContent ?? incomingHTML).length;
+      if (isNewNote) savedRangeRef.current = null;
     }
-  }, [note.id, note.richContent]);
+  }, [note.id, note.richContent, pendingInsert]);
+
+  // Cursor-aware inline Annotate & new-line Quote insertion
+  useEffect(() => {
+    if (!pendingInsert || consumedInsertIdRef.current === pendingInsert.id) return;
+    const el = editorRef.current;
+    if (!el) return;
+    consumedInsertIdRef.current = pendingInsert.id;
+
+    el.focus();
+    const sel = window.getSelection();
+
+    if (pendingInsert.mode === 'annotate') {
+      // Restore saved caret if still inside the editor; else place at end of last block
+      let range: Range;
+      if (savedRangeRef.current && el.contains(savedRangeRef.current.startContainer)) {
+        range = savedRangeRef.current.cloneRange();
+      } else {
+        range = document.createRange();
+        const lastChild = el.lastChild;
+        if (lastChild && lastChild.nodeName === 'P') {
+          range.selectNodeContents(lastChild);
+          range.collapse(false);
+        } else {
+          range.selectNodeContents(el);
+          range.collapse(false);
+        }
+      }
+
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+
+      const temp = document.createElement('div');
+      temp.innerHTML = pendingInsert.html;
+      const frag = document.createDocumentFragment();
+      let lastNode: Node | null = null;
+      while (temp.firstChild) {
+        lastNode = frag.appendChild(temp.firstChild);
+      }
+      range.deleteContents();
+      range.insertNode(frag);
+
+      if (lastNode) {
+        const after = document.createRange();
+        after.setStartAfter(lastNode);
+        after.collapse(true);
+        sel?.removeAllRanges();
+        sel?.addRange(after);
+        savedRangeRef.current = after.cloneRange();
+      }
+    } else {
+      // Quote always starts on a new line below current content
+      const wrapper = document.createElement('div');
+      wrapper.innerHTML = pendingInsert.html;
+      let trailingP: Node | null = null;
+      while (wrapper.firstChild) {
+        trailingP = el.appendChild(wrapper.firstChild);
+      }
+      if (trailingP) {
+        const after = document.createRange();
+        after.selectNodeContents(trailingP);
+        after.collapse(true);
+        sel?.removeAllRanges();
+        sel?.addRange(after);
+        savedRangeRef.current = after.cloneRange();
+        (trailingP as HTMLElement).scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+      }
+    }
+
+    const cleanHTML = sanitizeNoteHTML(el.innerHTML);
+    const plainText = (el.innerText || '').trim();
+    lastRichLenRef.current = cleanHTML.length;
+    onUpdateNote({
+      ...note,
+      richContent: cleanHTML,
+      body: plainText,
+      updatedAt: new Date().toISOString(),
+    });
+    onInsertConsumed?.();
+  }, [pendingInsert]);
 
   // Also ensure clicking an anchor from BiblePane scrolls to it inside the page
   useEffect(() => {
@@ -289,7 +393,7 @@ export function NoteEditorPane({
             )}
             title={isBibleOpen ? 'Hide Bible pane' : 'Open split-screen Bible'}
           >
-            <BookOpen className="w-3.5 h-3.5" />
+            <BibleIcon className="w-3.5 h-3.5" />
             <span>{isBibleOpen ? 'Bible' : 'Open Bible'}</span>
           </button>
 
@@ -394,7 +498,14 @@ export function NoteEditorPane({
             ref={editorRef}
             contentEditable
             suppressContentEditableWarning
-            onInput={emitEditorContent}
+            onInput={() => {
+              saveSelection();
+              emitEditorContent();
+            }}
+            onKeyUp={saveSelection}
+            onMouseUp={saveSelection}
+            onTouchEnd={saveSelection}
+            onBlur={saveSelection}
             onClick={handleEditorClick}
             data-placeholder="Start writing your notes… Select text to format or highlight, or tap the Bible icon below to quote or annotate scripture."
             className="scribepad-editor leading-relaxed text-foreground/95"
@@ -425,7 +536,7 @@ export function NoteEditorPane({
               )}
               title={isBibleOpen ? 'Hide Bible split' : 'Open Bible below'}
             >
-              <BookOpen className="w-3.5 h-3.5" />
+              <BibleIcon className="w-3.5 h-3.5" />
               <span>Bible</span>
             </button>
           </div>
@@ -497,7 +608,7 @@ export function NoteEditorPane({
                 )}
                 title={isBibleOpen ? 'Close Bible split' : 'Open Bible below'}
               >
-                <BookOpen className="w-4 h-4" />
+                <BibleIcon className="w-4 h-4" />
                 <span className="text-[10px] font-semibold">Bible</span>
               </button>
 

@@ -12,6 +12,12 @@ import {
 } from 'lucide-react';
 import { HIGHLIGHT_COLORS, HighlightColor, ScriptureAnchor, SermonNote } from '@/types';
 import { cn, formatRelativeDate } from '@/lib/utils';
+import {
+  BibleIcon,
+  HomeIcon,
+  QuickNoteIcon,
+  SettingsIcon,
+} from '@/components/icons/ScribeIcons';
 
 interface LibraryViewProps {
   notes: SermonNote[];
@@ -389,7 +395,7 @@ export function LibraryView({
         </section>
       </main>
 
-      {/* Minimal Floating Bottom Navigation Bar (Sample 1) */}
+      {/* Minimal Floating Bottom Navigation Bar */}
       <nav className="fixed bottom-0 left-0 right-0 z-30 bg-card/90 backdrop-blur-md border-t border-border/50">
         <div className="max-w-xl mx-auto px-6 h-[68px] flex items-center justify-between">
           <button
@@ -400,7 +406,7 @@ export function LibraryView({
             }}
             className="flex flex-col items-center gap-0.5 text-foreground"
           >
-            <Home className="w-5 h-5 fill-current" />
+            <HomeIcon className="w-5 h-5" />
             <span className="text-[10px] font-bold">Home</span>
           </button>
 
@@ -408,15 +414,15 @@ export function LibraryView({
             onClick={() => (latestNote ? onOpenNote(latestNote.id) : onCreateNote())}
             className="flex flex-col items-center gap-0.5 text-muted-foreground hover:text-foreground transition-colors"
           >
-            <BookOpen className="w-5 h-5" />
+            <BibleIcon className="w-5 h-5" />
             <span className="text-[10px] font-semibold">Bible</span>
           </button>
 
           <button
             onClick={onCreateNote}
             className="w-12 h-12 -mt-4 rounded-full btn-honey shadow-[0_8px_20px_rgba(249,189,59,0.42)] flex items-center justify-center hover:scale-105 active:scale-95 transition-transform"
-            title="New sermon note"
-            aria-label="New sermon note"
+            title="New note"
+            aria-label="New note"
           >
             <Plus className="w-6 h-6 stroke-[2.5]" />
           </button>
@@ -425,7 +431,7 @@ export function LibraryView({
             onClick={onOpenQuickNote}
             className="flex flex-col items-center gap-0.5 text-muted-foreground hover:text-foreground transition-colors"
           >
-            <PenLine className="w-5 h-5" />
+            <QuickNoteIcon className="w-5 h-5" />
             <span className="text-[10px] font-semibold">Quick</span>
           </button>
 
@@ -433,7 +439,7 @@ export function LibraryView({
             onClick={onOpenSettings}
             className="flex flex-col items-center gap-0.5 text-muted-foreground hover:text-foreground transition-colors"
           >
-            <Settings className="w-5 h-5" />
+            <SettingsIcon className="w-5 h-5" />
             <span className="text-[10px] font-semibold">Settings</span>
           </button>
         </div>
