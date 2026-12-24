@@ -4,8 +4,8 @@
   "description": "Note-taking & Bible study together, powered by Scribera Daily Thoughts.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#3f3328",
-  "theme_color": "#3f3328",
+  "background_color": "#FBC341",
+  "theme_color": "#FBC341",
   "icons": [
     {
       "src": "/icon-192.png",

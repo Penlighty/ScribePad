@@ -89,8 +89,11 @@ export function ReaderSettingsPage({
             Preview · John 1:5 ({activeVersion})
           </p>
           <p
-            className={cn(fontCls, 'text-foreground leading-relaxed transition-all duration-150')}
-            style={{ fontSize: `${settings.fontSize}px`, lineHeight: 1.75 }}
+            className={cn(fontCls, 'text-foreground transition-all duration-150')}
+            style={{
+              fontSize: `${settings.fontSize}px`,
+              lineHeight: settings.readerLineHeight ?? 1.8,
+            }}
           >
             <sup className="font-sans font-bold text-[0.7em] text-amber-600/90 dark:text-amber-400 mr-1.5">
               5
@@ -99,7 +102,7 @@ export function ReaderSettingsPage({
           </p>
         </section>
 
-        {/* Material 3 Thick Sliders: Brightness & Text Size */}
+        {/* Material 3 Thick Sliders: Brightness, Text Size & Line Spacing */}
         <section className="space-y-5">
           <div className="rounded-3xl bg-card border border-border/60 p-5 space-y-5">
             <div className="space-y-1.5">
@@ -145,6 +148,23 @@ export function ReaderSettingsPage({
                 />
                 <span className="text-lg font-extrabold shrink-0">A</span>
               </div>
+            </div>
+
+            <div className="border-t border-border/50 pt-5 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-bold">Line Spacing</span>
+                <span className="text-xs font-extrabold tabular-nums px-2.5 py-0.5 rounded-full bg-surface-low text-foreground">
+                  {(settings.readerLineHeight ?? 1.8).toFixed(1)}×
+                </span>
+              </div>
+              <M3Slider
+                min={1.3}
+                max={2.4}
+                step={0.1}
+                value={settings.readerLineHeight ?? 1.8}
+                onChange={(val) => onUpdate({ readerLineHeight: Math.round(val * 10) / 10 })}
+                ariaLabel="Bible line spacing"
+              />
             </div>
           </div>
         </section>

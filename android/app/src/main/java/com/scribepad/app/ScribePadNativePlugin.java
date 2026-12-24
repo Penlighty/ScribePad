@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
@@ -17,9 +18,26 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 @CapacitorPlugin(name = "ScribePadNative")
 public class ScribePadNativePlugin extends Plugin {
 
+    private void setBubblePref(Context ctx, boolean enabled) {
+        SharedPreferences prefs = ctx.getSharedPreferences("scribepad_prefs", Context.MODE_PRIVATE);
+        prefs.edit().putBoolean("bubble_enabled", enabled).apply();
+    }
+
+    private void launchBubbleService(Context ctx) {
+        Intent svc = new Intent(ctx, FloatingBubbleService.class);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ctx.startForegroundService(svc);
+            } else {
+                ctx.startService(svc);
+            }
+        } catch (Exception ignored) {}
+    }
+
     @PluginMethod
     public void requestOverlayPermission(PluginCall call) {
         Context ctx = getContext();
+        setBubblePref(ctx, true);
         JSObject ret = new JSObject();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(ctx)) {
             Intent intent = new Intent(
@@ -30,6 +48,7 @@ public class ScribePadNativePlugin extends Plugin {
             ctx.startActivity(intent);
             ret.put("granted", false);
         } else {
+            launchBubbleService(ctx);
             ret.put("granted", true);
         }
         call.resolve(ret);
@@ -56,8 +75,9 @@ public class ScribePadNativePlugin extends Plugin {
     @PluginMethod
     public void startBubbleService(PluginCall call) {
         Context ctx = getContext();
+        setBubblePref(ctx, true);
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(ctx)) {
-            ctx.startService(new Intent(ctx, FloatingBubbleService.class));
+            launchBubbleService(ctx);
         }
         call.resolve();
     }
@@ -65,7 +85,10 @@ public class ScribePadNativePlugin extends Plugin {
     @PluginMethod
     public void stopBubbleService(PluginCall call) {
         Context ctx = getContext();
-        ctx.stopService(new Intent(ctx, FloatingBubbleService.class));
+        setBubblePref(ctx, false);
+        try {
+            ctx.stopService(new Intent(ctx, FloatingBubbleService.class));
+        } catch (Exception ignored) {}
         call.resolve();
     }
 }

@@ -16,10 +16,17 @@ export async function requestDrawOverPermission(): Promise<{ ok: boolean; messag
   try {
     const bridge = (window as any)?.Capacitor?.Plugins?.ScribePadNative;
     if (bridge?.requestOverlayPermission) {
-      await bridge.requestOverlayPermission();
+      const res = await bridge.requestOverlayPermission();
+      if (res?.granted) {
+        await bridge.startBubbleService?.();
+        return {
+          ok: true,
+          message: 'Floating quick-note bubble is now active on your screen!',
+        };
+      }
       return {
         ok: true,
-        message: 'Grant "Display over other apps" in Android Settings to use the floating quick-note tab.',
+        message: 'Grant "Display over other apps" — the floating bubble will appear automatically when you return.',
       };
     }
   } catch {
@@ -36,6 +43,15 @@ export async function requestDrawOverPermission(): Promise<{ ok: boolean; messag
     ok: true,
     message: 'Floating quick-note overlay activates when installed as the Android APK.',
   };
+}
+
+export async function stopDrawOverBubble(): Promise<void> {
+  try {
+    const bridge = (window as any)?.Capacitor?.Plugins?.ScribePadNative;
+    await bridge?.stopBubbleService?.();
+  } catch {
+    // ignore on web
+  }
 }
 
 export async function promptAddHomeScreenWidget(): Promise<{ ok: boolean; message: string }> {

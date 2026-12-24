@@ -54,12 +54,14 @@ interface BiblePaneProps {
   readerFont?: ReaderFont;
   readerAlign?: ReaderAlign;
   readerBrightness?: number;
+  readerLineHeight?: number;
   onUpdatePrefs?: (patch: {
     theme?: ThemeMode;
     fontSize?: number;
     readerFont?: ReaderFont;
     readerAlign?: ReaderAlign;
     readerBrightness?: number;
+    readerLineHeight?: number;
   }) => void;
   onOpenReaderSettings?: () => void;
   onOpenVersionsPage?: () => void;
@@ -90,6 +92,7 @@ export function BiblePane({
   readerFont = 'serif',
   readerAlign = 'left',
   readerBrightness = 1,
+  readerLineHeight = 1.8,
   onOpenReaderSettings,
   onOpenVersionsPage,
   isNoteSplitOpen = false,
@@ -1004,7 +1007,7 @@ export function BiblePane({
                 'space-y-2.5',
                 readerFont === 'sans' ? 'font-sans' : readerFont === 'mono' ? 'font-mono' : 'font-serif'
               )}
-              style={{ fontSize: `${fontSize}px`, lineHeight: 1.8 }}
+              style={{ fontSize: `${fontSize}px`, lineHeight: readerLineHeight }}
             >
               {verses.map((v) => {
                 const isSelected = selectedVerses.includes(v.verse);

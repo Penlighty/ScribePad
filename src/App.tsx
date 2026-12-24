@@ -465,6 +465,7 @@ export function App() {
       fontSize={settings.fontSize}
       theme={settings.theme}
       readerFont={settings.readerFont}
+      readerLineHeight={settings.readerLineHeight ?? 1.8}
       readerAlign={settings.readerAlign}
       readerBrightness={settings.readerBrightness}
       onOpenReaderSettings={() => {
@@ -506,7 +507,9 @@ export function App() {
         isBibleOpen={isSideBySide ? isBibleOpen : primaryTab === 'note' ? companionOpen : true}
         activeAnchorId={activeAnchorId}
         autoDetectRefs={settings.autoDetectRefs}
-        fontSize={settings.fontSize}
+        fontSize={settings.noteFontSize ?? 16}
+        noteLineHeight={settings.noteLineHeight ?? 1.7}
+        noteFont={settings.noteFont ?? 'sans'}
         pendingInsert={pendingInsert}
         onInsertConsumed={() => setPendingInsert(null)}
         customTags={settings.customTags}
@@ -564,7 +567,7 @@ export function App() {
   );
 
   return (
-    <div className="h-screen w-screen overflow-hidden bg-background text-foreground flex flex-col">
+    <div className="h-screen w-screen overflow-hidden bg-background text-foreground flex flex-col pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)]">
       {showVersionsPage ? (
         <div className="flex-1 overflow-y-auto">
           <Suspense fallback={pageFallback}>

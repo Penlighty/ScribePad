@@ -11,7 +11,7 @@ import {
   Sun,
   Upload,
 } from 'lucide-react';
-import { AppSettings, SermonNote, ThemeMode } from '@/types';
+import { AppSettings, ReaderFont, SermonNote, ThemeMode } from '@/types';
 import { BIBLE_TRANSLATIONS } from '@/services/bible';
 import { exportNotesAsJSON } from '@/services/storage';
 import {
@@ -27,6 +27,7 @@ import {
 import {
   promptAddHomeScreenWidget,
   requestDrawOverPermission,
+  stopDrawOverBubble,
 } from '@/services/device-prompts';
 import { SCRIBERA_URL } from '@/services/daily-thoughts';
 import { BibleIcon } from '@/components/icons/ScribeIcons';
@@ -234,7 +235,95 @@ export function SettingsPage({
                 step={1}
                 value={settings.fontSize}
                 onChange={(val) => onUpdate({ fontSize: val })}
-                ariaLabel="Default text size"
+                ariaLabel="Default Bible text size"
+              />
+            </div>
+
+            <div className="p-4 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-semibold">Bible Line Spacing</span>
+                <span className="text-xs font-extrabold tabular-nums px-2 py-0.5 rounded-full bg-surface-low text-foreground">
+                  {(settings.readerLineHeight ?? 1.8).toFixed(1)}×
+                </span>
+              </div>
+              <M3Slider
+                min={1.3}
+                max={2.4}
+                step={0.1}
+                value={settings.readerLineHeight ?? 1.8}
+                onChange={(val) => onUpdate({ readerLineHeight: Math.round(val * 10) / 10 })}
+                ariaLabel="Bible line spacing"
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* Notes Typography */}
+        <section className="space-y-2.5">
+          <h2 className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground px-1">
+            Notes Typography
+          </h2>
+          <div className="rounded-2xl bg-card border border-border/50 divide-y divide-border/50">
+            <div className="p-4 space-y-2">
+              <span className="text-sm font-semibold block">Font Style</span>
+              <div className="grid grid-cols-3 gap-2">
+                {([
+                  { id: 'serif', label: 'Serif', cls: 'font-serif' },
+                  { id: 'sans', label: 'Sans', cls: 'font-sans' },
+                  { id: 'mono', label: 'Mono', cls: 'font-mono' },
+                ] as { id: ReaderFont; label: string; cls: string }[]).map((f) => {
+                  const active = (settings.noteFont || 'sans') === f.id;
+                  return (
+                    <button
+                      key={f.id}
+                      onClick={() => onUpdate({ noteFont: f.id })}
+                      className={cn(
+                        'py-2.5 rounded-xl border-2 text-xs font-bold transition-all active:scale-[0.97]',
+                        f.cls,
+                        active
+                          ? 'bg-primary/20 border-primary text-foreground'
+                          : 'bg-surface-low border-transparent text-muted-foreground hover:text-foreground'
+                      )}
+                    >
+                      <span className="block text-base leading-tight">Aa</span>
+                      <span>{f.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="p-4 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-semibold">Note Font Size</span>
+                <span className="text-xs font-extrabold tabular-nums px-2 py-0.5 rounded-full bg-surface-low text-foreground">
+                  {settings.noteFontSize ?? 16}px
+                </span>
+              </div>
+              <M3Slider
+                min={13}
+                max={24}
+                step={1}
+                value={settings.noteFontSize ?? 16}
+                onChange={(val) => onUpdate({ noteFontSize: val })}
+                ariaLabel="Note font size"
+              />
+            </div>
+
+            <div className="p-4 space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-semibold">Note Line Spacing</span>
+                <span className="text-xs font-extrabold tabular-nums px-2 py-0.5 rounded-full bg-surface-low text-foreground">
+                  {(settings.noteLineHeight ?? 1.7).toFixed(1)}×
+                </span>
+              </div>
+              <M3Slider
+                min={1.3}
+                max={2.4}
+                step={0.1}
+                value={settings.noteLineHeight ?? 1.7}
+                onChange={(val) => onUpdate({ noteLineHeight: Math.round(val * 10) / 10 })}
+                ariaLabel="Note line spacing"
               />
             </div>
           </div>
@@ -281,7 +370,8 @@ export function SettingsPage({
                     const res = await requestDrawOverPermission();
                     setExtrasMsg(res.message);
                   } else {
-                    setExtrasMsg('');
+                    await stopDrawOverBubble();
+                    setExtrasMsg('Floating quick-note bubble turned off.');
                   }
                 }}
                 className={cn(

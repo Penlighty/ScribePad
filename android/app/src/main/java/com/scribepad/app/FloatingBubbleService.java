@@ -5,10 +5,14 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.graphics.Color;
 import android.graphics.PixelFormat;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.IBinder;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -16,10 +20,10 @@ import android.view.WindowManager;
 import android.widget.ImageView;
 
 /**
- * Floating draw-over icon service for ScribePad.
- * Displays a draggable floating quick-note bubble on top of other apps
+ * Floating draw-over bubble service for ScribePad.
+ * Displays a draggable honey-amber quick-note bubble on top of other apps
  * once the user grants SYSTEM_ALERT_WINDOW ("Display over other apps").
- * Tapping opens ScribePad directly to the Quick Scripture Note screen.
+ * Tapping opens ScribePad directly to the Quick Note overlay.
  */
 public class FloatingBubbleService extends Service {
     private static final String CHANNEL_ID = "scribepad_bubble_channel";
@@ -33,7 +37,19 @@ public class FloatingBubbleService extends Service {
     public void onCreate() {
         super.onCreate();
         startForegroundNotification();
-        setupFloatingBubble();
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)) {
+            setupFloatingBubble();
+        } else {
+            stopSelf();
+        }
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (bubbleView == null && (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this))) {
+            setupFloatingBubble();
+        }
+        return START_STICKY;
     }
 
     private void startForegroundNotification() {
@@ -48,19 +64,43 @@ public class FloatingBubbleService extends Service {
 
             Notification notification = new Notification.Builder(this, CHANNEL_ID)
                 .setContentTitle("ScribePad Quick Note active")
-                .setContentText("Tap the floating icon anytime to note a scripture.")
-                .setSmallIcon(android.R.drawable.ic_menu_edit)
+                .setContentText("Tap the floating icon anytime to capture a note.")
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setOngoing(true)
                 .build();
-            startForeground(NOTIFICATION_ID, notification);
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                );
+            } else {
+                startForeground(NOTIFICATION_ID, notification);
+            }
         }
     }
 
     private void setupFloatingBubble() {
+        if (bubbleView != null) return;
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
+        if (windowManager == null) return;
+
+        int sizePx = Math.round(56 * getResources().getDisplayMetrics().density);
+        int padPx = Math.round(14 * getResources().getDisplayMetrics().density);
+
         ImageView icon = new ImageView(this);
         icon.setImageResource(android.R.drawable.ic_menu_edit);
-        icon.setBackgroundResource(android.R.drawable.btn_default_small);
-        icon.setPadding(24, 24, 24, 24);
+        icon.setColorFilter(Color.parseColor("#3F3328"));
+        icon.setPadding(padPx, padPx, padPx, padPx);
+        icon.setElevation(12f);
+
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(Color.parseColor("#FBC341"));
+        circle.setStroke(Math.round(2 * getResources().getDisplayMetrics().density), Color.parseColor("#3F3328"));
+        icon.setBackground(circle);
+
         bubbleView = icon;
 
         int layoutFlag = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
@@ -68,15 +108,15 @@ public class FloatingBubbleService extends Service {
             : WindowManager.LayoutParams.TYPE_PHONE;
 
         params = new WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            sizePx,
+            sizePx,
             layoutFlag,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         );
         params.gravity = Gravity.TOP | Gravity.END;
-        params.x = 24;
-        params.y = 260;
+        params.x = Math.round(16 * getResources().getDisplayMetrics().density);
+        params.y = Math.round(180 * getResources().getDisplayMetrics().density);
 
         bubbleView.setOnTouchListener(new View.OnTouchListener() {
             private int initialX, initialY;
@@ -99,7 +139,9 @@ public class FloatingBubbleService extends Service {
                         if (Math.abs(dx) > 10 || Math.abs(dy) > 10) moved = true;
                         params.x = initialX + dx;
                         params.y = initialY + dy;
-                        windowManager.updateViewLayout(bubbleView, params);
+                        try {
+                            windowManager.updateViewLayout(bubbleView, params);
+                        } catch (Exception ignored) {}
                         return true;
                     case MotionEvent.ACTION_UP:
                         if (!moved) {
@@ -115,14 +157,21 @@ public class FloatingBubbleService extends Service {
             }
         });
 
-        windowManager.addView(bubbleView, params);
+        try {
+            windowManager.addView(bubbleView, params);
+        } catch (Exception ignored) {
+            bubbleView = null;
+        }
     }
 
     @Override
     public void onDestroy() {
         super.onDestroy();
         if (bubbleView != null && windowManager != null) {
-            windowManager.removeView(bubbleView);
+            try {
+                windowManager.removeView(bubbleView);
+            } catch (Exception ignored) {}
+            bubbleView = null;
         }
     }
 

@@ -59,10 +59,14 @@ export interface AppSettings {
   homeViewMode?: HomeViewMode;
   customTags?: string[];
   theme: ThemeMode;
-  fontSize: number;             // 13 - 24 px
+  fontSize: number;             // 13 - 24 px (Bible)
   readerFont: ReaderFont;
   readerAlign: ReaderAlign;
   readerBrightness: number;     // 0.65 - 1.0
+  readerLineHeight?: number;    // 1.3 - 2.4 (Bible)
+  noteFontSize?: number;        // 13 - 24 px (Notes)
+  noteLineHeight?: number;      // 1.3 - 2.4 (Notes)
+  noteFont?: ReaderFont;        // serif | sans | mono (Notes)
   defaultVersion: string;       // e.g. "NKJV", "KJV", "ESV", "NLT"
   floatingBubbleEnabled: boolean;
   floatingBubblePosition: { x: number; y: number };

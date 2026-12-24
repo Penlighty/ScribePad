@@ -23,7 +23,7 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
-import { HIGHLIGHT_COLORS, HighlightColor, PRESET_TAGS, ScriptureAnchor, SermonNote } from '@/types';
+import { HIGHLIGHT_COLORS, HighlightColor, PRESET_TAGS, ReaderFont, ScriptureAnchor, SermonNote } from '@/types';
 import { sanitizeNoteHTML } from '@/lib/sanitize';
 import { cn, formatRelativeDate } from '@/lib/utils';
 import { BibleIcon } from '@/components/icons/ScribeIcons';
@@ -40,6 +40,8 @@ interface NoteEditorPaneProps {
   activeAnchorId: string | null;
   autoDetectRefs: boolean;
   fontSize: number;
+  noteLineHeight?: number;
+  noteFont?: ReaderFont;
   pendingInsert?: PendingScriptureInsert | null;
   onInsertConsumed?: () => void;
   customTags?: string[];
@@ -145,6 +147,8 @@ export function NoteEditorPane({
   isBibleOpen,
   activeAnchorId,
   fontSize,
+  noteLineHeight = 1.7,
+  noteFont = 'sans',
   pendingInsert,
   onInsertConsumed,
   customTags = [],
@@ -668,8 +672,11 @@ export function NoteEditorPane({
             onBlur={saveSelection}
             onClick={handleEditorClick}
             data-placeholder="Start writing your notes… Select text to format or highlight, or tap the Bible icon below to quote or annotate scripture."
-            className="scribepad-editor leading-relaxed text-foreground/95"
-            style={{ fontSize: `${fontSize}px`, lineHeight: 1.8 }}
+            className={cn(
+              'scribepad-editor text-foreground/95',
+              noteFont === 'serif' ? 'font-serif' : noteFont === 'mono' ? 'font-mono' : 'font-sans'
+            )}
+            style={{ fontSize: `${fontSize}px`, lineHeight: noteLineHeight }}
           />
         </div>
       </div>
