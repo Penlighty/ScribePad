@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowUpDown,
   LayoutGrid,
@@ -105,10 +105,12 @@ export function NotesPage({
 }: NotesPageProps) {
   const [query, setQuery] = useState('');
   const [showSearch, setShowSearch] = useState(false);
+  const [searchSubmitted, setSearchSubmitted] = useState(false);
   const [sortBy, setSortBy] = useState<NotesSortMode>('modified');
   const [selectedTag, setSelectedTag] = useState<string>('ALL');
   const [showTagInput, setShowTagInput] = useState(false);
   const [newTagName, setNewTagName] = useState('');
+  const resultsSectionRef = useRef<HTMLDivElement | null>(null);
 
   const isPickerMode = Boolean(pendingAnchorLabel);
 
@@ -268,16 +270,23 @@ export function NotesPage({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
+                if (!query.trim()) return;
+                setSearchSubmitted(true);
                 (document.activeElement as HTMLElement | null)?.blur?.();
+                requestAnimationFrame(() => {
+                  resultsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                });
               }}
-              className="flex items-center gap-2 rounded-2xl bg-card border border-border/70 shadow-sm px-3 py-1.5 focus-within:ring-2 focus-within:ring-primary/50"
+              className="flex items-center gap-2 rounded-2xl bg-card border border-border/70 shadow-sm pl-4 pr-1.5 py-1.5 focus-within:ring-2 focus-within:ring-primary/50"
             >
-              <Search className="w-4 h-4 text-muted-foreground shrink-0 ml-1" />
               <input
                 type="search"
                 enterKeyHint="search"
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setSearchSubmitted(false);
+                }}
                 placeholder="Type any word, tag, speaker, or verse…"
                 autoFocus={showSearch}
                 className="flex-1 min-w-0 bg-transparent py-1.5 text-sm outline-none placeholder:text-muted-foreground/60 [&::-webkit-search-cancel-button]:hidden"
@@ -285,7 +294,10 @@ export function NotesPage({
               {query && (
                 <button
                   type="button"
-                  onClick={() => setQuery('')}
+                  onClick={() => {
+                    setQuery('');
+                    setSearchSubmitted(false);
+                  }}
                   className="p-1.5 rounded-full hover:bg-surface-low text-muted-foreground shrink-0"
                   aria-label="Clear search"
                 >
@@ -294,9 +306,11 @@ export function NotesPage({
               )}
               <button
                 type="submit"
-                className="px-3 py-1.5 rounded-xl btn-honey text-xs font-bold shrink-0 active:scale-95 transition-transform"
+                aria-label="Search notes"
+                title="Search"
+                className="w-9 h-9 rounded-xl btn-honey flex items-center justify-center shrink-0 active:scale-95 transition-transform"
               >
-                Search
+                <Search className="w-4 h-4 stroke-[2.5]" />
               </button>
             </form>
 
@@ -314,6 +328,10 @@ export function NotesPage({
                       } else {
                         setQuery(s.value);
                       }
+                      setSearchSubmitted(true);
+                      requestAnimationFrame(() => {
+                        resultsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                      });
                     }}
                     className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-card border border-border/60 hover:border-primary/60 text-[11px] font-semibold transition-colors"
                   >
@@ -327,7 +345,7 @@ export function NotesPage({
             )}
 
             {/* Instant matching note dropdown right under the search bar */}
-            {query.trim().length > 0 && (
+            {query.trim().length > 0 && !searchSubmitted && (
               <div className="rounded-2xl bg-card border border-border/70 shadow-[0_14px_34px_rgba(40,35,31,0.14)] overflow-hidden max-h-[240px] overflow-y-auto sheet-enter">
                 <div className="px-3.5 py-2 border-b border-border/40 flex items-center justify-between text-[11px] font-semibold text-muted-foreground">
                   <span>
@@ -488,6 +506,7 @@ export function NotesPage({
         </div>
 
         {/* Notes Collection: First Card is ALWAYS Create New Note */}
+        <div ref={resultsSectionRef} className="scroll-mt-4">
         {viewMode === 'grid' ? (
           <div className="grid grid-cols-2 gap-3">
             {/* First card: Create New Note */}
@@ -627,6 +646,7 @@ export function NotesPage({
             })}
           </div>
         )}
+        </div>
 
         {filteredAndSorted.length === 0 && query.trim() && (
           <div className="rounded-2xl bg-card border border-border/50 p-6 text-center space-y-1.5">

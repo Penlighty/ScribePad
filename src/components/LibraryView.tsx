@@ -102,10 +102,12 @@ export function LibraryView({
 }: LibraryViewProps) {
   const [query, setQuery] = useState('');
   const [showSearch, setShowSearch] = useState(false);
+  const [searchSubmitted, setSearchSubmitted] = useState(false);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
 
   const calendarRef = useRef<HTMLDivElement | null>(null);
   const todayBtnRef = useRef<HTMLButtonElement | null>(null);
+  const notesSectionRef = useRef<HTMLElement | null>(null);
 
   const calendarDays = useMemo(() => getScrollableDays(), []);
   const todayISO = useMemo(() => getTodayISO(), []);
@@ -249,17 +251,23 @@ export function LibraryView({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                // Dismiss mobile keyboard & finalize search filter
+                if (!query.trim()) return;
+                setSearchSubmitted(true);
                 (document.activeElement as HTMLElement | null)?.blur?.();
+                requestAnimationFrame(() => {
+                  notesSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                });
               }}
-              className="flex items-center gap-2 rounded-2xl bg-card border border-border/70 shadow-sm px-3 py-1.5 focus-within:ring-2 focus-within:ring-primary/60"
+              className="flex items-center gap-2 rounded-2xl bg-card border border-border/70 shadow-sm pl-4 pr-1.5 py-1.5 focus-within:ring-2 focus-within:ring-primary/60"
             >
-              <Search className="w-4 h-4 text-muted-foreground shrink-0 ml-1" />
               <input
                 type="search"
                 enterKeyHint="search"
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setSearchSubmitted(false);
+                }}
                 placeholder="Search notes, tags, or verses…"
                 autoFocus
                 className="flex-1 min-w-0 bg-transparent py-1.5 text-sm outline-none placeholder:text-muted-foreground/60 [&::-webkit-search-cancel-button]:hidden"
@@ -267,7 +275,10 @@ export function LibraryView({
               {query && (
                 <button
                   type="button"
-                  onClick={() => setQuery('')}
+                  onClick={() => {
+                    setQuery('');
+                    setSearchSubmitted(false);
+                  }}
                   className="p-1.5 rounded-full hover:bg-surface-low text-muted-foreground shrink-0"
                   aria-label="Clear search"
                 >
@@ -276,14 +287,16 @@ export function LibraryView({
               )}
               <button
                 type="submit"
-                className="px-3 py-1.5 rounded-xl btn-honey text-xs font-bold shrink-0 active:scale-95 transition-transform"
+                aria-label="Search notes"
+                title="Search"
+                className="w-9 h-9 rounded-xl btn-honey flex items-center justify-center shrink-0 active:scale-95 transition-transform"
               >
-                Search
+                <Search className="w-4 h-4 stroke-[2.5]" />
               </button>
             </form>
 
             {/* Instant matching results right under the bar so they stay visible above the mobile keyboard */}
-            {query.trim().length > 0 && (() => {
+            {query.trim().length > 0 && !searchSubmitted && (() => {
               const q = query.trim().toLowerCase();
               const matches = sortedNotes.filter(
                 (n) =>
@@ -545,8 +558,8 @@ export function LibraryView({
           )}
         </section>
 
-        {/* Clean Notes Section with List / 3×3 Grid Toggle */}
-        <section className="space-y-3">
+        {/* Clean Notes Section with List / 2-Column Grid Toggle */}
+        <section ref={notesSectionRef} className="space-y-3 scroll-mt-4">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <h2 className="text-[15px] font-extrabold tracking-tight truncate">
@@ -558,6 +571,19 @@ export function LibraryView({
                   className="px-2 py-0.5 rounded-full bg-surface-low hover:bg-surface-mid text-[10px] font-bold text-muted-foreground shrink-0"
                 >
                   Show all
+                </button>
+              )}
+              {query.trim() && (
+                <button
+                  onClick={() => {
+                    setQuery('');
+                    setSearchSubmitted(false);
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/25 text-[10px] font-bold text-foreground shrink-0"
+                  title="Clear search filter"
+                >
+                  <span className="truncate max-w-[90px]">&ldquo;{query.trim()}&rdquo;</span>
+                  <X className="w-2.5 h-2.5" />
                 </button>
               )}
             </div>
