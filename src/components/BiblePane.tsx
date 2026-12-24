@@ -858,7 +858,7 @@ export function BiblePane({
                       setBookFilter('');
                     }}
                     className={cn(
-                      'px-2 py-2 rounded-lg text-center text-[11px] font-semibold transition-colors truncate',
+                      'px-2 py-2 rounded-[6px] text-center text-[11px] font-semibold transition-colors truncate',
                       b.id === bookId
                         ? 'bg-secondary text-secondary-foreground ring-1 ring-primary/60'
                         : getBookSectionClass(b.id)
