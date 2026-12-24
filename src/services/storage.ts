@@ -8,6 +8,8 @@ const twoDaysAgoISO = new Date(Date.now() - 2 * 86400000).toISOString().slice(0,
 const fiveDaysAgoISO = new Date(Date.now() - 5 * 86400000).toISOString().slice(0, 10);
 
 export const DEFAULT_SETTINGS: AppSettings = {
+  userName: 'Friend',
+  homeViewMode: 'list',
   theme: 'light',
   fontSize: 16,
   readerFont: 'serif',

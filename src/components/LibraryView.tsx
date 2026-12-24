@@ -1,90 +1,149 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowRight,
-  BookOpen,
   Check,
-  Home,
-  PenLine,
+  ChevronLeft,
+  ChevronRight,
+  LayoutGrid,
+  LayoutList,
+  Loader2,
   Plus,
   Search,
-  Settings,
+  Sparkles,
   X,
 } from 'lucide-react';
-import { HIGHLIGHT_COLORS, HighlightColor, ScriptureAnchor, SermonNote } from '@/types';
+import {
+  HIGHLIGHT_COLORS,
+  HighlightColor,
+  HomeViewMode,
+  ScriptureAnchor,
+  SermonNote,
+} from '@/types';
+import {
+  DailyThoughtResult,
+  DailyThoughtSlide,
+  fetchScriberaDailyThought,
+} from '@/services/daily-thoughts';
 import { cn, formatRelativeDate } from '@/lib/utils';
 import {
   BibleIcon,
   HomeIcon,
-  QuickNoteIcon,
   SettingsIcon,
 } from '@/components/icons/ScribeIcons';
 
 interface LibraryViewProps {
   notes: SermonNote[];
-  floatingBubbleEnabled: boolean;
+  userName?: string;
+  homeViewMode?: HomeViewMode;
+  onChangeViewMode: (mode: HomeViewMode) => void;
   onCreateNote: () => void;
+  onCreateNoteFromThought: (slide: DailyThoughtSlide, date: string) => void;
   onOpenNote: (noteId: string, jumpTo?: ScriptureAnchor) => void;
   onOpenSettings: () => void;
-  onOpenQuickNote: () => void;
 }
-
-const PASTEL_CARD_CLASSES = [
-  'bg-[#fceae8] dark:bg-rose-500/15',
-  'bg-[#ebe5fc] dark:bg-purple-500/15',
-  'bg-[#e2f5e9] dark:bg-emerald-500/15',
-  'bg-[#fff0dc] dark:bg-amber-500/15',
-];
 
 const PASTEL_ICON_COLORS: HighlightColor[] = ['orange', 'green', 'pink', 'blue', 'purple', 'yellow'];
 
-function getGreeting(): string {
+function getDelightfulGreeting(name: string): string {
+  const safeName = name.trim() || 'Friend';
   const hour = new Date().getHours();
-  if (hour < 12) return 'Good morning';
-  if (hour < 17) return 'Good afternoon';
-  return 'Good evening';
+  if (hour >= 4 && hour < 7) return `Early bird, ${safeName}`;
+  if (hour >= 7 && hour < 12) return `Good morning, ${safeName}`;
+  if (hour >= 12 && hour < 15) return `Bright midday, ${safeName}`;
+  if (hour >= 15 && hour < 18) return `Good afternoon, ${safeName}`;
+  if (hour >= 18 && hour < 21) return `Golden hour, ${safeName}`;
+  if (hour >= 21 || hour < 2) return `Evening calm, ${safeName}`;
+  return `Night owl, ${safeName}`;
 }
 
-function getWeekDays() {
+function getScrollableDays() {
   const now = new Date();
-  const day = now.getDay(); // 0 = Sun
-  const mondayOffset = day === 0 ? -6 : 1 - day;
-  const monday = new Date(now);
-  monday.setDate(now.getDate() + mondayOffset);
-  const labels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  return labels.map((label, i) => {
-    const d = new Date(monday);
-    d.setDate(monday.getDate() + i);
-    return {
-      label,
+  const labels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const days: Array<{ label: string; monthShort: string; num: number; iso: string; isToday: boolean }> = [];
+  for (let offset = -21; offset <= 7; offset++) {
+    const d = new Date(now);
+    d.setDate(now.getDate() + offset);
+    const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    days.push({
+      label: labels[d.getDay()],
+      monthShort: d.toLocaleDateString(undefined, { month: 'short' }),
       num: d.getDate(),
-      iso: d.toISOString().slice(0, 10),
-      isToday: d.toISOString().slice(0, 10) === now.toISOString().slice(0, 10),
-    };
-  });
+      iso,
+      isToday: offset === 0,
+    });
+  }
+  return days;
+}
+
+function getTodayISO(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 export function LibraryView({
   notes,
+  userName = 'Friend',
+  homeViewMode = 'list',
+  onChangeViewMode,
   onCreateNote,
+  onCreateNoteFromThought,
   onOpenNote,
   onOpenSettings,
-  onOpenQuickNote,
 }: LibraryViewProps) {
   const [query, setQuery] = useState('');
   const [showSearch, setShowSearch] = useState(false);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
 
-  const weekDays = useMemo(() => getWeekDays(), []);
-  const formattedToday = useMemo(
-    () =>
-      new Date().toLocaleDateString(undefined, {
-        weekday: 'long',
-        day: 'numeric',
-        month: 'long',
-        year: 'numeric',
-      }),
-    []
-  );
+  // Live Scribera Daily Thoughts state
+  const [thought, setThought] = useState<DailyThoughtResult | null>(null);
+  const [thoughtLoading, setThoughtLoading] = useState(true);
+  const [slideIndex, setSlideIndex] = useState(0);
+
+  const calendarRef = useRef<HTMLDivElement | null>(null);
+  const todayBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  const calendarDays = useMemo(() => getScrollableDays(), []);
+  const todayISO = useMemo(() => getTodayISO(), []);
+  const activeThoughtDate = selectedDay || todayISO;
+
+  // Auto-scroll calendar so Today sits comfortably near the center
+  useEffect(() => {
+    requestAnimationFrame(() => {
+      todayBtnRef.current?.scrollIntoView({ behavior: 'auto', inline: 'center', block: 'nearest' });
+    });
+  }, []);
+
+  // Fetch synchronized Daily Thoughts directly from Scribera's Firestore
+  useEffect(() => {
+    let cancelled = false;
+    setThoughtLoading(true);
+    setSlideIndex(0);
+
+    fetchScriberaDailyThought(activeThoughtDate)
+      .then((res) => {
+        if (cancelled) return;
+        setThought(res);
+        setThoughtLoading(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setThought(null);
+        setThoughtLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [activeThoughtDate]);
+
+  const formattedHeaderDate = useMemo(() => {
+    const base = selectedDay ? new Date(`${selectedDay}T12:00:00`) : new Date();
+    return base.toLocaleDateString(undefined, {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    });
+  }, [selectedDay]);
 
   const noteDatesSet = useMemo(() => new Set(notes.map((n) => n.date)), [notes]);
 
@@ -116,19 +175,26 @@ export function LibraryView({
   }, [sortedNotes, query, selectedDay]);
 
   const latestNote = sortedNotes[0];
+  const slides = thought?.slides || [];
+  const activeSlide = slides[slideIndex] || slides[0];
 
   return (
     <div className="min-h-full bg-background flex flex-col">
       <main className="w-full max-w-xl mx-auto px-5 pt-7 pb-28 space-y-6 flex-1">
-        {/* Friendly Greeting Header (Samples 1 & 2) */}
+        {/* Personalized Delightful Greeting Header */}
         <header className="flex items-start justify-between gap-3">
-          <div>
-            <h1 className="text-[28px] sm:text-[32px] font-extrabold tracking-tight leading-tight">
-              {getGreeting()}
+          <button
+            onClick={onOpenSettings}
+            className="text-left group focus:outline-none min-w-0"
+            title="Tap to customize your name"
+          >
+            <h1 className="text-[26px] sm:text-[30px] font-extrabold tracking-tight leading-tight truncate group-hover:opacity-80 transition-opacity">
+              {getDelightfulGreeting(userName)}
             </h1>
-            <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">{formattedToday}</p>
-          </div>
-          <div className="flex items-center gap-2">
+            <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">{formattedHeaderDate}</p>
+          </button>
+
+          <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => setShowSearch((v) => !v)}
               className={cn(
@@ -144,14 +210,14 @@ export function LibraryView({
             <button
               onClick={onOpenSettings}
               className="w-10 h-10 rounded-full bg-card shadow-sm border border-border/50 flex items-center justify-center text-foreground hover:bg-surface-low transition-colors"
-              title="Settings, theme & widgets"
+              title="Settings & Name"
             >
-              <Settings className="w-4 h-4" />
+              <SettingsIcon className="w-4 h-4" />
             </button>
           </div>
         </header>
 
-        {/* Optional Collapsible Search */}
+        {/* Collapsible Search */}
         {showSearch && (
           <div className="relative">
             <Search className="w-4 h-4 text-muted-foreground absolute left-4 top-1/2 -translate-y-1/2" />
@@ -166,176 +232,205 @@ export function LibraryView({
           </div>
         )}
 
-        {/* 7-Day Horizontal Calendar Strip (Samples 1 & 2) */}
-        <section className="flex items-center justify-between gap-1 pt-1">
-          {weekDays.map((d) => {
-            const isSelected = selectedDay ? selectedDay === d.iso : d.isToday;
-            const hasNote = noteDatesSet.has(d.iso);
-            return (
-              <button
-                key={d.iso}
-                onClick={() => setSelectedDay((prev) => (prev === d.iso ? null : d.iso))}
-                className="flex flex-col items-center gap-1.5 flex-1 group"
-                title={hasNote ? `Filter notes from ${d.iso}` : d.iso}
-              >
-                <span
-                  className={cn(
-                    'text-[11px] font-semibold transition-colors',
-                    isSelected ? 'text-foreground' : 'text-muted-foreground'
-                  )}
+        {/* Horizontally Scrollable Daily Calendar Strip */}
+        <section className="space-y-1.5">
+          <div
+            ref={calendarRef}
+            className="flex items-center gap-2 overflow-x-auto hide-scrollbar -mx-5 px-5 py-1 scroll-smooth"
+          >
+            {calendarDays.map((d) => {
+              const isSelected = selectedDay ? selectedDay === d.iso : d.isToday;
+              const hasNote = noteDatesSet.has(d.iso);
+              return (
+                <button
+                  key={d.iso}
+                  ref={d.isToday ? todayBtnRef : null}
+                  onClick={() => setSelectedDay((prev) => (prev === d.iso ? null : d.iso))}
+                  className="flex flex-col items-center gap-1 shrink-0 w-11 group"
+                  title={hasNote ? `View notes from ${d.iso}` : d.iso}
                 >
-                  {d.label}
-                </span>
-                <span
-                  className={cn(
-                    'w-10 h-10 rounded-full flex items-center justify-center text-sm font-bold transition-all',
-                    isSelected
-                      ? 'bg-secondary text-secondary-foreground shadow-sm scale-105'
-                      : 'bg-card text-foreground/85 group-hover:bg-surface-mid'
-                  )}
-                >
-                  {d.num}
-                </span>
-                <span
-                  className={cn(
-                    'w-1.5 h-1.5 rounded-full transition-opacity',
-                    hasNote ? 'bg-[#f49b6c] opacity-100' : 'opacity-0'
-                  )}
-                />
-              </button>
-            );
-          })}
+                  <span
+                    className={cn(
+                      'text-[10px] font-semibold transition-colors',
+                      isSelected ? 'text-foreground' : 'text-muted-foreground'
+                    )}
+                  >
+                    {d.label}
+                  </span>
+                  <span
+                    className={cn(
+                      'w-10 h-10 rounded-full flex items-center justify-center text-sm font-bold transition-all',
+                      isSelected
+                        ? 'bg-secondary text-secondary-foreground shadow-sm scale-105'
+                        : d.isToday
+                          ? 'bg-primary/25 text-foreground'
+                          : 'bg-card text-foreground/85 group-hover:bg-surface-mid'
+                    )}
+                  >
+                    {d.num}
+                  </span>
+                  <span
+                    className={cn(
+                      'w-1.5 h-1.5 rounded-full transition-opacity',
+                      hasNote ? 'bg-[#e68a5c] opacity-100' : 'opacity-0'
+                    )}
+                  />
+                </button>
+              );
+            })}
+          </div>
         </section>
 
-        {/* Warm Amber Featured Hero Card (Sample 1) */}
-        <section className="space-y-2.5">
+        {/* Live Synchronized Scribera Daily Thoughts Card */}
+        <section className="space-y-2">
           <div className="flex items-center justify-between">
-            <h2 className="text-[15px] font-extrabold tracking-tight">
-              {latestNote ? 'Continue Studying' : "Today's Note"}
+            <h2 className="text-[15px] font-extrabold tracking-tight flex items-center gap-1.5">
+              <Sparkles className="w-4 h-4 text-[#e0a82e]" />
+              Daily Thoughts
             </h2>
-            {selectedDay && (
-              <button
-                onClick={() => setSelectedDay(null)}
-                className="text-xs font-semibold text-muted-foreground hover:text-foreground"
-              >
-                Show all days
-              </button>
+            {thought && (
+              <span className="text-[10px] font-semibold text-muted-foreground">
+                Synced from Scribera{!thought.isExactDate ? ` · ${thought.date}` : ''}
+              </span>
             )}
           </div>
 
-          <div className="hero-amber-card rounded-[26px] p-5 relative overflow-hidden shadow-[0_12px_32px_rgba(249,189,59,0.22)]">
-            <div className="relative z-10 max-w-[70%] space-y-1.5">
-              <h3 className="text-xl font-extrabold leading-snug tracking-tight">
-                {latestNote ? latestNote.title : 'Ready to take notes?'}
-              </h3>
-              <p className="text-xs sm:text-[13px] opacity-80 leading-relaxed">
-                {latestNote
-                  ? `${latestNote.anchors.length} linked verse${latestNote.anchors.length === 1 ? '' : 's'} · ${latestNote.defaultVersion}`
-                  : 'Open your note and pull up the Bible whenever you need it.'}
+          {thoughtLoading ? (
+            <div className="rounded-[26px] bg-card border border-border/50 p-6 flex items-center justify-center gap-2 text-xs text-muted-foreground min-h-[144px]">
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>Syncing daily thoughts from Scribera…</span>
+            </div>
+          ) : activeSlide ? (
+            <div
+              className="rounded-[26px] p-5 text-white shadow-[0_12px_30px_rgba(40,35,31,0.14)] relative overflow-hidden transition-all duration-300"
+              style={{ background: activeSlide.bgGradient }}
+            >
+              <div className="flex items-center justify-between gap-2 mb-2.5">
+                <span className="px-2.5 py-0.5 rounded-full bg-white/20 backdrop-blur-sm text-[10px] font-extrabold uppercase tracking-wider">
+                  {activeSlide.category}
+                </span>
+
+                {slides.length > 1 && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      onClick={() => setSlideIndex((i) => (i - 1 + slides.length) % slides.length)}
+                      className="w-6 h-6 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center transition-colors"
+                      aria-label="Previous thought"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      onClick={() => setSlideIndex((i) => (i + 1) % slides.length)}
+                      className="w-6 h-6 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center transition-colors"
+                      aria-label="Next thought"
+                    >
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {activeSlide.title && (
+                <h3 className="text-base font-extrabold leading-snug mb-1">
+                  {activeSlide.title}
+                </h3>
+              )}
+              <p className="text-[13px] leading-relaxed text-white/95 line-clamp-4 font-serif italic">
+                &ldquo;{activeSlide.text}&rdquo;
+              </p>
+
+              <div className="mt-4 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  {slides.map((s, idx) => (
+                    <button
+                      key={s.id}
+                      onClick={() => setSlideIndex(idx)}
+                      className={cn(
+                        'h-1.5 rounded-full transition-all',
+                        idx === slideIndex ? 'w-5 bg-white' : 'w-1.5 bg-white/45 hover:bg-white/70'
+                      )}
+                      aria-label={s.category}
+                    />
+                  ))}
+                </div>
+
+                <button
+                  onClick={() => onCreateNoteFromThought(activeSlide, thought?.date || activeThoughtDate)}
+                  className="px-3.5 py-1.5 rounded-full bg-white/20 hover:bg-white/30 backdrop-blur-sm text-[11px] font-bold transition-colors"
+                >
+                  Write note →
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-[26px] bg-card border border-border/50 p-6 text-center space-y-1.5">
+              <p className="text-sm font-bold">No Daily Thought loaded</p>
+              <p className="text-xs text-muted-foreground">
+                Check your connection to sync with Scribera&apos;s Daily Thoughts.
               </p>
             </div>
-
-            {/* Soft Minimal Decorative Sun / Open-Book SVG */}
-            <svg
-              className="absolute -right-3 -bottom-3 w-32 h-32 opacity-90 pointer-events-none"
-              viewBox="0 0 120 120"
-              fill="none"
-            >
-              <circle cx="82" cy="48" r="24" fill="#ff9f43" />
-              <circle cx="82" cy="48" r="34" fill="#ff9f43" fillOpacity="0.22" />
-              <path d="M18 112C38 86 68 82 118 96V120H18V112Z" fill="#7cb342" fillOpacity="0.72" />
-              <path d="M-8 118C18 92 48 94 78 120H-8V118Z" fill="#558b2f" fillOpacity="0.6" />
-            </svg>
-          </div>
-
-          <button
-            onClick={() => (latestNote ? onOpenNote(latestNote.id) : onCreateNote())}
-            className="w-full py-3.5 px-5 rounded-full btn-honey font-bold text-sm flex items-center justify-center gap-2 shadow-sm transition-transform active:scale-[0.99]"
-          >
-            <span>{latestNote ? 'Open Note & Bible' : 'Start New Note'}</span>
-            <ArrowRight className="w-4 h-4" />
-          </button>
+          )}
         </section>
 
-        {/* Horizontal Quick Notes Pastel Cards (Sample 1) */}
+        {/* Clean Notes Section with List / 3×3 Grid Toggle */}
         <section className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-[15px] font-extrabold tracking-tight">Quick Notes</h2>
-            <button
-              onClick={onOpenQuickNote}
-              className="text-xs font-semibold text-muted-foreground hover:text-foreground"
-            >
-              Quick capture
-            </button>
-          </div>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <h2 className="text-[15px] font-extrabold tracking-tight truncate">
+                {selectedDay ? `Notes · ${selectedDay}` : 'Your Notes'}
+              </h2>
+              {selectedDay && (
+                <button
+                  onClick={() => setSelectedDay(null)}
+                  className="px-2 py-0.5 rounded-full bg-surface-low hover:bg-surface-mid text-[10px] font-bold text-muted-foreground shrink-0"
+                >
+                  Show all
+                </button>
+              )}
+            </div>
 
-          <div className="flex gap-3 overflow-x-auto hide-scrollbar pb-1 -mx-5 px-5">
-            {sortedNotes.slice(0, 4).map((note, idx) => (
+            <div className="flex items-center gap-1 bg-surface-low p-0.5 rounded-full shrink-0">
               <button
-                key={note.id}
-                onClick={() => onOpenNote(note.id)}
+                onClick={() => onChangeViewMode('list')}
                 className={cn(
-                  'shrink-0 w-[168px] rounded-[22px] p-4 text-left flex flex-col justify-between gap-4 transition-transform hover:-translate-y-0.5',
-                  PASTEL_CARD_CLASSES[idx % PASTEL_CARD_CLASSES.length]
+                  'p-1.5 rounded-full transition-colors',
+                  homeViewMode === 'list'
+                    ? 'bg-card shadow-sm text-foreground'
+                    : 'text-muted-foreground hover:text-foreground'
                 )}
+                title="List view"
+                aria-label="List view"
               >
-                <div className="space-y-1">
-                  <p className="text-[13px] font-extrabold leading-snug line-clamp-2">
-                    {note.title || 'Untitled Note'}
-                  </p>
-                  <p className="text-[11px] text-foreground/65 line-clamp-2 leading-relaxed">
-                    {note.anchors[0]?.reference || note.speaker || 'Tap to add scripture'}
-                  </p>
-                </div>
-
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-semibold text-foreground/55">
-                    {formatRelativeDate(note.updatedAt)}
-                  </span>
-                  <span className="px-2.5 py-0.5 rounded-full bg-card/85 text-[10px] font-bold shadow-sm">
-                    {note.defaultVersion}
-                  </span>
-                </div>
+                <LayoutList className="w-3.5 h-3.5" />
               </button>
-            ))}
-
-            {/* + Quick Scripture Card */}
-            <button
-              onClick={onOpenQuickNote}
-              className="shrink-0 w-[144px] rounded-[22px] p-4 border-2 border-dashed border-border hover:border-primary/70 text-left flex flex-col items-start justify-between gap-4 transition-colors"
-            >
-              <span className="w-8 h-8 rounded-full bg-surface-low flex items-center justify-center">
-                <Plus className="w-4 h-4" />
-              </span>
-              <div>
-                <p className="text-[13px] font-bold leading-snug">Quick Note</p>
-                <p className="text-[11px] text-muted-foreground">Link a verse fast</p>
-              </div>
-            </button>
-          </div>
-        </section>
-
-        {/* Soft Vertical Timeline List of Sermon Notes (Sample 2) */}
-        <section className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-[15px] font-extrabold tracking-tight">
-              {selectedDay ? 'Notes on this day' : 'Your Notes'}
-            </h2>
-            <span className="text-xs font-semibold text-muted-foreground">
-              {filteredNotes.length} {filteredNotes.length === 1 ? 'note' : 'notes'}
-            </span>
+              <button
+                onClick={() => onChangeViewMode('grid')}
+                className={cn(
+                  'p-1.5 rounded-full transition-colors',
+                  homeViewMode === 'grid'
+                    ? 'bg-card shadow-sm text-foreground'
+                    : 'text-muted-foreground hover:text-foreground'
+                )}
+                title="Grid view (3-column)"
+                aria-label="Grid view"
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
 
           {filteredNotes.length === 0 ? (
-            <div className="rounded-3xl bg-card p-8 text-center space-y-2 shadow-sm">
-              <p className="text-sm font-bold">No notes here yet</p>
+            <div className="rounded-3xl bg-card p-8 text-center space-y-2 border border-border/50">
+              <p className="text-sm font-bold">
+                {selectedDay ? 'No notes on this day' : 'No notes yet'}
+              </p>
               <p className="text-xs text-muted-foreground">
-                Tap the <span className="font-bold">+</span> button below to start a new sermon note.
+                Tap <span className="font-bold">+</span> below to start a new note.
               </p>
             </div>
-          ) : (
+          ) : homeViewMode === 'list' ? (
+            /* Clean Timeline List View */
             <div className="relative space-y-3">
-              {/* Vertical subtle dashed guide line */}
               <div className="absolute left-[10px] top-5 bottom-5 border-l border-dashed border-border pointer-events-none" />
 
               {filteredNotes.map((note, idx) => {
@@ -343,22 +438,20 @@ export function LibraryView({
                 const tint = HIGHLIGHT_COLORS[tintKey];
                 return (
                   <div key={note.id} className="flex items-center gap-3 relative">
-                    {/* Timeline Node Dot */}
                     <span
                       className={cn(
                         'w-5 h-5 rounded-full flex items-center justify-center shrink-0 z-10 border-2',
                         note.anchors.length > 0
-                          ? 'bg-[#f49b6c] border-[#f49b6c] text-white'
+                          ? 'bg-[#e68a5c] border-[#e68a5c] text-white'
                           : 'bg-background border-border'
                       )}
                     >
                       {note.anchors.length > 0 && <Check className="w-3 h-3 stroke-[3]" />}
                     </span>
 
-                    {/* Soft Note Row Card */}
                     <button
                       onClick={() => onOpenNote(note.id)}
-                      className="flex-1 min-w-0 rounded-[22px] bg-card p-3.5 shadow-[0_6px_22px_rgba(40,35,31,0.04)] hover:shadow-[0_10px_28px_rgba(40,35,31,0.08)] flex items-center justify-between gap-3 text-left transition-all"
+                      className="flex-1 min-w-0 rounded-[22px] bg-card p-3.5 shadow-[0_4px_18px_rgba(40,35,31,0.04)] hover:shadow-[0_8px_24px_rgba(40,35,31,0.08)] flex items-center justify-between gap-3 text-left transition-all border border-border/40"
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <div
@@ -368,14 +461,14 @@ export function LibraryView({
                             tint.text
                           )}
                         >
-                          <BookOpen className="w-4 h-4" />
+                          <BibleIcon className="w-4 h-4" />
                         </div>
                         <div className="min-w-0">
                           <p className="text-sm font-bold truncate">
                             {note.title || 'Untitled Note'}
                           </p>
                           <p className="text-[11px] text-muted-foreground truncate mt-0.5">
-                            {note.speaker || note.series || note.date}
+                            {note.speaker || note.series || formatRelativeDate(note.updatedAt)}
                           </p>
                         </div>
                       </div>
@@ -391,13 +484,44 @@ export function LibraryView({
                 );
               })}
             </div>
+          ) : (
+            /* Clean 3x3 Matrix Grid View */
+            <div className="grid grid-cols-3 gap-2.5">
+              {filteredNotes.map((note, idx) => {
+                const tintKey = PASTEL_ICON_COLORS[idx % PASTEL_ICON_COLORS.length];
+                const tint = HIGHLIGHT_COLORS[tintKey];
+                return (
+                  <button
+                    key={note.id}
+                    onClick={() => onOpenNote(note.id)}
+                    className="aspect-square rounded-2xl bg-card border border-border/60 shadow-[0_4px_14px_rgba(40,35,31,0.04)] hover:border-primary/60 p-3 flex flex-col justify-between text-left transition-all active:scale-[0.98]"
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className={cn('w-2 h-2 rounded-full shrink-0', tint.dot)} />
+                      <span className="text-[9px] font-bold text-muted-foreground truncate">
+                        {note.defaultVersion}
+                      </span>
+                    </div>
+
+                    <p className="text-[12px] font-extrabold leading-snug line-clamp-3">
+                      {note.title || 'Untitled Note'}
+                    </p>
+
+                    <div className="flex items-center justify-between text-[9px] font-semibold text-muted-foreground">
+                      <span>{note.anchors.length}v</span>
+                      <span>{note.date.slice(5)}</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           )}
         </section>
       </main>
 
-      {/* Minimal Floating Bottom Navigation Bar */}
+      {/* Clean Minimal Bottom Navigation Bar (no Quick tab clutter) */}
       <nav className="fixed bottom-0 left-0 right-0 z-30 bg-card/90 backdrop-blur-md border-t border-border/50">
-        <div className="max-w-xl mx-auto px-6 h-[68px] flex items-center justify-between">
+        <div className="max-w-xl mx-auto px-8 h-[66px] flex items-center justify-between">
           <button
             onClick={() => {
               setSelectedDay(null);
@@ -425,14 +549,6 @@ export function LibraryView({
             aria-label="New note"
           >
             <Plus className="w-6 h-6 stroke-[2.5]" />
-          </button>
-
-          <button
-            onClick={onOpenQuickNote}
-            className="flex flex-col items-center gap-0.5 text-muted-foreground hover:text-foreground transition-colors"
-          >
-            <QuickNoteIcon className="w-5 h-5" />
-            <span className="text-[10px] font-semibold">Quick</span>
           </button>
 
           <button

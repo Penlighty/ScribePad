@@ -43,8 +43,11 @@ export interface SermonNote {
 
 export type ReaderFont = 'serif' | 'sans' | 'mono';
 export type ReaderAlign = 'left' | 'center';
+export type HomeViewMode = 'list' | 'grid';
 
 export interface AppSettings {
+  userName?: string;
+  homeViewMode?: HomeViewMode;
   theme: ThemeMode;
   fontSize: number;             // 13 - 24 px
   readerFont: ReaderFont;

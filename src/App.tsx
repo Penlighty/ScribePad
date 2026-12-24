@@ -24,6 +24,7 @@ import {
   SwapHorizontalIcon,
   SwapIcon,
 } from '@/components/icons/ScribeIcons';
+import { DailyThoughtSlide } from '@/services/daily-thoughts';
 import { cn } from '@/lib/utils';
 
 export function App() {
@@ -392,11 +393,26 @@ export function App() {
         <div className="flex-1 overflow-y-auto">
           <LibraryView
             notes={notes}
-            floatingBubbleEnabled={settings.floatingBubbleEnabled}
+            userName={settings.userName}
+            homeViewMode={settings.homeViewMode}
+            onChangeViewMode={(mode) => updateSettings({ homeViewMode: mode })}
             onCreateNote={handleCreateNote}
+            onCreateNoteFromThought={(slide: DailyThoughtSlide, date: string) => {
+              const fresh = createNewNote(settings.defaultVersion);
+              fresh.title = slide.title || slide.category;
+              fresh.series = slide.category;
+              fresh.date = date;
+              fresh.richContent = `<blockquote>${slide.text}</blockquote><p><br></p>`;
+              fresh.body = slide.text;
+              setNotes((prev) => [fresh, ...prev]);
+              setActiveNoteId(fresh.id);
+              setActiveVersion(settings.defaultVersion);
+              setIsBibleOpen(true);
+              setPrimaryTab('note');
+              setCompanionOpen(false);
+            }}
             onOpenNote={handleOpenNote}
             onOpenSettings={() => setShowSettings(true)}
-            onOpenQuickNote={() => setShowQuickNote(true)}
           />
         </div>
       ) : (

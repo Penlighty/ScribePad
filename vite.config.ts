@@ -18,6 +18,11 @@ export default defineConfig({
         changeOrigin: true,
         rewrite: (p) => p.replace(/^\/api\/bible/, ''),
       },
+      '/api/scribera': {
+        target: 'https://firestore.googleapis.com',
+        changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/api\/scribera/, ''),
+      },
     },
   },
   preview: {
@@ -28,6 +33,11 @@ export default defineConfig({
         target: 'https://bolls.life',
         changeOrigin: true,
         rewrite: (p) => p.replace(/^\/api\/bible/, ''),
+      },
+      '/api/scribera': {
+        target: 'https://firestore.googleapis.com',
+        changeOrigin: true,
+        rewrite: (p) => p.replace(/^\/api\/scribera/, ''),
       },
     },
   },

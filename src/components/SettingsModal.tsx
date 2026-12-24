@@ -49,6 +49,20 @@ export function SettingsModal({
         </div>
 
         <div className="p-6 overflow-y-auto space-y-6">
+          {/* Personalized Name */}
+          <div className="space-y-2">
+            <label className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
+              Your Name
+            </label>
+            <input
+              type="text"
+              value={settings.userName || ''}
+              onChange={(e) => onUpdate({ userName: e.target.value })}
+              placeholder="e.g. David"
+              className="w-full px-3.5 py-2.5 rounded-2xl bg-surface-low text-sm font-semibold outline-none focus:ring-2 focus:ring-primary/50"
+            />
+          </div>
+
           {/* Reading Theme */}
           <div className="space-y-2.5">
             <label className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
