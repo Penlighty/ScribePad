@@ -234,11 +234,11 @@ export function saveSettings(settings: AppSettings): void {
   }
 }
 
-export function createNewNote(defaultVersion: string = 'NIV'): SermonNote {
+export function createNewNote(defaultVersion: string = 'NKJV'): SermonNote {
   const now = new Date().toISOString();
   return {
     id: `note-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-    title: 'Untitled Sermon Note',
+    title: 'Untitled Note',
     speaker: '',
     series: '',
     date: now.slice(0, 10),

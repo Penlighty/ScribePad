@@ -117,7 +117,7 @@ export function SettingsModal({
             </div>
           </div>
 
-          {/* Floating Draw-Over Quick Note Icon */}
+          {/* Floating Draw-Over Quick Note Widget (Android / iOS APK) */}
           <div className="rounded-2xl bg-surface-low p-4 space-y-2.5">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-3">
@@ -125,9 +125,9 @@ export function SettingsModal({
                   <PenLine className="w-5 h-5" />
                 </div>
                 <div>
-                  <p className="text-sm font-bold">Floating Quick-Note Icon</p>
+                  <p className="text-sm font-bold">Floating Quick-Note Widget</p>
                   <p className="text-xs text-muted-foreground">
-                    Keep a draggable bubble ready over your screen for instant scripture notes
+                    Enable the draggable draw-over icon when installed as an Android/iOS app
                   </p>
                 </div>
               </div>
@@ -138,7 +138,7 @@ export function SettingsModal({
                   'w-12 h-7 rounded-full transition-colors relative shrink-0',
                   settings.floatingBubbleEnabled ? 'bg-secondary dark:bg-primary' : 'bg-border'
                 )}
-                aria-label="Toggle floating quick-note icon"
+                aria-label="Toggle floating quick-note widget"
               >
                 <span
                   className={cn(
@@ -149,7 +149,7 @@ export function SettingsModal({
               </button>
             </div>
             <p className="text-[11px] text-muted-foreground">
-              On Android, enabling this activates the native <code className="px-1 py-0.5 rounded bg-card">FloatingBubbleService</code> (uses &ldquo;Display over other apps&rdquo; permission) so you can tap ScribePad from anywhere on your phone.
+              In the installed Android app, this activates <code className="px-1 py-0.5 rounded bg-card">FloatingBubbleService</code> (&ldquo;Display over other apps&rdquo;) so you can drag a quick-note tab to any corner of your screen.
             </p>
           </div>
 
@@ -208,7 +208,7 @@ export function SettingsModal({
                 <p className="text-sm font-bold leading-snug">Tap to capture a scripture note</p>
               </div>
 
-              {/* 4x2 Recent Sermon Widget Preview */}
+              {/* 4x2 Recent Note Widget Preview */}
               <div
                 onClick={() => onUpdate({ widgetStyle: 'recent' })}
                 className={cn(
@@ -218,7 +218,7 @@ export function SettingsModal({
               >
                 <div className="flex items-center justify-between">
                   <span className="text-[10px] font-bold uppercase tracking-widest text-[#29695b]">
-                    4×2 Recent Sermon
+                    4×2 Recent Note
                   </span>
                   <BookOpen className="w-4 h-4 text-[#29695b]" />
                 </div>

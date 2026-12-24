@@ -75,6 +75,13 @@ export function buildScriptureBlockHTML(anchor: ScriptureAnchor): string {
   return `<div class="sp-scripture-block" contenteditable="false" data-anchor-id="${escapeHTML(anchor.id)}" data-book-id="${anchor.bookId}" data-chapter="${anchor.chapter}" data-verses="${anchor.verses.join(',')}" data-version="${ver}" data-ref="${ref}"><div class="sp-scripture-label" style="text-decoration-color:${hex};">${ref} · ${ver}</div><div>&ldquo;${quote}&rdquo;</div></div><p><br></p>`;
 }
 
+export function buildScriptureRefHTML(anchor: ScriptureAnchor): string {
+  const hex = UNDERLINE_HEX[anchor.color] || '#e0a82e';
+  const ref = escapeHTML(anchor.reference);
+  const ver = escapeHTML(anchor.version);
+  return `<p><span class="sp-inline-ref" contenteditable="false" style="text-decoration-color:${hex};" data-anchor-id="${escapeHTML(anchor.id)}" data-book-id="${anchor.bookId}" data-chapter="${anchor.chapter}" data-verses="${anchor.verses.join(',')}" data-version="${ver}" data-ref="${ref}">${ref} (${ver})</span>&nbsp;</p>`;
+}
+
 /**
  * Generates clean initial rich HTML from legacy plain-text note body,
  * inline highlights, and anchored scripture blocks on first open.
@@ -132,9 +139,20 @@ export function NoteEditorPane({
   const editorRef = useRef<HTMLDivElement | null>(null);
   const lastNoteIdRef = useRef<string | null>(null);
   const lastRichLenRef = useRef<number>(0);
+  const lastScrollTopRef = useRef<number>(0);
 
   const [toolbarExpanded, setToolbarExpanded] = useState(true);
   const [showHighlights, setShowHighlights] = useState(false);
+
+  const handleCanvasScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const st = e.currentTarget.scrollTop;
+    const delta = st - lastScrollTopRef.current;
+    if (delta > 18 && toolbarExpanded) {
+      setShowHighlights(false);
+      setToolbarExpanded(false);
+    }
+    lastScrollTopRef.current = st;
+  };
 
   // Sync editor DOM when opening a different note OR when an external scripture block is appended
   useEffect(() => {
@@ -288,7 +306,7 @@ export function NoteEditorPane({
 
           <button
             onClick={() => {
-              if (window.confirm('Delete this sermon note?')) onDeleteNote(note.id);
+              if (window.confirm('Delete this note?')) onDeleteNote(note.id);
             }}
             className="p-2 rounded-full hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-colors"
             title="Delete note"
@@ -299,7 +317,10 @@ export function NoteEditorPane({
       </header>
 
       {/* Dedicated Full-Page Writing Canvas (no outer card boxes) */}
-      <div className="flex-1 overflow-y-auto px-5 sm:px-10 pt-7 pb-24">
+      <div
+        onScroll={handleCanvasScroll}
+        className="flex-1 overflow-y-auto px-5 sm:px-10 pt-7 pb-24"
+      >
         <div className="max-w-2xl mx-auto space-y-5">
           {/* Page Title & Clean Inline Metadata */}
           <div className="space-y-2.5">
@@ -307,7 +328,7 @@ export function NoteEditorPane({
               type="text"
               value={note.title}
               onChange={(e) => updateField('title', e.target.value)}
-              placeholder="Sermon title…"
+              placeholder="Note title…"
               className="w-full bg-transparent text-3xl sm:text-4xl font-extrabold tracking-tight leading-tight outline-none placeholder:text-muted-foreground/35"
             />
 
@@ -323,7 +344,7 @@ export function NoteEditorPane({
                 type="text"
                 value={note.speaker}
                 onChange={(e) => updateField('speaker', e.target.value)}
-                placeholder="Add speaker"
+                placeholder="Speaker / Source"
                 className="bg-transparent outline-none w-32 sm:w-40 text-foreground/85 placeholder:text-muted-foreground/50"
               />
               <span className="opacity-40">·</span>
@@ -331,7 +352,7 @@ export function NoteEditorPane({
                 type="text"
                 value={note.series}
                 onChange={(e) => updateField('series', e.target.value)}
-                placeholder="Series"
+                placeholder="Topic / Series"
                 className="bg-transparent outline-none w-28 sm:w-36 text-foreground/85 placeholder:text-muted-foreground/50"
               />
             </div>
@@ -375,7 +396,7 @@ export function NoteEditorPane({
             suppressContentEditableWarning
             onInput={emitEditorContent}
             onClick={handleEditorClick}
-            data-placeholder="Start writing your sermon notes… Select text to format or highlight, or tap any verse in the Bible pane to insert it right here."
+            data-placeholder="Start writing your notes… Select text to format or highlight, or tap the Bible icon below to quote or annotate scripture."
             className="scribepad-editor leading-relaxed text-foreground/95"
             style={{ fontSize: `${fontSize}px`, lineHeight: 1.8 }}
           />
@@ -385,14 +406,29 @@ export function NoteEditorPane({
       {/* Sleek Rounded-Top Rich Text Bottom Action Sheet with Smooth In/Out Animation */}
       <div className="shrink-0 z-30">
         {!toolbarExpanded ? (
-          <button
-            onClick={() => setToolbarExpanded(true)}
-            className="w-full py-2.5 px-4 bg-card/90 backdrop-blur-md border-t border-border/50 flex items-center justify-center gap-1.5 text-[11px] font-semibold text-muted-foreground hover:text-foreground transition-colors"
-            title="Show rich text formatting"
-          >
-            <ChevronUp className="w-3.5 h-3.5" />
-            <span>Tap for formatting</span>
-          </button>
+          <div className="w-full py-2 px-4 bg-card/95 backdrop-blur-md border-t border-border/50 flex items-center justify-between gap-2">
+            <button
+              onClick={() => setToolbarExpanded(true)}
+              className="flex-1 py-1 flex items-center justify-center gap-1.5 text-[11px] font-semibold text-muted-foreground hover:text-foreground transition-colors"
+              title="Show rich text formatting"
+            >
+              <ChevronUp className="w-3.5 h-3.5" />
+              <span>Tap for formatting</span>
+            </button>
+            <button
+              onClick={onToggleBible}
+              className={cn(
+                'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold transition-colors shrink-0',
+                isBibleOpen
+                  ? 'bg-secondary text-secondary-foreground'
+                  : 'bg-surface-low hover:bg-surface-mid text-foreground'
+              )}
+              title={isBibleOpen ? 'Hide Bible split' : 'Open Bible below'}
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>Bible</span>
+            </button>
+          </div>
         ) : (
           <div className="rounded-t-[26px] bg-card border-t border-border/50 sheet-shadow sheet-enter">
             {/* Drag / Minimize handle */}
@@ -446,6 +482,24 @@ export function NoteEditorPane({
                   </button>
                 )}
               </div>
+
+              {/* Bible Quick-Toggle Tile (opens/closes resizable Bible below on portrait or side-by-side on landscape) */}
+              <button
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  onToggleBible();
+                }}
+                className={cn(
+                  'shrink-0 min-w-[60px] px-2.5 py-2 rounded-2xl flex flex-col items-center justify-center gap-1 transition-colors active:scale-95',
+                  isBibleOpen
+                    ? 'bg-secondary text-secondary-foreground'
+                    : 'bg-surface-low hover:bg-surface-mid'
+                )}
+                title={isBibleOpen ? 'Close Bible split' : 'Open Bible below'}
+              >
+                <BookOpen className="w-4 h-4" />
+                <span className="text-[10px] font-semibold">Bible</span>
+              </button>
 
               {/* Formatting Action Tiles */}
               {[

@@ -205,7 +205,7 @@ export function LibraryView({
         <section className="space-y-2.5">
           <div className="flex items-center justify-between">
             <h2 className="text-[15px] font-extrabold tracking-tight">
-              {latestNote ? 'Continue Studying' : "Today's Sermon"}
+              {latestNote ? 'Continue Studying' : "Today's Note"}
             </h2>
             {selectedDay && (
               <button
@@ -220,12 +220,12 @@ export function LibraryView({
           <div className="hero-amber-card rounded-[26px] p-5 relative overflow-hidden shadow-[0_12px_32px_rgba(249,189,59,0.22)]">
             <div className="relative z-10 max-w-[70%] space-y-1.5">
               <h3 className="text-xl font-extrabold leading-snug tracking-tight">
-                {latestNote ? latestNote.title : 'Ready to capture the Word?'}
+                {latestNote ? latestNote.title : 'Ready to take notes?'}
               </h3>
               <p className="text-xs sm:text-[13px] opacity-80 leading-relaxed">
                 {latestNote
                   ? `${latestNote.anchors.length} linked verse${latestNote.anchors.length === 1 ? '' : 's'} · ${latestNote.defaultVersion}`
-                  : 'Open the Bible split-screen and tap any verse to anchor your note.'}
+                  : 'Open your note and pull up the Bible whenever you need it.'}
               </p>
             </div>
 
@@ -246,7 +246,7 @@ export function LibraryView({
             onClick={() => (latestNote ? onOpenNote(latestNote.id) : onCreateNote())}
             className="w-full py-3.5 px-5 rounded-full btn-honey font-bold text-sm flex items-center justify-center gap-2 shadow-sm transition-transform active:scale-[0.99]"
           >
-            <span>{latestNote ? 'Open Bible & Note' : 'Start Sermon Note'}</span>
+            <span>{latestNote ? 'Open Note & Bible' : 'Start New Note'}</span>
             <ArrowRight className="w-4 h-4" />
           </button>
         </section>
@@ -313,7 +313,7 @@ export function LibraryView({
         <section className="space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-[15px] font-extrabold tracking-tight">
-              {selectedDay ? 'Notes on this day' : 'Sermon Library'}
+              {selectedDay ? 'Notes on this day' : 'Your Notes'}
             </h2>
             <span className="text-xs font-semibold text-muted-foreground">
               {filteredNotes.length} {filteredNotes.length === 1 ? 'note' : 'notes'}
@@ -366,7 +366,7 @@ export function LibraryView({
                         </div>
                         <div className="min-w-0">
                           <p className="text-sm font-bold truncate">
-                            {note.title || 'Untitled Sermon'}
+                            {note.title || 'Untitled Note'}
                           </p>
                           <p className="text-[11px] text-muted-foreground truncate mt-0.5">
                             {note.speaker || note.series || note.date}

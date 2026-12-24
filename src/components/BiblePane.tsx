@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Bookmark,
   BookOpen,
   Check,
   ChevronLeft,
   ChevronRight,
   Copy,
   Loader2,
+  PenLine,
+  Quote,
   Search,
   Sparkles,
   StickyNote,
@@ -40,6 +41,8 @@ interface BiblePaneProps {
   existingAnchors: ScriptureAnchor[];
   jumpTarget: BibleJumpTarget | null;
   fontSize: number;
+  isNoteSplitOpen?: boolean;
+  onToggleNoteSplit?: () => void;
   onCreateAnchor: (payload: {
     reference: string;
     bookId: number;
@@ -49,6 +52,7 @@ interface BiblePaneProps {
     version: string;
     textSnapshot: string;
     color: HighlightColor;
+    mode: 'quote' | 'annotate';
   }) => void;
   onSelectExistingAnchor?: (anchorId: string) => void;
   onClose?: () => void;
@@ -60,6 +64,8 @@ export function BiblePane({
   existingAnchors,
   jumpTarget,
   fontSize,
+  isNoteSplitOpen = false,
+  onToggleNoteSplit,
   onCreateAnchor,
   onSelectExistingAnchor,
   onClose,
@@ -166,7 +172,7 @@ export function BiblePane({
     );
   };
 
-  const handleHighlightSelection = () => {
+  const handleHighlightSelection = (mode: 'quote' | 'annotate') => {
     if (selectedVerses.length === 0) return;
     const sorted = [...selectedVerses].sort((a, b) => a - b);
     const reference = formatVerseRange(currentBook.name, chapter, sorted);
@@ -184,9 +190,11 @@ export function BiblePane({
       version: activeVersion.toUpperCase(),
       textSnapshot,
       color: selectedColor,
+      mode,
     });
 
     setSelectedVerses([]);
+    setExpandColors(false);
   };
 
   const handlePrevChapter = () => {
@@ -326,6 +334,20 @@ export function BiblePane({
           >
             <ChevronRight className="w-4 h-4" />
           </button>
+          {onToggleNoteSplit && (
+            <button
+              onClick={onToggleNoteSplit}
+              className={cn(
+                'p-1.5 rounded-full transition-colors ml-0.5',
+                isNoteSplitOpen
+                  ? 'bg-secondary text-secondary-foreground'
+                  : 'hover:bg-surface-mid text-muted-foreground'
+              )}
+              title={isNoteSplitOpen ? 'Close note split' : 'Open note below'}
+            >
+              <StickyNote className="w-4 h-4" />
+            </button>
+          )}
           {onClose && (
             <button
               onClick={onClose}
@@ -618,21 +640,23 @@ export function BiblePane({
                 )}
               </div>
 
-              {/* Action Tiles */}
+              {/* Action Tiles: Quote (full text) | Annotate (reference only) | Copy | Clear */}
               <button
-                onClick={handleHighlightSelection}
-                className="shrink-0 min-w-[64px] px-3 py-2 rounded-2xl bg-surface-low hover:bg-surface-mid flex flex-col items-center justify-center gap-1 transition-colors active:scale-95"
+                onClick={() => handleHighlightSelection('quote')}
+                className="shrink-0 min-w-[68px] px-3 py-2 rounded-2xl bg-surface-low hover:bg-surface-mid flex flex-col items-center justify-center gap-1 transition-colors active:scale-95"
+                title="Quote full verse text in your note"
               >
-                <Bookmark className="w-4 h-4" />
-                <span className="text-[11px] font-semibold">Save</span>
+                <Quote className="w-4 h-4" />
+                <span className="text-[11px] font-semibold">Quote</span>
               </button>
 
               <button
-                onClick={handleHighlightSelection}
-                className="shrink-0 min-w-[64px] px-3 py-2 rounded-2xl bg-surface-low hover:bg-surface-mid flex flex-col items-center justify-center gap-1 transition-colors active:scale-95"
+                onClick={() => handleHighlightSelection('annotate')}
+                className="shrink-0 min-w-[68px] px-3 py-2 rounded-2xl bg-surface-low hover:bg-surface-mid flex flex-col items-center justify-center gap-1 transition-colors active:scale-95"
+                title="Insert verse reference & version in your note"
               >
-                <StickyNote className="w-4 h-4" />
-                <span className="text-[11px] font-semibold">Note</span>
+                <PenLine className="w-4 h-4" />
+                <span className="text-[11px] font-semibold">Annotate</span>
               </button>
 
               <button
