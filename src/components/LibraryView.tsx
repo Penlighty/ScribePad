@@ -112,6 +112,9 @@ export function LibraryView({
   const notesSectionRef = useRef<HTMLElement | null>(null);
   const thoughtSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
   const thoughtSwipedRef = useRef<boolean>(false);
+  const thoughtDragAxisRef = useRef<'none' | 'x' | 'y'>('none');
+  const [dragOffsetX, setDragOffsetX] = useState(0);
+  const [isDraggingThought, setIsDraggingThought] = useState(false);
 
   const calendarDays = useMemo(() => getScrollableDays(), []);
   const todayISO = useMemo(() => getTodayISO(), []);
@@ -468,28 +471,63 @@ export function LibraryView({
               <Loader2 className="w-4 h-4 animate-spin" />
               <span>Syncing daily thoughts from Scribera…</span>
             </div>
-          ) : activeSlide ? (
+          ) : slides.length > 0 ? (
             <div
               role="button"
               tabIndex={0}
               onTouchStart={(e) => {
+                if (slides.length <= 1) return;
                 const t = e.touches[0];
                 thoughtSwipeStartRef.current = { x: t.clientX, y: t.clientY };
                 thoughtSwipedRef.current = false;
+                thoughtDragAxisRef.current = 'none';
               }}
-              onTouchEnd={(e) => {
+              onTouchMove={(e) => {
                 if (!thoughtSwipeStartRef.current || slides.length <= 1) return;
-                const t = e.changedTouches[0];
+                const t = e.touches[0];
                 const dx = t.clientX - thoughtSwipeStartRef.current.x;
                 const dy = t.clientY - thoughtSwipeStartRef.current.y;
-                thoughtSwipeStartRef.current = null;
-                if (Math.abs(dx) < 42 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
-                thoughtSwipedRef.current = true;
-                if (dx < 0) {
-                  setSlideIndex((i) => (i + 1) % slides.length);
-                } else {
-                  setSlideIndex((i) => (i - 1 + slides.length) % slides.length);
+
+                if (thoughtDragAxisRef.current === 'none') {
+                  if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+                  thoughtDragAxisRef.current = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
                 }
+
+                if (thoughtDragAxisRef.current !== 'x') return;
+
+                setIsDraggingThought(true);
+                thoughtSwipedRef.current = true;
+
+                // Soft rubber-band resistance when dragging past first or last slide
+                const atStart = slideIndex === 0 && dx > 0;
+                const atEnd = slideIndex === slides.length - 1 && dx < 0;
+                const damped = atStart || atEnd ? dx * 0.28 : dx;
+                setDragOffsetX(damped);
+              }}
+              onTouchEnd={(e) => {
+                if (!thoughtSwipeStartRef.current) return;
+                const t = e.changedTouches[0];
+                const dx = t.clientX - thoughtSwipeStartRef.current.x;
+                const axis = thoughtDragAxisRef.current;
+                thoughtSwipeStartRef.current = null;
+                thoughtDragAxisRef.current = 'none';
+                setIsDraggingThought(false);
+                setDragOffsetX(0);
+
+                if (axis !== 'x' || slides.length <= 1) return;
+
+                const threshold = 48;
+                if (dx <= -threshold && slideIndex < slides.length - 1) {
+                  setSlideIndex((i) => i + 1);
+                } else if (dx >= threshold && slideIndex > 0) {
+                  setSlideIndex((i) => i - 1);
+                }
+              }}
+              onTouchCancel={() => {
+                thoughtSwipeStartRef.current = null;
+                thoughtDragAxisRef.current = 'none';
+                setIsDraggingThought(false);
+                setDragOffsetX(0);
               }}
               onClick={() => {
                 if (thoughtSwipedRef.current) {
@@ -504,76 +542,95 @@ export function LibraryView({
                   setCarouselOpen(true);
                 }
               }}
-              className="rounded-[26px] p-5 text-white shadow-[0_12px_30px_rgba(40,35,31,0.14)] relative overflow-hidden transition-all duration-300 cursor-pointer hover:scale-[1.01] active:scale-[0.99] touch-pan-y"
-              style={{ background: activeSlide.bgGradient }}
+              className="rounded-[26px] shadow-[0_12px_30px_rgba(40,35,31,0.14)] relative overflow-hidden cursor-pointer touch-pan-y select-none"
             >
-              <div className="flex items-center justify-between gap-2 mb-2.5">
-                <span className="px-2.5 py-0.5 rounded-full bg-white/20 backdrop-blur-sm text-[10px] font-extrabold uppercase tracking-wider">
-                  {activeSlide.category}
-                </span>
+              <div
+                className="flex w-full will-change-transform"
+                style={{
+                  transform: `translate3d(calc(-${slideIndex * 100}% + ${dragOffsetX}px), 0, 0)`,
+                  transition: isDraggingThought
+                    ? 'none'
+                    : 'transform 340ms cubic-bezier(0.22, 1, 0.36, 1)',
+                }}
+              >
+                {slides.map((slide, sIdx) => (
+                  <div
+                    key={slide.id}
+                    className="w-full shrink-0 p-5 text-white flex flex-col justify-between min-h-[168px]"
+                    style={{ background: slide.bgGradient }}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2 mb-2.5">
+                        <span className="px-2.5 py-0.5 rounded-full bg-white/20 backdrop-blur-sm text-[10px] font-extrabold uppercase tracking-wider">
+                          {slide.category}
+                        </span>
 
-                {slides.length > 1 && (
-                  <div className="flex items-center gap-1">
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSlideIndex((i) => (i - 1 + slides.length) % slides.length);
-                      }}
-                      className="w-6 h-6 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center transition-colors"
-                      aria-label="Previous thought"
-                    >
-                      <ChevronLeft className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSlideIndex((i) => (i + 1) % slides.length);
-                      }}
-                      className="w-6 h-6 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center transition-colors"
-                      aria-label="Next thought"
-                    >
-                      <ChevronRight className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                )}
-              </div>
+                        {slides.length > 1 && (
+                          <div className="flex items-center gap-1">
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSlideIndex((i) => (i - 1 + slides.length) % slides.length);
+                              }}
+                              className="w-6 h-6 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center transition-colors"
+                              aria-label="Previous thought"
+                            >
+                              <ChevronLeft className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSlideIndex((i) => (i + 1) % slides.length);
+                              }}
+                              className="w-6 h-6 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center transition-colors"
+                              aria-label="Next thought"
+                            >
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
 
-              {activeSlide.title && (
-                <h3 className="text-base font-extrabold leading-snug mb-1">
-                  {activeSlide.title}
-                </h3>
-              )}
-              <p className="text-[13px] leading-relaxed text-white/95 line-clamp-4 font-serif italic">
-                &ldquo;{activeSlide.text}&rdquo;
-              </p>
-
-              <div className="mt-4 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  {slides.map((s, idx) => (
-                    <button
-                      key={s.id}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSlideIndex(idx);
-                      }}
-                      className={cn(
-                        'h-1.5 rounded-full transition-all',
-                        idx === slideIndex ? 'w-5 bg-white' : 'w-1.5 bg-white/45 hover:bg-white/70'
+                      {slide.title && (
+                        <h3 className="text-base font-extrabold leading-snug mb-1">
+                          {slide.title}
+                        </h3>
                       )}
-                      aria-label={s.category}
-                    />
-                  ))}
-                </div>
+                      <p className="text-[13px] leading-relaxed text-white/95 line-clamp-4 font-serif italic">
+                        &ldquo;{slide.text}&rdquo;
+                      </p>
+                    </div>
 
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onCreateNoteFromThought(activeSlide, thought?.date || todayISO);
-                  }}
-                  className="px-3.5 py-1.5 rounded-full bg-white/20 hover:bg-white/30 backdrop-blur-sm text-[11px] font-bold transition-colors"
-                >
-                  Write note →
-                </button>
+                    <div className="mt-4 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        {slides.map((dot, idx) => (
+                          <button
+                            key={dot.id}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSlideIndex(idx);
+                            }}
+                            className={cn(
+                              'h-1.5 rounded-full transition-all duration-300',
+                              idx === sIdx ? 'w-5 bg-white' : 'w-1.5 bg-white/45 hover:bg-white/70'
+                            )}
+                            aria-label={dot.category}
+                          />
+                        ))}
+                      </div>
+
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onCreateNoteFromThought(slide, thought?.date || todayISO);
+                        }}
+                        className="px-3.5 py-1.5 rounded-full bg-white/20 hover:bg-white/30 backdrop-blur-sm text-[11px] font-bold transition-colors"
+                      >
+                        Write note →
+                      </button>
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
           ) : (
