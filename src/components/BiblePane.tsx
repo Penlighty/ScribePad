@@ -416,7 +416,7 @@ export function BiblePane({
             <button
               type="submit"
               disabled={isSearching}
-              className="px-4 py-2 rounded-full btn-lime-gradient text-xs font-bold shrink-0"
+              className="px-4 py-2 rounded-full btn-honey text-xs font-bold shrink-0"
             >
               {isSearching ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Go'}
             </button>
@@ -586,7 +586,7 @@ export function BiblePane({
               </div>
               <button
                 onClick={handleHighlightSelection}
-                className="px-4 py-2 rounded-full btn-lime-gradient text-xs font-bold shadow-sm transition-all whitespace-nowrap"
+                className="px-4 py-2 rounded-full btn-honey text-xs font-bold shadow-sm transition-all whitespace-nowrap"
               >
                 Highlight &amp; Note
               </button>

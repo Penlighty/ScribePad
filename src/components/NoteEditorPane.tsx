@@ -1,20 +1,25 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft,
   BookOpen,
-  Calendar,
-  Check,
   ExternalLink,
+  Highlighter,
+  Home,
+  Pencil,
   Pin,
   Plus,
-  Tag,
   Trash2,
-  User,
+  X,
 } from 'lucide-react';
-import { HIGHLIGHT_COLORS, HighlightColor, ScriptureAnchor, SermonNote } from '@/types';
-import { extractScriptureRefs, parseScriptureReference } from '@/lib/scripture-utils';
+import {
+  HIGHLIGHT_COLORS,
+  HighlightColor,
+  NoteHighlight,
+  ScriptureAnchor,
+  SermonNote,
+} from '@/types';
+import { SCRIPTURE_REGEX, parseScriptureReference } from '@/lib/scripture-utils';
 import { findBookByName } from '@/services/bible';
-import { cn, formatRelativeDate } from '@/lib/utils';
+import { cn } from '@/lib/utils';
 
 interface NoteEditorPaneProps {
   note: SermonNote;
@@ -34,6 +39,98 @@ interface NoteEditorPaneProps {
   }) => void;
 }
 
+interface TextToken {
+  type: 'text' | 'scripture' | 'highlight';
+  value: string;
+  highlight?: NoteHighlight;
+  anchor?: ScriptureAnchor;
+}
+
+function tokenizeParagraph(
+  text: string,
+  highlights: NoteHighlight[],
+  anchors: ScriptureAnchor[],
+  autoDetectRefs: boolean
+): TextToken[] {
+  const candidates: Array<{
+    start: number;
+    end: number;
+    type: 'scripture' | 'highlight';
+    value: string;
+    highlight?: NoteHighlight;
+    anchor?: ScriptureAnchor;
+  }> = [];
+
+  // 1. User-created colored note highlights
+  for (const hl of highlights) {
+    if (!hl.phrase.trim()) continue;
+    const lowerText = text.toLowerCase();
+    const lowerPhrase = hl.phrase.toLowerCase();
+    let idx = lowerText.indexOf(lowerPhrase);
+    if (idx !== -1) {
+      candidates.push({
+        start: idx,
+        end: idx + hl.phrase.length,
+        type: 'highlight',
+        value: text.slice(idx, idx + hl.phrase.length),
+        highlight: hl,
+      });
+    }
+  }
+
+  // 2. Auto-detected scripture references
+  if (autoDetectRefs) {
+    const regex = new RegExp(SCRIPTURE_REGEX.source, 'gi');
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(text)) !== null) {
+      const refText = match[0].trim();
+      const matchedAnchor = anchors.find(
+        (a) => a.reference.toLowerCase().replace(/\s+/g, '') === refText.toLowerCase().replace(/\s+/g, '')
+      );
+      candidates.push({
+        start: match.index,
+        end: match.index + refText.length,
+        type: 'scripture',
+        value: refText,
+        anchor: matchedAnchor,
+      });
+    }
+  }
+
+  // Sort by start index, preferring longer matches
+  candidates.sort((a, b) => a.start - b.start || b.end - a.end);
+
+  // Resolve overlaps greedily
+  const accepted: typeof candidates = [];
+  let cursor = 0;
+  for (const c of candidates) {
+    if (c.start >= cursor) {
+      accepted.push(c);
+      cursor = c.end;
+    }
+  }
+
+  // Emit tokens
+  const tokens: TextToken[] = [];
+  let pos = 0;
+  for (const c of accepted) {
+    if (c.start > pos) {
+      tokens.push({ type: 'text', value: text.slice(pos, c.start) });
+    }
+    tokens.push({
+      type: c.type,
+      value: c.value,
+      highlight: c.highlight,
+      anchor: c.anchor,
+    });
+    pos = c.end;
+  }
+  if (pos < text.length) {
+    tokens.push({ type: 'text', value: text.slice(pos) });
+  }
+  return tokens;
+}
+
 export function NoteEditorPane({
   note,
   isBibleOpen,
@@ -46,8 +143,16 @@ export function NoteEditorPane({
   onDeleteNote,
   onJumpToScripture,
 }: NoteEditorPaneProps) {
-  const [newTag, setNewTag] = useState('');
+  const [isEditing, setIsEditing] = useState(note.body.trim().length === 0);
+  const [selectedPhrase, setSelectedPhrase] = useState('');
+  const [highlightColor, setHighlightColor] = useState<HighlightColor>('orange');
+  const [activeHighlight, setActiveHighlight] = useState<NoteHighlight | null>(null);
+  const [showAnchors, setShowAnchors] = useState(true);
+
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const anchorRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  const highlights = note.highlights || [];
 
   const updateField = <K extends keyof SermonNote>(key: K, value: SermonNote[K]) => {
     onUpdateNote({
@@ -71,20 +176,69 @@ export function NoteEditorPane({
     );
   };
 
-  const handleAddTag = (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleaned = newTag.trim();
-    if (!cleaned || note.tags.includes(cleaned)) return;
-    updateField('tags', [...note.tags, cleaned]);
-    setNewTag('');
+  const handleTextSelect = () => {
+    const el = textareaRef.current;
+    if (!el) return;
+    const picked = el.value.slice(el.selectionStart, el.selectionEnd).trim();
+    if (picked.length >= 2 && picked.length <= 120) {
+      setSelectedPhrase(picked);
+    } else {
+      setSelectedPhrase('');
+    }
   };
 
-  const detectedBodyRefs = useMemo(() => {
-    if (!autoDetectRefs) return [];
-    return extractScriptureRefs(note.body);
-  }, [note.body, autoDetectRefs]);
+  const handleCreateHighlight = (color: HighlightColor) => {
+    const phrase = selectedPhrase.trim();
+    if (!phrase) return;
+    const existing = highlights.find((h) => h.phrase.toLowerCase() === phrase.toLowerCase());
+    if (existing) {
+      updateField(
+        'highlights',
+        highlights.map((h) => (h.id === existing.id ? { ...h, color } : h))
+      );
+      setActiveHighlight({ ...existing, color });
+    } else {
+      const created: NoteHighlight = {
+        id: `hl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        phrase,
+        color,
+        annotation: '',
+        createdAt: new Date().toISOString(),
+      };
+      updateField('highlights', [...highlights, created]);
+      setActiveHighlight(created);
+    }
+    setHighlightColor(color);
+    setSelectedPhrase('');
+    setIsEditing(false);
+  };
 
-  const handleOpenDetectedRef = (rawRef: string) => {
+  const handleUpdateHighlight = (id: string, patch: Partial<NoteHighlight>) => {
+    const next = highlights.map((h) => (h.id === id ? { ...h, ...patch } : h));
+    updateField('highlights', next);
+    if (activeHighlight?.id === id) {
+      setActiveHighlight({ ...activeHighlight, ...patch });
+    }
+  };
+
+  const handleDeleteHighlight = (id: string) => {
+    updateField(
+      'highlights',
+      highlights.filter((h) => h.id !== id)
+    );
+    if (activeHighlight?.id === id) setActiveHighlight(null);
+  };
+
+  const handleClickScriptureText = (rawRef: string, anchor?: ScriptureAnchor) => {
+    if (anchor) {
+      onJumpToScripture({
+        bookId: anchor.bookId,
+        chapter: anchor.chapter,
+        verses: anchor.verses,
+        version: anchor.version,
+      });
+      return;
+    }
     const parsed = parseScriptureReference(rawRef);
     if (!parsed) return;
     const book = findBookByName(parsed.bookName);
@@ -99,291 +253,446 @@ export function NoteEditorPane({
     });
   };
 
+  const formattedDate = useMemo(() => {
+    if (!note.date) return '';
+    const d = new Date(`${note.date}T12:00:00`);
+    return isNaN(d.getTime())
+      ? note.date
+      : d.toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' });
+  }, [note.date]);
+
+  const versionsUsed = useMemo(() => {
+    const set = new Set<string>(note.anchors.map((a) => a.version));
+    if (set.size === 0) set.add(note.defaultVersion);
+    return Array.from(set);
+  }, [note.anchors, note.defaultVersion]);
+
   React.useEffect(() => {
     if (!activeAnchorId) return;
+    setShowAnchors(true);
     const el = anchorRefs.current[activeAnchorId];
     if (el) {
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
   }, [activeAnchorId]);
 
+  const paragraphs = note.body.split('\n');
+
   return (
-    <div className="flex flex-col h-full bg-background overflow-hidden">
-      {/* Note Header Toolbar */}
-      <div className="shrink-0 px-4 py-2.5 border-b border-border/70 bg-card/80 backdrop-blur-sm flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <button
-            onClick={onBack}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full hover:bg-surface-low text-sm font-medium transition-colors"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            <span className="hidden sm:inline">Library</span>
-          </button>
-          <span className="hidden md:flex items-center gap-1 text-[11px] text-muted-foreground">
-            <Check className="w-3.5 h-3.5 text-emerald-500" />
-            Saved {formatRelativeDate(note.updatedAt)}
-          </span>
-        </div>
+    <div className="relative flex flex-col h-full bg-background overflow-hidden">
+      {/* Main Scrollable Area */}
+      <div className="flex-1 overflow-y-auto px-4 sm:px-6 pt-4 pb-28">
+        <div className="max-w-xl mx-auto space-y-5">
+          {/* Sample 3 Ambient Pastel Card */}
+          <div className="note-ambient-card rounded-[28px] shadow-[0_14px_40px_rgba(40,35,31,0.06)] border border-border/40 p-6 sm:p-7">
+            <div className="relative z-10 space-y-5">
+              {/* Top Date + Actions Row */}
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-medium text-muted-foreground">{formattedDate}</p>
+                  <div className="flex items-center gap-2 mt-1">
+                    <input
+                      type="text"
+                      value={note.title}
+                      onChange={(e) => updateField('title', e.target.value)}
+                      placeholder="Sermon Title"
+                      className="w-full bg-transparent text-2xl sm:text-[28px] font-extrabold tracking-tight outline-none placeholder:text-muted-foreground/40 leading-tight"
+                    />
+                    <span className="w-2.5 h-2.5 rounded-full bg-pink-500 shrink-0" />
+                  </div>
+                  {(note.speaker || note.series) && (
+                    <p className="text-xs text-muted-foreground mt-1">
+                      {[note.speaker, note.series].filter(Boolean).join(' · ')}
+                    </p>
+                  )}
+                </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            onClick={() => updateField('pinned', !note.pinned)}
-            className={cn(
-              'p-2 rounded-full transition-colors',
-              note.pinned ? 'bg-primary/20 text-foreground' : 'hover:bg-surface-low text-muted-foreground'
-            )}
-            title={note.pinned ? 'Unpin note' : 'Pin note'}
-          >
-            <Pin className={cn('w-4 h-4', note.pinned && 'fill-current')} />
-          </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    onClick={() => setIsEditing((v) => !v)}
+                    className={cn(
+                      'p-2 rounded-full transition-colors',
+                      isEditing
+                        ? 'bg-secondary text-secondary-foreground'
+                        : 'bg-card/80 hover:bg-card text-muted-foreground'
+                    )}
+                    title={isEditing ? 'View highlighted note' : 'Edit text'}
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    onClick={() => updateField('pinned', !note.pinned)}
+                    className={cn(
+                      'p-2 rounded-full transition-colors',
+                      note.pinned
+                        ? 'bg-primary/30 text-foreground'
+                        : 'bg-card/80 hover:bg-card text-muted-foreground'
+                    )}
+                    title={note.pinned ? 'Unpin' : 'Pin'}
+                  >
+                    <Pin className={cn('w-3.5 h-3.5', note.pinned && 'fill-current')} />
+                  </button>
+                  <button
+                    onClick={() => {
+                      if (window.confirm('Delete this sermon note?')) onDeleteNote(note.id);
+                    }}
+                    className="p-2 rounded-full bg-card/80 hover:bg-destructive/15 text-muted-foreground hover:text-destructive transition-colors"
+                    title="Delete note"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
 
-          <button
-            onClick={onToggleBible}
-            className={cn(
-              'flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition-all',
-              isBibleOpen
-                ? 'bg-secondary text-secondary-foreground'
-                : 'btn-lime-gradient shadow-sm'
-            )}
-          >
-            <BookOpen className="w-3.5 h-3.5" />
-            {isBibleOpen ? 'Hide Bible' : 'Open Bible'}
-          </button>
+              {/* Metadata inputs shown softly while editing */}
+              {isEditing && (
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <input
+                    type="text"
+                    value={note.speaker}
+                    onChange={(e) => updateField('speaker', e.target.value)}
+                    placeholder="Speaker"
+                    className="px-3 py-1.5 rounded-full bg-card/80 border border-border/60 outline-none w-36"
+                  />
+                  <input
+                    type="text"
+                    value={note.series}
+                    onChange={(e) => updateField('series', e.target.value)}
+                    placeholder="Series"
+                    className="px-3 py-1.5 rounded-full bg-card/80 border border-border/60 outline-none w-32"
+                  />
+                  <input
+                    type="date"
+                    value={note.date}
+                    onChange={(e) => updateField('date', e.target.value)}
+                    className="px-3 py-1.5 rounded-full bg-card/80 border border-border/60 outline-none"
+                  />
+                </div>
+              )}
 
-          <button
-            onClick={() => {
-              if (window.confirm('Delete this sermon note?')) onDeleteNote(note.id);
-            }}
-            className="p-2 rounded-full hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-colors"
-            title="Delete note"
-          >
-            <Trash2 className="w-4 h-4" />
-          </button>
-        </div>
-      </div>
+              {/* Selection Highlight Bar (appears when user selects text in edit mode) */}
+              {isEditing && selectedPhrase && (
+                <div className="rounded-2xl bg-card shadow-md border border-border/60 px-3.5 py-2.5 flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <Highlighter className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                    <span className="text-xs font-semibold truncate max-w-[160px]">
+                      &ldquo;{selectedPhrase}&rdquo;
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {(Object.keys(HIGHLIGHT_COLORS) as HighlightColor[]).map((c) => (
+                      <button
+                        key={c}
+                        onClick={() => handleCreateHighlight(c)}
+                        className={cn(
+                          'w-5 h-5 rounded-full transition-transform hover:scale-125',
+                          HIGHLIGHT_COLORS[c].dot
+                        )}
+                        title={`Highlight ${HIGHLIGHT_COLORS[c].label}`}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
 
-      {/* Main Editable Sermon Content */}
-      <div className="flex-1 overflow-y-auto px-5 sm:px-8 py-6">
-        <div className="max-w-2xl mx-auto space-y-6 pb-24">
-          {/* Sermon Metadata Block */}
-          <div className="space-y-3">
-            <input
-              type="text"
-              value={note.title}
-              onChange={(e) => updateField('title', e.target.value)}
-              placeholder="Sermon Title…"
-              className="w-full bg-transparent text-2xl sm:text-3xl font-bold tracking-tight outline-none placeholder:text-muted-foreground/40"
-            />
-
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted-foreground">
-              <label className="flex items-center gap-1.5 bg-surface-low px-3 py-1.5 rounded-full">
-                <User className="w-3.5 h-3.5" />
-                <input
-                  type="text"
-                  value={note.speaker}
-                  onChange={(e) => updateField('speaker', e.target.value)}
-                  placeholder="Speaker"
-                  className="bg-transparent outline-none w-28 sm:w-36 text-foreground placeholder:text-muted-foreground/60"
-                />
-              </label>
-
-              <label className="flex items-center gap-1.5 bg-surface-low px-3 py-1.5 rounded-full">
-                <Tag className="w-3.5 h-3.5" />
-                <input
-                  type="text"
-                  value={note.series}
-                  onChange={(e) => updateField('series', e.target.value)}
-                  placeholder="Series / Service"
-                  className="bg-transparent outline-none w-28 sm:w-36 text-foreground placeholder:text-muted-foreground/60"
-                />
-              </label>
-
-              <label className="flex items-center gap-1.5 bg-surface-low px-3 py-1.5 rounded-full">
-                <Calendar className="w-3.5 h-3.5" />
-                <input
-                  type="date"
-                  value={note.date}
-                  onChange={(e) => updateField('date', e.target.value)}
-                  className="bg-transparent outline-none text-foreground"
-                />
-              </label>
-            </div>
-
-            {/* Tags */}
-            <div className="flex flex-wrap items-center gap-1.5 pt-1">
-              {note.tags.map((t) => (
-                <button
-                  key={t}
-                  onClick={() =>
-                    updateField(
-                      'tags',
-                      note.tags.filter((x) => x !== t)
-                    )
-                  }
-                  className="px-2.5 py-0.5 rounded-full bg-surface-mid text-[11px] font-semibold hover:bg-destructive/15 hover:text-destructive transition-colors"
-                  title="Click to remove tag"
+              {/* Rendered Prose with Colored Inline Pills (Sample 3) OR Edit Textarea */}
+              {isEditing ? (
+                <div className="space-y-2">
+                  <textarea
+                    ref={textareaRef}
+                    value={note.body}
+                    onChange={(e) => updateField('body', e.target.value)}
+                    onSelect={handleTextSelect}
+                    onMouseUp={handleTextSelect}
+                    onKeyUp={handleTextSelect}
+                    placeholder="Write your sermon notes here… Mention scriptures like Psalms 23:4 or select any phrase to highlight it in color."
+                    style={{ fontSize: `${fontSize}px`, lineHeight: 1.75 }}
+                    className="w-full min-h-[200px] bg-transparent outline-none resize-y text-foreground/90 placeholder:text-muted-foreground/45"
+                    autoFocus
+                  />
+                  <div className="flex items-center justify-between text-[11px] text-muted-foreground pt-1 border-t border-border/40">
+                    <span>Select any phrase above to highlight it in color</span>
+                    <button
+                      onClick={() => setIsEditing(false)}
+                      className="font-bold text-foreground hover:underline"
+                    >
+                      Done
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div
+                  onDoubleClick={() => setIsEditing(true)}
+                  className="space-y-3.5 text-muted-foreground cursor-text"
+                  style={{ fontSize: `${Math.max(fontSize, 16)}px`, lineHeight: 1.75 }}
+                  title="Double-tap or click the pencil icon to edit"
                 >
-                  #{t}
+                  {note.body.trim() ? (
+                    paragraphs.map((para, pIdx) => {
+                      if (!para.trim()) return <div key={pIdx} className="h-1" />;
+                      const tokens = tokenizeParagraph(para, highlights, note.anchors, autoDetectRefs);
+                      return (
+                        <p key={pIdx} className="font-medium">
+                          {tokens.map((tok, tIdx) => {
+                            if (tok.type === 'text') return <span key={tIdx}>{tok.value}</span>;
+
+                            if (tok.type === 'scripture') {
+                              const colorMeta = tok.anchor ? HIGHLIGHT_COLORS[tok.anchor.color] : HIGHLIGHT_COLORS.blue;
+                              return (
+                                <button
+                                  key={tIdx}
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleClickScriptureText(tok.value, tok.anchor);
+                                  }}
+                                  className={cn(
+                                    'inline-flex items-center gap-1 px-2.5 py-0.5 mx-0.5 rounded-full text-[0.9em] font-bold transition-transform hover:scale-[1.03] align-baseline',
+                                    colorMeta.pillBg
+                                  )}
+                                  title={
+                                    tok.anchor
+                                      ? `Open ${tok.anchor.reference} (${tok.anchor.version})`
+                                      : `Open ${tok.value} (${note.defaultVersion})`
+                                  }
+                                >
+                                  <BookOpen className="w-3 h-3 shrink-0" />
+                                  <span>{tok.value}</span>
+                                </button>
+                              );
+                            }
+
+                            const hl = tok.highlight!;
+                            const colorMeta = HIGHLIGHT_COLORS[hl.color];
+                            return (
+                              <button
+                                key={tIdx}
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setActiveHighlight(activeHighlight?.id === hl.id ? null : hl);
+                                }}
+                                className={cn(
+                                  'inline-flex items-center gap-1 px-2.5 py-0.5 mx-0.5 rounded-full text-[0.92em] font-bold transition-transform hover:scale-[1.02] align-baseline',
+                                  colorMeta.pillBg
+                                )}
+                                title={hl.annotation || 'Tap to view or annotate'}
+                              >
+                                <span className={cn('w-2 h-2 rounded-full shrink-0', colorMeta.dot)} />
+                                <span>{tok.value}</span>
+                              </button>
+                            );
+                          })}
+                        </p>
+                      );
+                    })
+                  ) : (
+                    <button
+                      onClick={() => setIsEditing(true)}
+                      className="text-sm text-muted-foreground/70 italic hover:text-foreground"
+                    >
+                      Tap to start writing your sermon note…
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* Active Inline Phrase Annotation Card */}
+              {activeHighlight && (
+                <div
+                  className={cn(
+                    'rounded-2xl p-3.5 border-l-4 space-y-2',
+                    HIGHLIGHT_COLORS[activeHighlight.color].cardTint,
+                    HIGHLIGHT_COLORS[activeHighlight.color].border
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-extrabold truncate">
+                      &ldquo;{activeHighlight.phrase}&rdquo;
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {(Object.keys(HIGHLIGHT_COLORS) as HighlightColor[]).map((c) => (
+                        <button
+                          key={c}
+                          onClick={() => handleUpdateHighlight(activeHighlight.id, { color: c })}
+                          className={cn(
+                            'w-3.5 h-3.5 rounded-full transition-transform',
+                            HIGHLIGHT_COLORS[c].dot,
+                            activeHighlight.color === c && 'ring-1 ring-offset-1 ring-foreground scale-110'
+                          )}
+                        />
+                      ))}
+                      <button
+                        onClick={() => handleDeleteHighlight(activeHighlight.id)}
+                        className="p-1 rounded-full hover:bg-destructive/15 text-muted-foreground hover:text-destructive ml-1"
+                        title="Remove highlight"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                      <button
+                        onClick={() => setActiveHighlight(null)}
+                        className="p-1 rounded-full hover:bg-card text-muted-foreground"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                  <input
+                    type="text"
+                    value={activeHighlight.annotation || ''}
+                    onChange={(e) =>
+                      handleUpdateHighlight(activeHighlight.id, { annotation: e.target.value })
+                    }
+                    placeholder="Add a short annotation for this highlighted note…"
+                    className="w-full px-3 py-1.5 rounded-xl bg-card/85 text-xs outline-none focus:ring-2 focus:ring-primary/40"
+                  />
+                </div>
+              )}
+
+              {/* Subtle Bottom Stat Row (Sample 3 style) */}
+              <div className="pt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs font-bold text-foreground/80">
+                <button
+                  onClick={() => setShowAnchors((v) => !v)}
+                  className="inline-flex items-center gap-1.5 hover:opacity-75 transition-opacity"
+                >
+                  <BookOpen className="w-3.5 h-3.5 text-[#63aef0]" />
+                  <span>
+                    {note.anchors.length} {note.anchors.length === 1 ? 'passage' : 'passages'}
+                  </span>
                 </button>
-              ))}
-              <form onSubmit={handleAddTag} className="inline-flex items-center">
-                <input
-                  type="text"
-                  value={newTag}
-                  onChange={(e) => setNewTag(e.target.value)}
-                  placeholder="+ tag"
-                  className="w-16 focus:w-28 transition-all bg-transparent text-[11px] px-2 py-0.5 rounded-full border border-dashed border-border outline-none focus:border-primary"
-                />
-              </form>
+                <span className="inline-flex items-center gap-1.5">
+                  <Highlighter className="w-3.5 h-3.5 text-[#ee75a9]" />
+                  <span>
+                    {highlights.length} {highlights.length === 1 ? 'highlight' : 'highlights'}
+                  </span>
+                </span>
+                <span className="text-[11px] font-semibold text-muted-foreground ml-auto">
+                  {versionsUsed.join(' · ')}
+                </span>
+              </div>
             </div>
           </div>
 
-          {/* Highlighted Scripture Anchors */}
-          <section className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-                Linked Scriptures ({note.anchors.length})
-              </h3>
-              {!isBibleOpen && (
-                <button
-                  onClick={onToggleBible}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-secondary dark:text-primary hover:underline"
-                >
-                  <Plus className="w-3.5 h-3.5" /> Add from Bible
-                </button>
-              )}
-            </div>
-
-            {note.anchors.length === 0 ? (
-              <div
-                onClick={() => !isBibleOpen && onToggleBible()}
-                className="rounded-2xl bg-surface-low/80 border border-dashed border-border p-5 text-center space-y-1.5 cursor-pointer hover:bg-surface-low transition-colors"
-              >
-                <p className="text-sm font-semibold">No passages highlighted yet</p>
-                <p className="text-xs text-muted-foreground max-w-sm mx-auto">
-                  Open the Bible side-by-side and tap any verse. It will lock the exact translation and appear right here for your note.
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {note.anchors.map((anchor) => {
-                  const colorMeta = HIGHLIGHT_COLORS[anchor.color];
-                  const isFocused = activeAnchorId === anchor.id;
-
-                  return (
-                    <div
-                      key={anchor.id}
-                      ref={(el) => {
-                        anchorRefs.current[anchor.id] = el;
-                      }}
-                      className={cn(
-                        'rounded-2xl p-4 border-l-4 transition-all space-y-3',
-                        colorMeta.bg,
-                        colorMeta.border,
-                        isFocused && 'ring-2 ring-primary shadow-md'
-                      )}
-                    >
-                      {/* Clickable Reference Header — jumps Bible pane to exact passage + exact version */}
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <button
-                          onClick={() =>
-                            onJumpToScripture({
-                              bookId: anchor.bookId,
-                              chapter: anchor.chapter,
-                              verses: anchor.verses,
-                              version: anchor.version,
-                            })
-                          }
-                          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-card/90 shadow-sm text-xs font-bold hover:scale-[1.02] transition-transform"
-                          title={`Open ${anchor.reference} in ${anchor.version}`}
-                        >
-                          <BookOpen className={cn('w-3.5 h-3.5', colorMeta.text)} />
-                          <span>{anchor.reference}</span>
-                          <span className="px-1.5 py-0.5 rounded-full bg-surface-low text-[10px] font-bold">
-                            {anchor.version}
-                          </span>
-                          <ExternalLink className="w-3 h-3 opacity-50" />
-                        </button>
-
-                        <div className="flex items-center gap-1.5">
-                          {(Object.keys(HIGHLIGHT_COLORS) as HighlightColor[]).map((c) => (
-                            <button
-                              key={c}
-                              onClick={() => handleAnchorChange(anchor.id, { color: c })}
-                              className={cn(
-                                'w-3.5 h-3.5 rounded-full transition-transform',
-                                HIGHLIGHT_COLORS[c].dot,
-                                anchor.color === c ? 'ring-1 ring-offset-1 ring-foreground scale-110' : 'opacity-45 hover:opacity-100'
-                              )}
-                              title={`Highlight ${HIGHLIGHT_COLORS[c].label}`}
-                            />
-                          ))}
-                          <button
-                            onClick={() => handleRemoveAnchor(anchor.id)}
-                            className="ml-1.5 p-1 rounded-full hover:bg-destructive/15 text-muted-foreground hover:text-destructive transition-colors"
-                            title="Remove scripture link"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Recorded verse text snapshot */}
-                      {anchor.textSnapshot && (
-                        <blockquote className="font-serif italic text-sm leading-relaxed opacity-90 pl-1">
-                          &ldquo;{anchor.textSnapshot}&rdquo;
-                        </blockquote>
-                      )}
-
-                      {/* Sermon commentary written directly against this passage */}
-                      <textarea
-                        value={anchor.note}
-                        onChange={(e) => handleAnchorChange(anchor.id, { note: e.target.value })}
-                        placeholder={`Write your note for ${anchor.reference} (${anchor.version})…`}
-                        rows={Math.max(2, Math.ceil((anchor.note.length || 40) / 68))}
-                        className="w-full rounded-xl bg-card/75 focus:bg-card px-3.5 py-2.5 text-sm leading-relaxed outline-none focus:ring-2 focus:ring-primary/40 resize-none placeholder:text-muted-foreground/50 transition-colors"
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-
-          {/* Freeform Sermon Outline & Notes */}
-          <section className="space-y-3 pt-2">
-            <h3 className="text-[11px] font-bold uppercase tracking-[0.14em] text-muted-foreground">
-              Sermon Notes &amp; Outline
-            </h3>
-            <textarea
-              value={note.body}
-              onChange={(e) => updateField('body', e.target.value)}
-              placeholder="Write your main sermon outline, points, prayers, or action steps here… References like John 3:16 are automatically detected below."
-              style={{ fontSize: `${fontSize}px`, lineHeight: 1.7 }}
-              className="w-full min-h-[240px] rounded-2xl bg-card p-5 border border-border/60 outline-none focus:ring-2 focus:ring-primary/40 resize-y placeholder:text-muted-foreground/45"
-            />
-
-            {/* Auto-detected clickable scripture chips */}
-            {detectedBodyRefs.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                <span className="text-[11px] font-semibold text-muted-foreground mr-1">
-                  Detected in notes:
-                </span>
-                {detectedBodyRefs.map((ref) => (
-                  <button
-                    key={ref}
-                    onClick={() => handleOpenDetectedRef(ref)}
-                    className="scribepad-ref-pill"
-                    title={`Open ${ref} in Bible pane`}
+          {/* Linked Scripture Anchors List */}
+          {showAnchors && note.anchors.length > 0 && (
+            <div className="space-y-3">
+              {note.anchors.map((anchor) => {
+                const colorMeta = HIGHLIGHT_COLORS[anchor.color];
+                const isFocused = activeAnchorId === anchor.id;
+                return (
+                  <div
+                    key={anchor.id}
+                    ref={(el) => {
+                      anchorRefs.current[anchor.id] = el;
+                    }}
+                    className={cn(
+                      'rounded-[24px] p-4 border-l-4 transition-all space-y-2.5 shadow-sm',
+                      colorMeta.cardTint,
+                      colorMeta.border,
+                      isFocused && 'ring-2 ring-primary'
+                    )}
                   >
-                    <BookOpen className="w-3 h-3" />
-                    {ref}
-                  </button>
-                ))}
-              </div>
-            )}
-          </section>
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <button
+                        onClick={() =>
+                          onJumpToScripture({
+                            bookId: anchor.bookId,
+                            chapter: anchor.chapter,
+                            verses: anchor.verses,
+                            version: anchor.version,
+                          })
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-card shadow-sm text-xs font-bold hover:scale-[1.02] transition-transform"
+                        title={`Recall ${anchor.reference} in ${anchor.version}`}
+                      >
+                        <BookOpen className={cn('w-3.5 h-3.5', colorMeta.text)} />
+                        <span>{anchor.reference}</span>
+                        <span className="px-1.5 py-0.5 rounded-full bg-surface-low text-[10px] font-bold">
+                          {anchor.version}
+                        </span>
+                        <ExternalLink className="w-3 h-3 opacity-50" />
+                      </button>
+
+                      <div className="flex items-center gap-1">
+                        {(Object.keys(HIGHLIGHT_COLORS) as HighlightColor[]).map((c) => (
+                          <button
+                            key={c}
+                            onClick={() => handleAnchorChange(anchor.id, { color: c })}
+                            className={cn(
+                              'w-3.5 h-3.5 rounded-full transition-transform',
+                              HIGHLIGHT_COLORS[c].dot,
+                              anchor.color === c ? 'ring-1 ring-offset-1 ring-foreground scale-110' : 'opacity-45 hover:opacity-100'
+                            )}
+                          />
+                        ))}
+                        <button
+                          onClick={() => handleRemoveAnchor(anchor.id)}
+                          className="ml-1 p-1 rounded-full hover:bg-destructive/15 text-muted-foreground hover:text-destructive"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {anchor.textSnapshot && (
+                      <blockquote className="font-serif italic text-[14px] leading-relaxed opacity-90 pl-1">
+                        &ldquo;{anchor.textSnapshot}&rdquo;
+                      </blockquote>
+                    )}
+
+                    <textarea
+                      value={anchor.note}
+                      onChange={(e) => handleAnchorChange(anchor.id, { note: e.target.value })}
+                      placeholder={`Write your note for ${anchor.reference} (${anchor.version})…`}
+                      rows={Math.max(2, Math.ceil((anchor.note.length || 36) / 60))}
+                      className="w-full rounded-2xl bg-card/85 focus:bg-card px-3.5 py-2.5 text-sm leading-relaxed outline-none focus:ring-2 focus:ring-primary/40 resize-none"
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
+      </div>
+
+      {/* Minimal Floating Bottom Pill Bar (Sample 3) */}
+      <div className="shrink-0 px-5 pb-4 pt-2 flex items-center justify-between max-w-xl w-full mx-auto">
+        <div className="flex items-center gap-2">
+          <button
+            onClick={onBack}
+            className="w-11 h-11 rounded-full bg-card shadow-[0_8px_24px_rgba(40,35,31,0.08)] border border-border/50 flex items-center justify-center hover:bg-surface-low transition-colors"
+            title="Back to Home"
+          >
+            <Home className="w-4 h-4" />
+          </button>
+          <button
+            onClick={onToggleBible}
+            className={cn(
+              'h-11 px-4 rounded-full shadow-[0_8px_24px_rgba(40,35,31,0.08)] border flex items-center gap-2 text-xs font-bold transition-all',
+              isBibleOpen
+                ? 'bg-secondary text-secondary-foreground border-secondary'
+                : 'bg-card text-foreground border-border/50 hover:bg-surface-low'
+            )}
+            title={isBibleOpen ? 'Hide Bible pane' : 'Open Bible split-screen'}
+          >
+            <BookOpen className="w-4 h-4" />
+            <span>{isBibleOpen ? 'Bible Open' : 'Bible'}</span>
+          </button>
+        </div>
+
+        <button
+          onClick={() => {
+            if (!isBibleOpen) {
+              onToggleBible();
+            } else {
+              setIsEditing(true);
+            }
+          }}
+          className="w-11 h-11 rounded-full bg-card shadow-[0_8px_24px_rgba(40,35,31,0.08)] border border-border/50 flex items-center justify-center hover:scale-105 transition-transform"
+          title={isBibleOpen ? 'Edit / Highlight note' : 'Open Bible to link a verse'}
+        >
+          <Plus className="w-5 h-5" />
+        </button>
       </div>
     </div>
   );

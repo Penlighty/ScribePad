@@ -1,7 +1,11 @@
 import { AppSettings, SermonNote } from '@/types';
 
-const NOTES_KEY = 'scribepad_notes_v1';
+const NOTES_KEY = 'scribepad_notes_v2';
 const SETTINGS_KEY = 'scribepad_settings_v1';
+
+const todayISO = new Date().toISOString().slice(0, 10);
+const twoDaysAgoISO = new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10);
+const fiveDaysAgoISO = new Date(Date.now() - 5 * 86400000).toISOString().slice(0, 10);
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'light',
@@ -17,14 +21,37 @@ export const DEFAULT_SETTINGS: AppSettings = {
 const SEED_NOTES: SermonNote[] = [
   {
     id: 'sermon-1',
-    title: 'Walking Through the Valley With Peace',
+    title: 'Peace in the Valley',
     speaker: 'Pastor David Adeyemi',
     series: 'Songs of Trust',
-    date: new Date(Date.now() - 2 * 86400000).toISOString().slice(0, 10),
+    date: todayISO,
     defaultVersion: 'NIV',
     pinned: true,
-    tags: ['Sunday Service', 'Peace', 'Psalms'],
-    body: `Opening reflection:\nPeace isn't the absence of pressure—it's the presence of the Shepherd. Notice how David shifts from speaking *about* God ("He makes me lie down") to speaking *to* God ("You are with me") the moment the valley gets dark.\n\nKey takeaway for this week:\nWhen anxiety rises, pray Psalm 23:4 aloud and remember that the valley has an exit—we walk *through* it, we don't camp in it.`,
+    tags: ['Sunday', 'Peace', 'Psalms'],
+    body: `True peace has remained steady even when life feels loud. When David reads Psalms 23:1-3, notice that provision comes before direction—rest is not a reward for finishing everything.\n\nLater in Psalms 23:4 he shifts from speaking about God to speaking directly to God. When pressure hits this week, remember to pray slowly and choose stillness over panic.`,
+    highlights: [
+      {
+        id: 'hl-1',
+        phrase: 'steady',
+        color: 'orange',
+        annotation: 'Anchor word for the whole week.',
+        createdAt: new Date().toISOString(),
+      },
+      {
+        id: 'hl-2',
+        phrase: 'provision comes before direction',
+        color: 'green',
+        annotation: 'He leads us AFTER He lets us rest beside quiet waters.',
+        createdAt: new Date().toISOString(),
+      },
+      {
+        id: 'hl-3',
+        phrase: 'stillness over panic',
+        color: 'pink',
+        annotation: 'Personal action step every morning before checking phone.',
+        createdAt: new Date().toISOString(),
+      },
+    ],
     anchors: [
       {
         id: 'anchor-101',
@@ -37,8 +64,8 @@ const SEED_NOTES: SermonNote[] = [
         textSnapshot:
           'The LORD is my shepherd, I lack nothing. He makes me lie down in green pastures, he leads me beside quiet waters, he refreshes my soul.',
         color: 'green',
-        note: 'Provision comes before direction. Rest is not a reward for finishing everything—it is the posture from which God refreshes our soul.',
-        createdAt: new Date(Date.now() - 2 * 86400000).toISOString(),
+        note: 'Provision comes before direction. Rest is the posture from which God refreshes our soul.',
+        createdAt: new Date().toISOString(),
       },
       {
         id: 'anchor-102',
@@ -51,23 +78,39 @@ const SEED_NOTES: SermonNote[] = [
         textSnapshot:
           'Yea, though I walk through the valley of the shadow of death, I will fear no evil: for thou art with me; thy rod and thy staff they comfort me.',
         color: 'yellow',
-        note: 'A shadow cannot harm you, only remind you there is a light nearby. The KJV phrasing "walk through" highlights movement, not permanence.',
-        createdAt: new Date(Date.now() - 2 * 86400000).toISOString(),
+        note: 'A shadow cannot harm you, only remind you there is a light nearby. KJV says "walk through"—movement, not permanence.',
+        createdAt: new Date().toISOString(),
       },
     ],
-    createdAt: new Date(Date.now() - 2 * 86400000).toISOString(),
-    updatedAt: new Date(Date.now() - 86400000).toISOString(),
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
   },
   {
     id: 'sermon-2',
     title: 'All Things Working Together',
     speaker: 'Minister Sarah Okafor',
     series: 'Unshakeable Hope',
-    date: new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10),
+    date: twoDaysAgoISO,
     defaultVersion: 'ESV',
     pinned: false,
-    tags: ['Bible Study', 'Romans', 'Faith'],
-    body: `Paul is not claiming every single event is good in isolation. He says God *weaves* all things together for good for those who love Him.\n\nApplication:\nKeep a journal of moments that didn't make sense six months ago but now look like turning points.`,
+    tags: ['Romans', 'Hope'],
+    body: `Paul is not claiming every single event is good in isolation. In Romans 8:28 we learn that God weaves every season into a purposeful whole.\n\nHold on to Romans 8:31 whenever doubt creeps in—the verdict precedes the battle, and opposition loses its final say.`,
+    highlights: [
+      {
+        id: 'hl-4',
+        phrase: 'purposeful whole',
+        color: 'blue',
+        annotation: 'Cross-reference Genesis 50:20.',
+        createdAt: new Date(Date.now() - 2 * 86400000).toISOString(),
+      },
+      {
+        id: 'hl-5',
+        phrase: 'verdict precedes the battle',
+        color: 'purple',
+        annotation: 'Key quote from Minister Sarah.',
+        createdAt: new Date(Date.now() - 2 * 86400000).toISOString(),
+      },
+    ],
     anchors: [
       {
         id: 'anchor-201',
@@ -80,8 +123,8 @@ const SEED_NOTES: SermonNote[] = [
         textSnapshot:
           'And we know that for those who love God all things work together for good, for those who are called according to his purpose.',
         color: 'blue',
-        note: 'Recorded in ESV because "work together for good" captures the harmony of providence so clearly. Cross-reference with Genesis 50:20.',
-        createdAt: new Date(Date.now() - 7 * 86400000).toISOString(),
+        note: 'Recorded in ESV because "work together for good" captures the harmony of providence so clearly.',
+        createdAt: new Date(Date.now() - 2 * 86400000).toISOString(),
       },
       {
         id: 'anchor-202',
@@ -94,11 +137,49 @@ const SEED_NOTES: SermonNote[] = [
         textSnapshot:
           'What shall we say about such wonderful things as these? If God is for us, who can ever be against us?',
         color: 'purple',
-        note: 'The verdict precedes the battle. When God is for you, opposition loses its final say.',
-        createdAt: new Date(Date.now() - 7 * 86400000).toISOString(),
+        note: 'When God is for you, opposition loses its final say.',
+        createdAt: new Date(Date.now() - 2 * 86400000).toISOString(),
       },
     ],
-    createdAt: new Date(Date.now() - 7 * 86400000).toISOString(),
+    createdAt: new Date(Date.now() - 2 * 86400000).toISOString(),
+    updatedAt: new Date(Date.now() - 2 * 86400000).toISOString(),
+  },
+  {
+    id: 'sermon-3',
+    title: 'Rooted in Quiet Faith',
+    speaker: 'Pastor Samuel Bello',
+    series: 'Foundations',
+    date: fiveDaysAgoISO,
+    defaultVersion: 'NLT',
+    pinned: false,
+    tags: ['Faith', 'Devotional'],
+    body: `Read John 15:5 slowly today. Fruitfulness is a natural overflow of staying connected, not frantic striving.\n\nMake space for unhurried prayer every evening this week.`,
+    highlights: [
+      {
+        id: 'hl-6',
+        phrase: 'natural overflow',
+        color: 'green',
+        annotation: 'Branches never strain to produce fruit.',
+        createdAt: new Date(Date.now() - 5 * 86400000).toISOString(),
+      },
+    ],
+    anchors: [
+      {
+        id: 'anchor-301',
+        reference: 'John 15:5',
+        bookId: 43,
+        bookName: 'John',
+        chapter: 15,
+        verses: [5],
+        version: 'NLT',
+        textSnapshot:
+          'Yes, I am the vine; you are the branches. Those who remain in me, and I in them, will produce much fruit. For apart from me you can do nothing.',
+        color: 'yellow',
+        note: 'Abiding comes before producing.',
+        createdAt: new Date(Date.now() - 5 * 86400000).toISOString(),
+      },
+    ],
+    createdAt: new Date(Date.now() - 5 * 86400000).toISOString(),
     updatedAt: new Date(Date.now() - 5 * 86400000).toISOString(),
   },
 ];
@@ -153,6 +234,7 @@ export function createNewNote(defaultVersion: string = 'NIV'): SermonNote {
     date: now.slice(0, 10),
     body: '',
     anchors: [],
+    highlights: [],
     pinned: false,
     tags: [],
     defaultVersion,
@@ -162,9 +244,10 @@ export function createNewNote(defaultVersion: string = 'NIV'): SermonNote {
 }
 
 export function exportNotesAsJSON(notes: SermonNote[]): void {
-  const blob = new Blob([JSON.stringify({ app: 'ScribePad', version: 1, exportedAt: new Date().toISOString(), notes }, null, 2)], {
-    type: 'application/json',
-  });
+  const blob = new Blob(
+    [JSON.stringify({ app: 'ScribePad', version: 2, exportedAt: new Date().toISOString(), notes }, null, 2)],
+    { type: 'application/json' }
+  );
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

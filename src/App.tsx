@@ -316,9 +316,9 @@ export function App() {
         </div>
       )}
 
-      {/* Draggable Floating Quick-Note Bubble (enabled in Settings) */}
+      {/* Draggable Floating Quick-Note Bubble (visible while studying a note, enabled in Settings) */}
       <FloatingBubble
-        enabled={settings.floatingBubbleEnabled}
+        enabled={settings.floatingBubbleEnabled && !!activeNote}
         onTap={() => setShowQuickNote(true)}
       />
 

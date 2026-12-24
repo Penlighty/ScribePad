@@ -121,7 +121,7 @@ export function SettingsModal({
           <div className="rounded-2xl bg-surface-low p-4 space-y-2.5">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl btn-lime-gradient flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-2xl btn-honey flex items-center justify-center shrink-0">
                   <PenLine className="w-5 h-5" />
                 </div>
                 <div>

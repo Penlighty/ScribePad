@@ -64,7 +64,7 @@ export function FloatingBubble({ enabled, onTap }: FloatingBubbleProps) {
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       style={{ right: `${pos.right}px`, bottom: `${pos.bottom}px`, touchAction: 'none' }}
-      className="fixed z-40 w-14 h-14 rounded-full btn-lime-gradient shadow-[0_12px_32px_rgba(25,28,28,0.28)] flex items-center justify-center cursor-grab active:cursor-grabbing hover:scale-105 transition-transform border-2 border-card"
+      className="fixed z-40 w-14 h-14 rounded-full btn-honey shadow-[0_12px_32px_rgba(25,28,28,0.28)] flex items-center justify-center cursor-grab active:cursor-grabbing hover:scale-105 transition-transform border-2 border-card"
       title="ScribePad Quick Note (drag to move, tap to jot)"
       aria-label="Quick Scripture Note"
     >
@@ -181,7 +181,7 @@ export function QuickNoteOverlay({
       <div className="w-full max-w-md rounded-3xl bg-card border border-border shadow-2xl overflow-hidden">
         <div className="px-5 py-4 border-b border-border/60 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-xl btn-lime-gradient flex items-center justify-center">
+            <div className="w-8 h-8 rounded-xl btn-honey flex items-center justify-center">
               <PenLine className="w-4 h-4" />
             </div>
             <div>
@@ -287,7 +287,7 @@ export function QuickNoteOverlay({
           </button>
           <button
             onClick={handleSave}
-            className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full btn-lime-gradient text-xs font-bold shadow-sm"
+            className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full btn-honey text-xs font-bold shadow-sm"
           >
             <BookOpen className="w-3.5 h-3.5" />
             Save Note
