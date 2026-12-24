@@ -91,4 +91,26 @@ public class ScribePadNativePlugin extends Plugin {
         } catch (Exception ignored) {}
         call.resolve();
     }
+
+    @PluginMethod
+    public void getNativeStatus(PluginCall call) {
+        Context ctx = getContext();
+        boolean overlayGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(ctx);
+        SharedPreferences prefs = ctx.getSharedPreferences("scribepad_prefs", Context.MODE_PRIVATE);
+        boolean bubbleEnabled = prefs.getBoolean("bubble_enabled", false);
+
+        boolean widgetActive = false;
+        try {
+            AppWidgetManager manager = AppWidgetManager.getInstance(ctx);
+            ComponentName provider = new ComponentName(ctx, ScribePadWidgetProvider.class);
+            int[] ids = manager.getAppWidgetIds(provider);
+            widgetActive = ids != null && ids.length > 0;
+        } catch (Exception ignored) {}
+
+        JSObject ret = new JSObject();
+        ret.put("overlayGranted", overlayGranted);
+        ret.put("bubbleEnabled", bubbleEnabled);
+        ret.put("widgetActive", widgetActive);
+        call.resolve(ret);
+    }
 }

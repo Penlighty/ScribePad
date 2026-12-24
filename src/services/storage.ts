@@ -20,7 +20,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   noteLineHeight: 1.7,
   noteFont: 'sans',
   defaultVersion: 'NKJV',
-  floatingBubbleEnabled: true,
+  floatingBubbleEnabled: false,
   floatingBubblePosition: { x: 24, y: 120 },
   autoDetectRefs: true,
   splitRatio: 0.48,

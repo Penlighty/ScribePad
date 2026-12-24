@@ -25,6 +25,7 @@ import {
   sendTestNotification,
 } from '@/services/notifications';
 import {
+  getNativeDeviceStatus,
   promptAddHomeScreenWidget,
   requestDrawOverPermission,
   stopDrawOverBubble,
@@ -59,11 +60,42 @@ export function SettingsPage({
   const [storageMsg, setStorageMsg] = useState<string>('');
   const [notifMsg, setNotifMsg] = useState<string>('');
   const [extrasMsg, setExtrasMsg] = useState<string>('');
+  const [widgetActive, setWidgetActive] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('scribepad_widget_activated') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [storageInfo, setStorageInfo] = useState(() => getDeviceStorageInfo());
 
   useEffect(() => {
     setNameDraft(settings.userName || '');
   }, [settings.userName]);
+
+  useEffect(() => {
+    const syncNative = async () => {
+      const status = await getNativeDeviceStatus();
+      if (!status) return;
+      setWidgetActive(status.widgetActive);
+      try {
+        localStorage.setItem('scribepad_widget_activated', status.widgetActive ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      if (settings.floatingBubbleEnabled && !status.overlayGranted) {
+        onUpdate({ floatingBubbleEnabled: false });
+      }
+    };
+    syncNative();
+    window.addEventListener('focus', syncNative);
+    document.addEventListener('visibilitychange', syncNative);
+    return () => {
+      window.removeEventListener('focus', syncNative);
+      document.removeEventListener('visibilitychange', syncNative);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const hasUnsavedName = nameDraft.trim() !== (settings.userName || '').trim();
 
@@ -395,18 +427,40 @@ export function SettingsPage({
                 <LayoutGrid className="w-4 h-4 text-muted-foreground shrink-0" />
                 <div className="min-w-0">
                   <p className="text-sm font-semibold truncate">Home Screen Widget</p>
-                  <p className="text-xs text-muted-foreground">One-tap Quick Note from launcher</p>
+                  <p className="text-xs text-muted-foreground">Slides: Read Bible · Take Notes · Daily Thoughts</p>
                 </div>
               </div>
-              <button
-                onClick={async () => {
-                  const res = await promptAddHomeScreenWidget();
-                  setExtrasMsg(res.message);
-                }}
-                className="px-3 py-1.5 rounded-full bg-surface-low hover:bg-surface-mid text-[11px] font-bold shrink-0 transition-colors"
-              >
-                Activate
-              </button>
+              {widgetActive ? (
+                <button
+                  onClick={async () => {
+                    const res = await promptAddHomeScreenWidget();
+                    setExtrasMsg(res.message);
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 text-[11px] font-bold shrink-0 transition-colors"
+                  title="Widget is active on your home screen. Tap to add another."
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  Activated
+                </button>
+              ) : (
+                <button
+                  onClick={async () => {
+                    const res = await promptAddHomeScreenWidget();
+                    setExtrasMsg(res.message);
+                    if (res.pinned) {
+                      setWidgetActive(true);
+                      try {
+                        localStorage.setItem('scribepad_widget_activated', '1');
+                      } catch {
+                        // ignore
+                      }
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-full bg-surface-low hover:bg-surface-mid text-[11px] font-bold shrink-0 transition-colors"
+                >
+                  Activate
+                </button>
+              )}
             </div>
 
             {extrasMsg && (

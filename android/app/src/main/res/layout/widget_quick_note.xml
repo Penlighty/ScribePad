@@ -3,27 +3,107 @@
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#3F3328"
+    android:background="@drawable/widget_bg"
     android:orientation="vertical"
-    android:padding="16dp"
+    android:padding="14dp"
     android:gravity="center_vertical">
 
-    <TextView
-        android:layout_width="wrap_content"
+    <!-- Top Header: Brand + Slide Arrows -->
+    <LinearLayout
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="SCRIBEPAD"
-        android:textColor="#FBC341"
-        android:textSize="10sp"
-        android:textStyle="bold"
-        android:letterSpacing="0.14" />
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
 
-    <TextView
-        android:layout_width="wrap_content"
+        <TextView
+            android:id="@+id/widget_kicker"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="SCRIBEPAD"
+            android:textColor="#FBC341"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            android:letterSpacing="0.14" />
+
+        <TextView
+            android:id="@+id/widget_prev_btn"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:background="@drawable/widget_arrow_bg"
+            android:gravity="center"
+            android:text="‹"
+            android:textColor="#FAF8F4"
+            android:textSize="14sp"
+            android:textStyle="bold"
+            android:layout_marginEnd="6dp" />
+
+        <TextView
+            android:id="@+id/widget_next_btn"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:background="@drawable/widget_arrow_bg"
+            android:gravity="center"
+            android:text="›"
+            android:textColor="#FAF8F4"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Slide Content -->
+    <LinearLayout
+        android:id="@+id/widget_content"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:gravity="center_vertical"
+        android:paddingTop="4dp"
+        android:paddingBottom="4dp">
+
+        <TextView
+            android:id="@+id/widget_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Read Bible"
+            android:textColor="#FAF8F4"
+            android:textSize="16sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_subtitle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:text="Jump right back into scripture"
+            android:textColor="#D7CCC0"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <!-- Bottom Slide Dots + Action Pill -->
+    <LinearLayout
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
-        android:text="Tap to capture a quick note"
-        android:textColor="#FAF8F4"
-        android:textSize="14sp"
-        android:textStyle="bold" />
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <TextView
+            android:id="@+id/widget_dots"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="●  ○  ○"
+            android:textColor="#FBC341"
+            android:textSize="10sp" />
+
+        <TextView
+            android:id="@+id/widget_cta"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Open →"
+            android:textColor="#FBC341"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+    </LinearLayout>
 
 </LinearLayout>

@@ -25,6 +25,8 @@ import {
 } from 'lucide-react';
 import { HIGHLIGHT_COLORS, HighlightColor, NoteFont, PRESET_TAGS, ScriptureAnchor, SermonNote } from '@/types';
 import { sanitizeNoteHTML } from '@/lib/sanitize';
+import { SCRIPTURE_REGEX, parseScriptureReference } from '@/lib/scripture-utils';
+import { findBookByName } from '@/services/bible';
 import { cn, formatRelativeDate } from '@/lib/utils';
 import { BibleIcon } from '@/components/icons/ScribeIcons';
 
@@ -143,10 +145,90 @@ function seedRichContent(note: SermonNote): string {
   return sanitizeNoteHTML(parts.join(''));
 }
 
+/**
+ * Converts plain-text scripture references (e.g. "John 3:16", "Rom 8:28-30")
+ * inside a contentEditable root into clickable .sp-inline-ref links without
+ * touching existing links or scripture quote blocks.
+ */
+function autoLinkScriptureInElement(root: HTMLElement, defaultVersion: string): boolean {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      const parent = node.parentElement;
+      if (!parent) return NodeFilter.FILTER_REJECT;
+      if (parent.closest('.sp-inline-ref, .sp-scripture-block')) {
+        return NodeFilter.FILTER_REJECT;
+      }
+      if (!node.nodeValue || !/\d+:\d+/.test(node.nodeValue)) {
+        return NodeFilter.FILTER_SKIP;
+      }
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  });
+
+  const textNodes: Text[] = [];
+  let cur = walker.nextNode();
+  while (cur) {
+    textNodes.push(cur as Text);
+    cur = walker.nextNode();
+  }
+
+  let changed = false;
+  for (const textNode of textNodes) {
+    const text = textNode.nodeValue || '';
+    const regex = new RegExp(SCRIPTURE_REGEX.source, 'gi');
+    const frag = document.createDocumentFragment();
+    let lastIndex = 0;
+    let nodeChanged = false;
+    let m: RegExpExecArray | null;
+
+    while ((m = regex.exec(text)) !== null) {
+      const rawRef = m[0].trim();
+      const parsed = parseScriptureReference(rawRef);
+      const book = parsed ? findBookByName(parsed.bookName) : undefined;
+      if (!parsed || !book) continue;
+
+      if (m.index > lastIndex) {
+        frag.appendChild(document.createTextNode(text.slice(lastIndex, m.index)));
+      }
+
+      const verses: number[] = [];
+      for (let v = parsed.startVerse; v <= Math.min(parsed.endVerse, parsed.startVerse + 30); v++) {
+        verses.push(v);
+      }
+
+      const span = document.createElement('span');
+      span.className = 'sp-inline-ref';
+      span.contentEditable = 'false';
+      span.style.textDecorationColor = '#e0a82e';
+      span.setAttribute('data-book-id', String(book.id));
+      span.setAttribute('data-chapter', String(parsed.chapter));
+      span.setAttribute('data-verses', verses.join(','));
+      span.setAttribute('data-version', defaultVersion);
+      span.setAttribute('data-ref', rawRef);
+      span.textContent = rawRef;
+      frag.appendChild(span);
+
+      lastIndex = m.index + m[0].length;
+      nodeChanged = true;
+    }
+
+    if (nodeChanged) {
+      if (lastIndex < text.length) {
+        frag.appendChild(document.createTextNode(text.slice(lastIndex)));
+      }
+      textNode.parentNode?.replaceChild(frag, textNode);
+      changed = true;
+    }
+  }
+
+  return changed;
+}
+
 export function NoteEditorPane({
   note,
   isBibleOpen,
   activeAnchorId,
+  autoDetectRefs,
   fontSize,
   noteLineHeight = 1.7,
   noteFont = 'sans',
@@ -249,8 +331,11 @@ export function NoteEditorPane({
 
     if (isNewNote || isExternalAppend) {
       el.innerHTML = incomingHTML;
+      if (autoDetectRefs) {
+        autoLinkScriptureInElement(el, note.defaultVersion);
+      }
       lastNoteIdRef.current = note.id;
-      lastRichLenRef.current = (note.richContent ?? incomingHTML).length;
+      lastRichLenRef.current = (note.richContent ?? el.innerHTML).length;
       if (isNewNote) savedRangeRef.current = null;
     }
   }, [note.id, note.richContent, pendingInsert]);
@@ -679,10 +764,69 @@ export function NoteEditorPane({
               saveSelection();
               emitEditorContent();
             }}
-            onKeyUp={saveSelection}
+            onPaste={(e) => {
+              if (!autoDetectRefs) return;
+              const text = e.clipboardData?.getData('text/plain');
+              if (!text || !/\d+:\d+/.test(text)) return;
+              e.preventDefault();
+              document.execCommand('insertText', false, text);
+              const el = editorRef.current;
+              if (el && autoLinkScriptureInElement(el, note.defaultVersion)) {
+                emitEditorContent();
+              } else {
+                emitEditorContent();
+              }
+              saveSelection();
+            }}
+            onKeyUp={(e) => {
+              if (
+                autoDetectRefs &&
+                (e.key === ' ' ||
+                  e.key === 'Enter' ||
+                  e.key === '.' ||
+                  e.key === ',' ||
+                  e.key === ';' ||
+                  e.key === ')')
+              ) {
+                const el = editorRef.current;
+                if (el) {
+                  // Preserve caret position using a temporary marker before replacing text nodes
+                  const sel = window.getSelection();
+                  if (sel && sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).startContainer)) {
+                    const markerId = `sp-caret-${Date.now()}`;
+                    const marker = document.createElement('span');
+                    marker.id = markerId;
+                    marker.textContent = '\u200B';
+                    const range = sel.getRangeAt(0).cloneRange();
+                    range.collapse(true);
+                    range.insertNode(marker);
+
+                    const didLink = autoLinkScriptureInElement(el, note.defaultVersion);
+                    const placed = el.querySelector(`#${markerId}`);
+                    if (placed) {
+                      const nextRange = document.createRange();
+                      nextRange.setStartAfter(placed);
+                      nextRange.collapse(true);
+                      sel.removeAllRanges();
+                      sel.addRange(nextRange);
+                      placed.remove();
+                    }
+                    if (didLink) emitEditorContent();
+                  }
+                }
+              }
+              saveSelection();
+            }}
             onMouseUp={saveSelection}
             onTouchEnd={saveSelection}
-            onBlur={saveSelection}
+            onBlur={() => {
+              if (autoDetectRefs && editorRef.current) {
+                if (autoLinkScriptureInElement(editorRef.current, note.defaultVersion)) {
+                  emitEditorContent();
+                }
+              }
+              saveSelection();
+            }}
             onClick={handleEditorClick}
             data-placeholder="Start writing your notes… Select text to format or highlight, or tap the Bible icon below to quote or annotate scripture."
             className={cn(

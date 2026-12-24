@@ -65,18 +65,24 @@ public class FloatingBubbleService extends Service {
             Notification notification = new Notification.Builder(this, CHANNEL_ID)
                 .setContentTitle("ScribePad Quick Note active")
                 .setContentText("Tap the floating icon anytime to capture a note.")
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(android.R.drawable.ic_menu_edit)
                 .setOngoing(true)
                 .build();
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                startForeground(
-                    NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-                );
-            } else {
-                startForeground(NOTIFICATION_ID, notification);
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                    );
+                } else {
+                    startForeground(NOTIFICATION_ID, notification);
+                }
+            } catch (Exception ignored) {
+                try {
+                    startForeground(NOTIFICATION_ID, notification);
+                } catch (Exception ignored2) {}
             }
         }
     }

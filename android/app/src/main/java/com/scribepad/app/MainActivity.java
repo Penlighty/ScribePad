@@ -62,6 +62,31 @@ public class MainActivity extends BridgeActivity {
                 }
             }
         });
+        // Forward initial launch deep link if opened from widget/bubble
+        handleDeepLink(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleDeepLink(intent);
+    }
+
+    private void handleDeepLink(Intent intent) {
+        if (intent == null || intent.getData() == null) return;
+        String action = intent.getData().getQueryParameter("action");
+        if (action == null || action.isEmpty()) return;
+        final String safeAction = action.replaceAll("[^a-zA-Z0-9_-]", "");
+        if (bridge != null && bridge.getWebView() != null) {
+            bridge.getWebView().postDelayed(() ->
+                bridge.getWebView().evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('scribepad-deeplink', { detail: '" + safeAction + "' }));",
+                    null
+                ),
+                120
+            );
+        }
     }
 
     @Override

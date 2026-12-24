@@ -54,13 +54,40 @@ export async function stopDrawOverBubble(): Promise<void> {
   }
 }
 
-export async function promptAddHomeScreenWidget(): Promise<{ ok: boolean; message: string }> {
+export interface NativeDeviceStatus {
+  overlayGranted: boolean;
+  bubbleEnabled: boolean;
+  widgetActive: boolean;
+}
+
+export async function getNativeDeviceStatus(): Promise<NativeDeviceStatus | null> {
+  try {
+    const bridge = (window as any)?.Capacitor?.Plugins?.ScribePadNative;
+    if (bridge?.getNativeStatus) {
+      const res = await bridge.getNativeStatus();
+      return {
+        overlayGranted: Boolean(res?.overlayGranted),
+        bubbleEnabled: Boolean(res?.bubbleEnabled),
+        widgetActive: Boolean(res?.widgetActive),
+      };
+    }
+  } catch {
+    // ignore on web
+  }
+  return null;
+}
+
+export async function promptAddHomeScreenWidget(): Promise<{ ok: boolean; message: string; pinned?: boolean }> {
   try {
     const bridge = (window as any)?.Capacitor?.Plugins?.ScribePadNative;
     if (bridge?.requestPinWidget) {
       const res = await bridge.requestPinWidget();
       if (res?.pinned) {
-        return { ok: true, message: 'Widget prompt opened! Confirm to place it on your home screen.' };
+        return {
+          ok: true,
+          pinned: true,
+          message: 'Widget prompt opened! Confirm to place the 3-slide ScribePad widget on your home screen.',
+        };
       }
     }
   } catch {
@@ -70,11 +97,13 @@ export async function promptAddHomeScreenWidget(): Promise<{ ok: boolean; messag
   if (isNativeAndroid()) {
     return {
       ok: true,
-      message: 'Long-press your home screen → Widgets → ScribePad to add the Quick Note widget.',
+      pinned: false,
+      message: 'Long-press your home screen → Widgets → ScribePad to add the Read Bible / Notes / Daily Thoughts widget.',
     };
   }
   return {
     ok: true,
-    message: 'On mobile, add ScribePad to your Home Screen or install the APK for the Quick Note widget.',
+    pinned: false,
+    message: 'On mobile, add ScribePad to your Home Screen or install the APK for the 3-slide widget.',
   };
 }

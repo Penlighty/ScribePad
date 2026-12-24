@@ -38,6 +38,8 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.scribepad.app.WIDGET_NEXT_SLIDE" />
+                <action android:name="com.scribepad.app.WIDGET_PREV_SLIDE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"

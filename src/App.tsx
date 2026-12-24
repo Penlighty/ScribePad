@@ -124,18 +124,63 @@ export function App() {
     saveSettings(settings);
   }, [settings]);
 
-  // Handle widget / floating bubble deep links on launch (e.g. ?action=quick)
+  // Handle widget / floating bubble deep links on launch & when resuming from background
   useEffect(() => {
+    const applyAction = (action: string | null) => {
+      if (!action) return;
+      if (action === 'quick') {
+        setShowQuickNote(true);
+      } else if (action === 'new') {
+        handleCreateNote();
+      } else if (action === 'bible') {
+        setShowQuickNote(false);
+        setShowSettings(false);
+        setShowReaderSettings(false);
+        setShowNoteSettings(false);
+        setShowVersionsPage(false);
+        setShowNotesPage(false);
+        setSearchResultsQuery(null);
+        setBibleOnlyMode(true);
+        setActiveNoteId(null);
+        setPrimaryTab('bible');
+      } else if (action === 'notes') {
+        setShowQuickNote(false);
+        setShowSettings(false);
+        setShowReaderSettings(false);
+        setShowNoteSettings(false);
+        setShowVersionsPage(false);
+        setSearchResultsQuery(null);
+        setBibleOnlyMode(false);
+        setActiveNoteId(null);
+        setShowNotesPage(true);
+      } else if (action === 'daily') {
+        setShowQuickNote(false);
+        setShowSettings(false);
+        setShowReaderSettings(false);
+        setShowNoteSettings(false);
+        setShowVersionsPage(false);
+        setSearchResultsQuery(null);
+        setBibleOnlyMode(false);
+        setShowNotesPage(false);
+        setActiveNoteId(null);
+      }
+    };
+
     const params = new URLSearchParams(window.location.search);
     const action = params.get('action');
     const noteId = params.get('noteId');
-    if (action === 'quick') {
-      setShowQuickNote(true);
-    } else if (action === 'new') {
-      handleCreateNote();
+    if (action) {
+      applyAction(action);
     } else if (noteId && notes.some((n) => n.id === noteId)) {
       setActiveNoteId(noteId);
     }
+
+    const onDeepLink = (ev: Event) => {
+      const detail = (ev as CustomEvent<string>).detail;
+      applyAction(detail);
+    };
+    window.addEventListener('scribepad-deeplink', onDeepLink);
+    return () => window.removeEventListener('scribepad-deeplink', onDeepLink);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
