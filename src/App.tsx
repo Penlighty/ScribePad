@@ -1101,16 +1101,32 @@ export function App() {
                 </div>
               </>
             ) : !companionOpen ? (
-              /* Smooth Horizontal Sliding Track between Note and Bible */
-              <div className="relative flex-1 w-full h-full overflow-hidden">
+              /* Smooth Horizontal Sliding Track between Note and Bible (overflow-x-clip prevents browser scrollIntoView from shifting the track!) */
+              <div className="relative flex-1 w-full h-full overflow-x-clip overflow-y-hidden">
                 <div
-                  className="flex w-[200%] h-full transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                  className="flex w-[200%] h-full transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform"
                   style={{
                     transform: primaryTab === 'note' ? 'translateX(0%)' : 'translateX(-50%)',
                   }}
                 >
-                  <div className="w-1/2 h-full overflow-hidden shrink-0">{renderNotePane()}</div>
-                  <div className="w-1/2 h-full overflow-hidden shrink-0">{renderBiblePane()}</div>
+                  <div
+                    className={cn(
+                      'w-1/2 h-full overflow-hidden shrink-0',
+                      primaryTab !== 'note' && 'pointer-events-none'
+                    )}
+                    aria-hidden={primaryTab !== 'note'}
+                  >
+                    {renderNotePane()}
+                  </div>
+                  <div
+                    className={cn(
+                      'w-1/2 h-full overflow-hidden shrink-0',
+                      primaryTab !== 'bible' && 'pointer-events-none'
+                    )}
+                    aria-hidden={primaryTab !== 'bible'}
+                  >
+                    {renderBiblePane()}
+                  </div>
                 </div>
               </div>
             ) : (

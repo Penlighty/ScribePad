@@ -330,8 +330,11 @@ export function BiblePane({
     requestAnimationFrame(() => {
       requestAnimationFrame(() => {
         const el = verseRefs.current[first];
-        if (el) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        const container = scrollContainerRef.current;
+        if (el && container) {
+          const targetTop =
+            el.offsetTop - container.clientHeight / 2 + el.clientHeight / 2;
+          container.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
         }
       });
     });
