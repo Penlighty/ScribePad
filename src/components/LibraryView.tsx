@@ -33,6 +33,7 @@ import {
   NoteIcon,
   SettingsIcon,
 } from '@/components/icons/ScribeIcons';
+import { DailyThoughtCarousel } from '@/components/DailyThoughtCarousel';
 
 interface LibraryViewProps {
   notes: SermonNote[];
@@ -108,9 +109,8 @@ export function LibraryView({
 
   const calendarDays = useMemo(() => getScrollableDays(), []);
   const todayISO = useMemo(() => getTodayISO(), []);
-  const activeThoughtDate = selectedDay || todayISO;
 
-  // Live Scribera Daily Thoughts state (hydrated synchronously from cache to prevent flicker)
+  // Live Scribera Daily Thoughts state — always locked to today only
   const [thought, setThought] = useState<DailyThoughtResult | null>(() =>
     getCachedDailyThought(todayISO)
   );
@@ -118,6 +118,7 @@ export function LibraryView({
     !getCachedDailyThought(todayISO)
   );
   const [slideIndex, setSlideIndex] = useState(0);
+  const [carouselOpen, setCarouselOpen] = useState(false);
   const thoughtRef = useRef<DailyThoughtResult | null>(thought);
   thoughtRef.current = thought;
 
@@ -128,11 +129,11 @@ export function LibraryView({
     });
   }, []);
 
-  // Stale-while-revalidate sync: keeps current card visible with zero spinner flash on day switch
+  // Stale-while-revalidate sync for TODAY only (never changes when clicking calendar dates)
   useEffect(() => {
     let cancelled = false;
-    const cached = getCachedDailyThought(activeThoughtDate);
-    if (cached && cached.date !== thoughtRef.current?.date) {
+    const cached = getCachedDailyThought(todayISO);
+    if (cached && !thoughtRef.current) {
       setThought(cached);
       setThoughtLoading(false);
       setSlideIndex(0);
@@ -140,7 +141,7 @@ export function LibraryView({
       setThoughtLoading(true);
     }
 
-    syncScriberaDailyThought(activeThoughtDate, thoughtRef.current)
+    syncScriberaDailyThought(todayISO, thoughtRef.current)
       .then(({ result, changed }) => {
         if (cancelled) return;
         if (result && changed) {
@@ -157,7 +158,7 @@ export function LibraryView({
     return () => {
       cancelled = true;
     };
-  }, [activeThoughtDate]);
+  }, [todayISO]);
 
   const formattedHeaderDate = useMemo(() => {
     const base = selectedDay ? new Date(`${selectedDay}T12:00:00`) : new Date();
@@ -333,7 +334,16 @@ export function LibraryView({
             </div>
           ) : activeSlide ? (
             <div
-              className="rounded-[26px] p-5 text-white shadow-[0_12px_30px_rgba(40,35,31,0.14)] relative overflow-hidden transition-all duration-300"
+              role="button"
+              tabIndex={0}
+              onClick={() => setCarouselOpen(true)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setCarouselOpen(true);
+                }
+              }}
+              className="rounded-[26px] p-5 text-white shadow-[0_12px_30px_rgba(40,35,31,0.14)] relative overflow-hidden transition-all duration-300 cursor-pointer hover:scale-[1.01] active:scale-[0.99]"
               style={{ background: activeSlide.bgGradient }}
             >
               <div className="flex items-center justify-between gap-2 mb-2.5">
@@ -344,14 +354,20 @@ export function LibraryView({
                 {slides.length > 1 && (
                   <div className="flex items-center gap-1">
                     <button
-                      onClick={() => setSlideIndex((i) => (i - 1 + slides.length) % slides.length)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSlideIndex((i) => (i - 1 + slides.length) % slides.length);
+                      }}
                       className="w-6 h-6 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center transition-colors"
                       aria-label="Previous thought"
                     >
                       <ChevronLeft className="w-3.5 h-3.5" />
                     </button>
                     <button
-                      onClick={() => setSlideIndex((i) => (i + 1) % slides.length)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSlideIndex((i) => (i + 1) % slides.length);
+                      }}
                       className="w-6 h-6 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center transition-colors"
                       aria-label="Next thought"
                     >
@@ -375,7 +391,10 @@ export function LibraryView({
                   {slides.map((s, idx) => (
                     <button
                       key={s.id}
-                      onClick={() => setSlideIndex(idx)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSlideIndex(idx);
+                      }}
                       className={cn(
                         'h-1.5 rounded-full transition-all',
                         idx === slideIndex ? 'w-5 bg-white' : 'w-1.5 bg-white/45 hover:bg-white/70'
@@ -386,7 +405,10 @@ export function LibraryView({
                 </div>
 
                 <button
-                  onClick={() => onCreateNoteFromThought(activeSlide, thought?.date || activeThoughtDate)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onCreateNoteFromThought(activeSlide, thought?.date || todayISO);
+                  }}
                   className="px-3.5 py-1.5 rounded-full bg-white/20 hover:bg-white/30 backdrop-blur-sm text-[11px] font-bold transition-colors"
                 >
                   Write note →
@@ -599,6 +621,15 @@ export function LibraryView({
           </button>
         </div>
       </nav>
+
+      <DailyThoughtCarousel
+        open={carouselOpen}
+        slides={slides}
+        initialIndex={slideIndex}
+        date={thought?.date || todayISO}
+        onClose={() => setCarouselOpen(false)}
+        onWriteNote={onCreateNoteFromThought}
+      />
     </div>
   );
 }

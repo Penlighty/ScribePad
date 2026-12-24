@@ -475,7 +475,7 @@ export function BiblePane({
             )}
             title="Jump to Book, Chapter, or Verse"
           >
-            <BibleIcon className="w-3.5 h-3.5 shrink-0" />
+            <BibleIcon className="w-[18px] h-[18px] shrink-0" />
             <span className="truncate">
               {currentBook.name} {chapter}
             </span>
@@ -503,12 +503,12 @@ export function BiblePane({
               setShowPrefs(false);
             }}
             className={cn(
-              'p-1.5 rounded-full transition-colors',
+              'p-2 rounded-full transition-colors',
               showSearch ? 'bg-primary text-primary-foreground' : 'hover:bg-surface-mid text-muted-foreground'
             )}
             title="Search keyword"
           >
-            <Search className="w-4 h-4" />
+            <Search className="w-[19px] h-[19px]" />
           </button>
           <button
             onClick={() => {
@@ -517,7 +517,7 @@ export function BiblePane({
               setShowSearch(false);
             }}
             className={cn(
-              'px-2 py-1 rounded-full font-serif text-xs font-extrabold transition-colors',
+              'px-2.5 py-1.5 rounded-full font-serif text-sm font-extrabold transition-colors',
               showPrefs ? 'bg-primary text-primary-foreground' : 'hover:bg-surface-mid text-muted-foreground hover:text-foreground'
             )}
             title="Reader Preferences (font, size, color)"
@@ -529,23 +529,14 @@ export function BiblePane({
             <button
               onClick={onToggleNoteSplit}
               className={cn(
-                'p-1.5 rounded-full transition-colors ml-0.5',
+                'p-2 rounded-full transition-colors ml-0.5',
                 isNoteSplitOpen
                   ? 'bg-secondary text-secondary-foreground'
                   : 'hover:bg-surface-mid text-muted-foreground'
               )}
               title={isNoteSplitOpen ? 'Close note split' : 'Open note below'}
             >
-              <NoteIcon className="w-4 h-4" />
-            </button>
-          )}
-          {onClose && (
-            <button
-              onClick={onClose}
-              className="p-1.5 rounded-full hover:bg-surface-mid text-muted-foreground transition-colors ml-0.5"
-              title="Close Bible pane"
-            >
-              <X className="w-4 h-4" />
+              <NoteIcon className="w-[19px] h-[19px]" />
             </button>
           )}
         </div>
@@ -1031,13 +1022,10 @@ export function BiblePane({
             readerAlign === 'center' && 'text-center'
           )}
         >
-          <div className="mb-6">
-            <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-muted-foreground">
-              {currentBook.testament === 'OT' ? 'Old Testament' : 'New Testament'} · {activeVersion}
-            </p>
+          <div className="mb-6 text-center">
             <h2
               className={cn(
-                'text-3xl font-bold tracking-tight mt-1',
+                'text-3xl font-bold tracking-tight',
                 readerFont === 'sans' ? 'font-sans' : readerFont === 'mono' ? 'font-mono' : 'font-serif'
               )}
             >
