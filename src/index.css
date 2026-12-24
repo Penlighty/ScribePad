@@ -372,10 +372,51 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.scribepad-editor mark {
+.scribepad-editor mark,
+.scribepad-editor span[style*="background-color"]:not([style*="transparent"]):not([style*="rgba(0, 0, 0, 0)"]) {
   border-radius: 4px;
   padding: 0 3px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.scribepad-editor mark {
   color: inherit;
+}
+
+/* Dark mode highlight contrast: remap bright pastel inline highlights to soft translucent tints with readable light text */
+.dark .scribepad-editor mark:not([style*="transparent"]),
+.dark .scribepad-editor span[style*="background-color"]:not([style*="transparent"]):not([style*="rgba(0, 0, 0, 0)"]) {
+  color: #1f1b18;
+}
+.dark .scribepad-editor :is(mark, span)[style*="#ffe3d3" i],
+.dark .scribepad-editor :is(mark, span)[style*="255, 227, 211"] {
+  background-color: rgba(230, 138, 92, 0.30) !important;
+  color: #ffeadb !important;
+}
+.dark .scribepad-editor :is(mark, span)[style*="#d5ecff" i],
+.dark .scribepad-editor :is(mark, span)[style*="213, 236, 255"] {
+  background-color: rgba(78, 161, 234, 0.30) !important;
+  color: #e0f2fe !important;
+}
+.dark .scribepad-editor :is(mark, span)[style*="#ffd9ea" i],
+.dark .scribepad-editor :is(mark, span)[style*="255, 217, 234"] {
+  background-color: rgba(226, 109, 159, 0.32) !important;
+  color: #fce7f3 !important;
+}
+.dark .scribepad-editor :is(mark, span)[style*="#d2f5dc" i],
+.dark .scribepad-editor :is(mark, span)[style*="210, 245, 220"] {
+  background-color: rgba(73, 179, 107, 0.28) !important;
+  color: #dcfce7 !important;
+}
+.dark .scribepad-editor :is(mark, span)[style*="#e6ddff" i],
+.dark .scribepad-editor :is(mark, span)[style*="230, 221, 255"] {
+  background-color: rgba(141, 110, 232, 0.32) !important;
+  color: #ede9fe !important;
+}
+.dark .scribepad-editor :is(mark, span)[style*="#ffebb0" i],
+.dark .scribepad-editor :is(mark, span)[style*="255, 235, 176"] {
+  background-color: rgba(224, 168, 46, 0.30) !important;
+  color: #fef3c7 !important;
 }
 
 /* Sleek Bottom Action Sheet Animations (Bible & Rich Text) */
