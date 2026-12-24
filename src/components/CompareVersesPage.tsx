@@ -16,6 +16,7 @@ interface CompareVersesPageProps {
   fontSize?: number;
   readerFont?: ReaderFont;
   readerLineHeight?: number;
+  onSelectVersionAndJump?: (version: string) => void;
   onBack: () => void;
 }
 
@@ -50,6 +51,7 @@ export function CompareVersesPage({
   fontSize = 16,
   readerFont = 'serif',
   readerLineHeight = 1.75,
+  onSelectVersionAndJump,
   onBack,
 }: CompareVersesPageProps) {
   const [selectedVersions, setSelectedVersions] = useState<string[]>(() =>
@@ -224,7 +226,19 @@ export function CompareVersesPage({
                 )}
               </div>
 
-              <div className="border-l-2 border-foreground/80 pl-4 space-y-2.5">
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => onSelectVersionAndJump?.(verId)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelectVersionAndJump?.(verId);
+                  }
+                }}
+                className="border-l-2 border-foreground/80 pl-4 py-1 pr-2 -ml-0.5 rounded-r-xl space-y-2.5 cursor-pointer hover:bg-surface-low/60 active:bg-surface-low transition-colors"
+                title={`Open ${refLabel} in ${meta?.label || verId}`}
+              >
                 {!entry || entry.loading ? (
                   <div className="space-y-2 py-1">
                     <div className="h-3.5 w-11/12 rounded bg-surface-mid animate-pulse" />
@@ -252,9 +266,14 @@ export function CompareVersesPage({
                   </div>
                 )}
 
-                <p className="text-[11px] font-extrabold text-foreground/90 pt-0.5">
-                  {refLabel}
-                </p>
+                <div className="flex items-center justify-between gap-2 pt-0.5">
+                  <p className="text-[11px] font-extrabold text-foreground/90">
+                    {refLabel}
+                  </p>
+                  <span className="text-[10px] font-semibold text-muted-foreground">
+                    Open in {meta?.label || verId} →
+                  </span>
+                </div>
               </div>
             </section>
           );

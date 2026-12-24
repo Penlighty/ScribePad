@@ -863,6 +863,26 @@ export function App() {
               fontSize={settings.fontSize}
               readerFont={settings.readerFont}
               readerLineHeight={settings.readerLineHeight ?? 1.75}
+              onSelectVersionAndJump={(ver) => {
+                const target = compareTarget;
+                setActiveVersion(ver);
+                if (activeNote) handleUpdateNote({ ...activeNote, defaultVersion: ver });
+                setJumpTarget({
+                  bookId: target.bookId,
+                  chapter: target.chapter,
+                  verses: target.verses,
+                  version: ver,
+                  ts: Date.now(),
+                });
+                setIsBibleOpen(true);
+                if (activeNote) {
+                  setPrimaryTab('bible');
+                  setCompanionOpen(false);
+                } else {
+                  setBibleOnlyMode(true);
+                }
+                setCompareTarget(null);
+              }}
               onBack={() => setCompareTarget(null)}
             />
           </Suspense>
