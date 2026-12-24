@@ -38,9 +38,12 @@ function cleanOfflineText(raw: string): string {
   if (!raw) return '';
   return raw
     .replace(/<S>\d+<\/S>/gi, '')
+    .replace(/<br\s*\/?>/gi, ' ')
+    .replace(/<\/?(?:p|div|li|h\d|blockquote)[^>]*>/gi, ' ')
     .replace(/<[^>]+>/g, '')
     .replace(/[\u24D0-\u24E9]/g, '')
     .replace(/\[(?:\d{1,3}|[A-Z]{1,3})\]/g, '')
+    .replace(/\s+([,.;:!?])/g, '$1')
     .replace(/\s{2,}/g, ' ')
     .trim();
 }
