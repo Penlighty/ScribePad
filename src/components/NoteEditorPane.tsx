@@ -370,22 +370,21 @@ export function NoteEditorPane({
                 </div>
               )}
 
-              {/* Selection Highlight Bar (appears when user selects text in edit mode) */}
+              {/* Selection Highlight Bar — compact horizontally scrollable */}
               {isEditing && selectedPhrase && (
-                <div className="rounded-2xl bg-card shadow-md border border-border/60 px-3.5 py-2.5 flex items-center justify-between gap-2 flex-wrap">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <Highlighter className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-                    <span className="text-xs font-semibold truncate max-w-[160px]">
-                      &ldquo;{selectedPhrase}&rdquo;
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
+                <div className="rounded-full bg-card shadow-sm border border-border/70 px-3 py-1.5 flex items-center gap-2 overflow-x-auto hide-scrollbar whitespace-nowrap">
+                  <Highlighter className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                  <span className="text-[11px] font-semibold truncate max-w-[130px] shrink-0">
+                    &ldquo;{selectedPhrase}&rdquo;
+                  </span>
+                  <span className="h-3.5 w-px bg-border shrink-0" />
+                  <div className="flex items-center gap-1.5 shrink-0">
                     {(Object.keys(HIGHLIGHT_COLORS) as HighlightColor[]).map((c) => (
                       <button
                         key={c}
                         onClick={() => handleCreateHighlight(c)}
                         className={cn(
-                          'w-5 h-5 rounded-full transition-transform hover:scale-125',
+                          'w-4 h-4 rounded-full shrink-0 transition-transform hover:scale-125',
                           HIGHLIGHT_COLORS[c].dot
                         )}
                         title={`Highlight ${HIGHLIGHT_COLORS[c].label}`}
@@ -497,17 +496,12 @@ export function NoteEditorPane({
                 </div>
               )}
 
-              {/* Active Inline Phrase Annotation Card */}
+              {/* Active Inline Phrase Annotation Card — minimal & clean */}
               {activeHighlight && (
-                <div
-                  className={cn(
-                    'rounded-2xl p-3.5 border-l-4 space-y-2',
-                    HIGHLIGHT_COLORS[activeHighlight.color].cardTint,
-                    HIGHLIGHT_COLORS[activeHighlight.color].border
-                  )}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-extrabold truncate">
+                <div className="rounded-2xl p-3.5 bg-surface-low/80 border border-border/60 space-y-2">
+                  <div className="flex items-center justify-between gap-2 overflow-x-auto hide-scrollbar">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold truncate">
+                      <span className={cn('w-2 h-2 rounded-full shrink-0', HIGHLIGHT_COLORS[activeHighlight.color].dot)} />
                       &ldquo;{activeHighlight.phrase}&rdquo;
                     </span>
                     <div className="flex items-center gap-1.5 shrink-0">
@@ -544,7 +538,7 @@ export function NoteEditorPane({
                       handleUpdateHighlight(activeHighlight.id, { annotation: e.target.value })
                     }
                     placeholder="Add a short annotation for this highlighted note…"
-                    className="w-full px-3 py-1.5 rounded-xl bg-card/85 text-xs outline-none focus:ring-2 focus:ring-primary/40"
+                    className="w-full px-3 py-1.5 rounded-xl bg-card border border-border/50 text-xs outline-none focus:ring-2 focus:ring-primary/40"
                   />
                 </div>
               )}
@@ -555,13 +549,13 @@ export function NoteEditorPane({
                   onClick={() => setShowAnchors((v) => !v)}
                   className="inline-flex items-center gap-1.5 hover:opacity-75 transition-opacity"
                 >
-                  <BookOpen className="w-3.5 h-3.5 text-[#63aef0]" />
+                  <BookOpen className="w-3.5 h-3.5 text-[#4ea1ea]" />
                   <span>
                     {note.anchors.length} {note.anchors.length === 1 ? 'passage' : 'passages'}
                   </span>
                 </button>
                 <span className="inline-flex items-center gap-1.5">
-                  <Highlighter className="w-3.5 h-3.5 text-[#ee75a9]" />
+                  <Highlighter className="w-3.5 h-3.5 text-[#e26d9f]" />
                   <span>
                     {highlights.length} {highlights.length === 1 ? 'highlight' : 'highlights'}
                   </span>
@@ -573,7 +567,7 @@ export function NoteEditorPane({
             </div>
           </div>
 
-          {/* Linked Scripture Anchors List */}
+          {/* Linked Scripture Anchors List — simple, minimal, professional cards */}
           {showAnchors && note.anchors.length > 0 && (
             <div className="space-y-3">
               {note.anchors.map((anchor) => {
@@ -586,13 +580,11 @@ export function NoteEditorPane({
                       anchorRefs.current[anchor.id] = el;
                     }}
                     className={cn(
-                      'rounded-[24px] p-4 border-l-4 transition-all space-y-2.5 shadow-sm',
-                      colorMeta.cardTint,
-                      colorMeta.border,
-                      isFocused && 'ring-2 ring-primary'
+                      'rounded-2xl p-4 bg-card border border-border/60 transition-all space-y-2.5 shadow-[0_2px_12px_rgba(40,35,31,0.03)]',
+                      isFocused && 'ring-2 ring-primary/60'
                     )}
                   >
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center justify-between gap-2">
                       <button
                         onClick={() =>
                           onJumpToScripture({
@@ -602,32 +594,34 @@ export function NoteEditorPane({
                             version: anchor.version,
                           })
                         }
-                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-card shadow-sm text-xs font-bold hover:scale-[1.02] transition-transform"
+                        className="inline-flex items-center gap-2 text-xs font-bold hover:opacity-75 transition-opacity"
                         title={`Recall ${anchor.reference} in ${anchor.version}`}
                       >
-                        <BookOpen className={cn('w-3.5 h-3.5', colorMeta.text)} />
-                        <span>{anchor.reference}</span>
-                        <span className="px-1.5 py-0.5 rounded-full bg-surface-low text-[10px] font-bold">
+                        <span className={cn('w-2 h-2 rounded-full shrink-0', colorMeta.dot)} />
+                        <span className={cn('underline underline-offset-4', colorMeta.underline)}>
+                          {anchor.reference}
+                        </span>
+                        <span className="text-[10px] font-semibold text-muted-foreground">
                           {anchor.version}
                         </span>
-                        <ExternalLink className="w-3 h-3 opacity-50" />
+                        <ExternalLink className="w-3 h-3 text-muted-foreground/60" />
                       </button>
 
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-1.5 overflow-x-auto hide-scrollbar shrink-0">
                         {(Object.keys(HIGHLIGHT_COLORS) as HighlightColor[]).map((c) => (
                           <button
                             key={c}
                             onClick={() => handleAnchorChange(anchor.id, { color: c })}
                             className={cn(
-                              'w-3.5 h-3.5 rounded-full transition-transform',
+                              'w-3 h-3 rounded-full shrink-0 transition-transform',
                               HIGHLIGHT_COLORS[c].dot,
-                              anchor.color === c ? 'ring-1 ring-offset-1 ring-foreground scale-110' : 'opacity-45 hover:opacity-100'
+                              anchor.color === c ? 'ring-1 ring-offset-1 ring-foreground scale-110' : 'opacity-40 hover:opacity-100'
                             )}
                           />
                         ))}
                         <button
                           onClick={() => handleRemoveAnchor(anchor.id)}
-                          className="ml-1 p-1 rounded-full hover:bg-destructive/15 text-muted-foreground hover:text-destructive"
+                          className="ml-1 p-1 rounded-full hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-colors"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
@@ -635,7 +629,7 @@ export function NoteEditorPane({
                     </div>
 
                     {anchor.textSnapshot && (
-                      <blockquote className="font-serif italic text-[14px] leading-relaxed opacity-90 pl-1">
+                      <blockquote className="font-serif italic text-[14px] leading-relaxed text-muted-foreground">
                         &ldquo;{anchor.textSnapshot}&rdquo;
                       </blockquote>
                     )}
@@ -645,7 +639,7 @@ export function NoteEditorPane({
                       onChange={(e) => handleAnchorChange(anchor.id, { note: e.target.value })}
                       placeholder={`Write your note for ${anchor.reference} (${anchor.version})…`}
                       rows={Math.max(2, Math.ceil((anchor.note.length || 36) / 60))}
-                      className="w-full rounded-2xl bg-card/85 focus:bg-card px-3.5 py-2.5 text-sm leading-relaxed outline-none focus:ring-2 focus:ring-primary/40 resize-none"
+                      className="w-full rounded-xl bg-surface-low/60 focus:bg-surface-low px-3 py-2 text-sm leading-relaxed outline-none focus:ring-1 focus:ring-primary/50 resize-none placeholder:text-muted-foreground/50"
                     />
                   </div>
                 );

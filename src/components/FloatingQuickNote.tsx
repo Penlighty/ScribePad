@@ -231,11 +231,12 @@ export function QuickNoteOverlay({
           {error && <p className="text-xs text-destructive font-medium">{error}</p>}
 
           {previewText && (
-            <div className={cn('p-3 rounded-xl border-l-4 text-xs font-serif italic leading-relaxed', HIGHLIGHT_COLORS[color].bg, HIGHLIGHT_COLORS[color].border)}>
-              <p className="font-sans font-bold not-italic text-[10px] uppercase tracking-wider mb-1">
+            <div className="p-3 rounded-xl bg-surface-low/80 border border-border/60 text-xs font-serif italic leading-relaxed">
+              <p className="inline-flex items-center gap-1.5 font-sans font-bold not-italic text-[10px] uppercase tracking-wider mb-1 text-foreground">
+                <span className={cn('w-2 h-2 rounded-full', HIGHLIGHT_COLORS[color].dot)} />
                 {previewRef} ({version})
               </p>
-              &ldquo;{previewText}&rdquo;
+              <p className="text-muted-foreground">&ldquo;{previewText}&rdquo;</p>
             </div>
           )}
 

@@ -494,7 +494,7 @@ export function BiblePane({
               </button>
             </div>
           ) : (
-            <div className="space-y-1" style={{ fontSize: `${fontSize}px`, lineHeight: 1.75 }}>
+            <div className="space-y-2.5" style={{ fontSize: `${fontSize}px`, lineHeight: 1.8 }}>
               {verses.map((v) => {
                 const isSelected = selectedVerses.includes(v.verse);
                 const linkedAnchor = verseAnchorMap.get(v.verse);
@@ -509,31 +509,37 @@ export function BiblePane({
                     }}
                     onClick={() => toggleVerse(v.verse)}
                     className={cn(
-                      'group relative px-3 py-1.5 rounded-xl cursor-pointer transition-all font-serif border-l-[3px]',
-                      isFlashing
-                        ? 'verse-flash border-primary'
-                        : isSelected
-                          ? 'bg-primary/20 border-primary shadow-sm'
-                          : linkedAnchor && colorMeta
-                            ? `${colorMeta.bg} ${colorMeta.border}`
-                            : 'border-transparent hover:bg-surface-low/80'
+                      'group relative px-1.5 py-0.5 rounded-lg cursor-pointer transition-colors font-serif',
+                      isFlashing && 'verse-flash',
+                      !linkedAnchor && !isSelected && 'hover:bg-surface-low/60'
                     )}
                   >
-                    <sup className="font-sans font-bold text-[0.72em] text-amber-600 dark:text-amber-400 mr-1.5 select-none">
+                    <sup className="font-sans font-bold text-[0.7em] text-amber-600/90 dark:text-amber-400 mr-1.5 select-none">
                       {v.verse}
                     </sup>
-                    <span>{v.text}</span>
-                    {linkedAnchor && (
+                    <span
+                      className={cn(
+                        'transition-all',
+                        isSelected
+                          ? 'underline decoration-dotted decoration-2 decoration-foreground/60 underline-offset-[5px] bg-primary/10 rounded px-0.5'
+                          : linkedAnchor && colorMeta
+                            ? `underline ${colorMeta.underline}`
+                            : ''
+                      )}
+                    >
+                      {v.text}
+                    </span>
+                    {linkedAnchor && colorMeta && (
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           onSelectExistingAnchor?.(linkedAnchor.id);
                         }}
-                        className="inline-flex items-center gap-1 ml-2 px-1.5 py-0.5 rounded-full bg-card/85 text-[10px] font-sans font-bold text-secondary dark:text-primary shadow-sm align-middle hover:scale-105 transition-transform"
-                        title="Jump to linked note"
+                        className="inline-flex items-center gap-1 ml-1.5 px-1.5 py-0 rounded-full text-[9px] font-sans font-bold text-muted-foreground hover:text-foreground align-middle transition-colors"
+                        title={`Open linked note (${linkedAnchor.version})`}
                       >
-                        <StickyNote className="w-2.5 h-2.5" />
+                        <span className={cn('w-1.5 h-1.5 rounded-full', colorMeta.dot)} />
                         {linkedAnchor.version}
                       </button>
                     )}
@@ -545,52 +551,52 @@ export function BiblePane({
         </div>
       </div>
 
-      {/* Floating Selection Action Bar */}
+      {/* Clean Compact Horizontally Scrollable Footer Highlight Bar */}
       {selectedVerses.length > 0 && (
-        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 w-[calc(100%-24px)] max-w-md z-30">
-          <div className="rounded-2xl bg-card/95 backdrop-blur-md shadow-2xl border border-border p-3 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <p className="text-xs font-bold truncate">
-                  {formatVerseRange(currentBook.name, chapter, selectedVerses)}
-                  <span className="ml-1.5 px-1.5 py-0.5 rounded-full bg-surface-low text-[10px] font-bold">
-                    {activeVersion}
-                  </span>
-                </p>
-                <p className="text-[11px] text-muted-foreground">
-                  {selectedVerses.length} verse{selectedVerses.length > 1 ? 's' : ''} selected
-                </p>
-              </div>
-              <button
-                onClick={() => setSelectedVerses([])}
-                className="p-1 rounded-full hover:bg-surface-mid text-muted-foreground"
-              >
-                <X className="w-4 h-4" />
-              </button>
+        <div className="shrink-0 z-30 border-t border-border/70 bg-card/95 backdrop-blur-md">
+          <div className="flex items-center gap-2.5 px-3 py-2.5 overflow-x-auto hide-scrollbar whitespace-nowrap">
+            <span className="text-[11px] font-bold text-foreground/85 shrink-0">
+              {formatVerseRange(currentBook.name, chapter, selectedVerses)}
+              <span className="ml-1 text-[10px] font-semibold text-muted-foreground">
+                · {activeVersion}
+              </span>
+            </span>
+
+            <span className="h-4 w-px bg-border shrink-0" />
+
+            <div className="flex items-center gap-2 shrink-0">
+              {(Object.keys(HIGHLIGHT_COLORS) as HighlightColor[]).map((c) => (
+                <button
+                  key={c}
+                  onClick={() => setSelectedColor(c)}
+                  className={cn(
+                    'w-5 h-5 rounded-full shrink-0 transition-transform',
+                    HIGHLIGHT_COLORS[c].dot,
+                    selectedColor === c
+                      ? 'ring-2 ring-offset-2 ring-foreground/70 scale-110'
+                      : 'opacity-65 hover:opacity-100'
+                  )}
+                  title={HIGHLIGHT_COLORS[c].label}
+                />
+              ))}
             </div>
 
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                {(Object.keys(HIGHLIGHT_COLORS) as HighlightColor[]).map((c) => (
-                  <button
-                    key={c}
-                    onClick={() => setSelectedColor(c)}
-                    className={cn(
-                      'w-6 h-6 rounded-full transition-transform',
-                      HIGHLIGHT_COLORS[c].dot,
-                      selectedColor === c ? 'ring-2 ring-offset-2 ring-foreground scale-110' : 'opacity-70 hover:opacity-100'
-                    )}
-                    title={HIGHLIGHT_COLORS[c].label}
-                  />
-                ))}
-              </div>
-              <button
-                onClick={handleHighlightSelection}
-                className="px-4 py-2 rounded-full btn-honey text-xs font-bold shadow-sm transition-all whitespace-nowrap"
-              >
-                Highlight &amp; Note
-              </button>
-            </div>
+            <span className="h-4 w-px bg-border shrink-0" />
+
+            <button
+              onClick={handleHighlightSelection}
+              className="px-3.5 py-1.5 rounded-full btn-honey text-[11px] font-bold shrink-0 transition-transform active:scale-95"
+            >
+              Highlight &amp; Note
+            </button>
+
+            <button
+              onClick={() => setSelectedVerses([])}
+              className="p-1.5 rounded-full hover:bg-surface-mid text-muted-foreground shrink-0"
+              title="Clear selection"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
           </div>
         </div>
       )}
