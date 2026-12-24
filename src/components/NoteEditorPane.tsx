@@ -191,10 +191,20 @@ function autoLinkScriptureInElement(root: HTMLElement, defaultVersion: string): 
         frag.appendChild(document.createTextNode(text.slice(lastIndex, m.index)));
       }
 
-      const verses: number[] = [];
-      for (let v = parsed.startVerse; v <= Math.min(parsed.endVerse, parsed.startVerse + 30); v++) {
-        verses.push(v);
+      const versesSet = new Set<number>();
+      const segments = parsed.verseSpec.split(',').map((s) => s.trim()).filter(Boolean);
+      for (const seg of segments) {
+        const rangeParts = seg.split(/[-–—]/).map((n) => parseInt(n.trim(), 10));
+        if (rangeParts.length === 2 && !isNaN(rangeParts[0]) && !isNaN(rangeParts[1])) {
+          const lo = Math.min(rangeParts[0], rangeParts[1]);
+          const hi = Math.min(Math.max(rangeParts[0], rangeParts[1]), lo + 40);
+          for (let v = lo; v <= hi; v++) versesSet.add(v);
+        } else if (!isNaN(rangeParts[0])) {
+          versesSet.add(rangeParts[0]);
+        }
       }
+      const verses = Array.from(versesSet).sort((a, b) => a - b);
+      if (verses.length === 0) continue;
 
       const span = document.createElement('span');
       span.className = 'sp-inline-ref';
@@ -761,6 +771,44 @@ export function NoteEditorPane({
             contentEditable
             suppressContentEditableWarning
             onInput={() => {
+              const el = editorRef.current;
+              if (autoDetectRefs && el) {
+                const sel = window.getSelection();
+                if (sel && sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).startContainer)) {
+                  const range = sel.getRangeAt(0);
+                  const node = range.startContainer;
+                  const textBefore =
+                    node.nodeType === Node.TEXT_NODE
+                      ? (node.nodeValue || '').slice(0, range.startOffset)
+                      : '';
+
+                  // Trigger immediately when space, nbsp, period, semicolon, or closing paren is inserted
+                  // Do NOT split early right after a comma or hyphen (e.g. "Jude 1:5, " waiting for "6")
+                  const endsWithDelimiter = /[\s\u00A0.;)]$/.test(textBefore);
+                  const waitingForNextVerse = /,\s*$/.test(textBefore) || /[-–—]\s*$/.test(textBefore);
+
+                  if (endsWithDelimiter && !waitingForNextVerse && /\d+:\d+/.test(textBefore)) {
+                    const markerId = `sp-caret-${Date.now()}`;
+                    const marker = document.createElement('span');
+                    marker.id = markerId;
+                    marker.textContent = '\u200B';
+                    const clone = range.cloneRange();
+                    clone.collapse(true);
+                    clone.insertNode(marker);
+
+                    autoLinkScriptureInElement(el, note.defaultVersion);
+                    const placed = el.querySelector(`#${markerId}`);
+                    if (placed) {
+                      const nextRange = document.createRange();
+                      nextRange.setStartAfter(placed);
+                      nextRange.collapse(true);
+                      sel.removeAllRanges();
+                      sel.addRange(nextRange);
+                      placed.remove();
+                    }
+                  }
+                }
+              }
               saveSelection();
               emitEditorContent();
             }}
@@ -771,50 +819,13 @@ export function NoteEditorPane({
               e.preventDefault();
               document.execCommand('insertText', false, text);
               const el = editorRef.current;
-              if (el && autoLinkScriptureInElement(el, note.defaultVersion)) {
-                emitEditorContent();
-              } else {
-                emitEditorContent();
+              if (el) {
+                autoLinkScriptureInElement(el, note.defaultVersion);
               }
+              emitEditorContent();
               saveSelection();
             }}
-            onKeyUp={(e) => {
-              if (
-                autoDetectRefs &&
-                (e.key === ' ' ||
-                  e.key === 'Enter' ||
-                  e.key === '.' ||
-                  e.key === ',' ||
-                  e.key === ';' ||
-                  e.key === ')')
-              ) {
-                const el = editorRef.current;
-                if (el) {
-                  // Preserve caret position using a temporary marker before replacing text nodes
-                  const sel = window.getSelection();
-                  if (sel && sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).startContainer)) {
-                    const markerId = `sp-caret-${Date.now()}`;
-                    const marker = document.createElement('span');
-                    marker.id = markerId;
-                    marker.textContent = '\u200B';
-                    const range = sel.getRangeAt(0).cloneRange();
-                    range.collapse(true);
-                    range.insertNode(marker);
-
-                    const didLink = autoLinkScriptureInElement(el, note.defaultVersion);
-                    const placed = el.querySelector(`#${markerId}`);
-                    if (placed) {
-                      const nextRange = document.createRange();
-                      nextRange.setStartAfter(placed);
-                      nextRange.collapse(true);
-                      sel.removeAllRanges();
-                      sel.addRange(nextRange);
-                      placed.remove();
-                    }
-                    if (didLink) emitEditorContent();
-                  }
-                }
-              }
+            onKeyUp={() => {
               saveSelection();
             }}
             onMouseUp={saveSelection}

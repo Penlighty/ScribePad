@@ -1,7 +1,8 @@
-import { SermonNote } from '@/types';
+import { AppSettings, SermonNote } from '@/types';
 
 const STORAGE_DIR = 'ScribePad';
 const STORAGE_FILE = `${STORAGE_DIR}/notes.json`;
+const SETTINGS_FILE = `${STORAGE_DIR}/settings.json`;
 const NOTES_KEY = 'scribepad_notes_v2';
 const IDB_NAME = 'scribepad_fs_v1';
 const IDB_STORE = 'handles';
@@ -319,4 +320,58 @@ export async function importNotesFromFile(file: File): Promise<SermonNote[]> {
     throw new Error('Invalid ScribePad backup file.');
   }
   return incoming as SermonNote[];
+}
+
+let settingsWriteTimer: number | null = null;
+
+/**
+ * Persists user settings to Documents/ScribePad/settings.json on Android
+ * so preferences survive app updates and reinstalls.
+ */
+export function persistSettingsLocally(settings: AppSettings): void {
+  if (settingsWriteTimer) window.clearTimeout(settingsWriteTimer);
+  settingsWriteTimer = window.setTimeout(async () => {
+    const fs = getCapacitorFilesystem();
+    if (!fs) return;
+    try {
+      await fs.writeFile({
+        path: SETTINGS_FILE,
+        data: JSON.stringify(
+          { app: 'ScribePad', version: 1, updatedAt: new Date().toISOString(), settings },
+          null,
+          2
+        ),
+        directory: 'DOCUMENTS',
+        encoding: 'utf8',
+        recursive: true,
+      });
+    } catch {
+      // Fallback already saved in localStorage
+    }
+  }, 300);
+}
+
+/**
+ * Loads persisted settings from Documents/ScribePad/settings.json on Android.
+ */
+export async function loadSettingsFromDevice(): Promise<Partial<AppSettings> | null> {
+  const fs = getCapacitorFilesystem();
+  if (!fs) return null;
+  try {
+    const file = await fs.readFile({
+      path: SETTINGS_FILE,
+      directory: 'DOCUMENTS',
+      encoding: 'utf8',
+    });
+    const parsed = JSON.parse(file?.data || '{}');
+    if (parsed?.settings && typeof parsed.settings === 'object') {
+      return parsed.settings as Partial<AppSettings>;
+    }
+    if (parsed && typeof parsed === 'object') {
+      return parsed as Partial<AppSettings>;
+    }
+  } catch {
+    // File not yet created
+  }
+  return null;
 }

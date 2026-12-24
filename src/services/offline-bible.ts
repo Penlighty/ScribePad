@@ -93,6 +93,150 @@ export function formatBytesMB(bytes: number): string {
   return mb < 1 ? `${Math.round(bytes / 1024)} KB` : `${mb.toFixed(1)} MB`;
 }
 
+const BIBLES_DIR = 'ScribePad/bibles';
+const BIBLES_META_FILE = `${BIBLES_DIR}/meta.json`;
+
+function getCapFS(): any | null {
+  try {
+    const cap = (window as any)?.Capacitor;
+    if (cap?.isNativePlatform?.() && cap?.Plugins?.Filesystem) {
+      return cap.Plugins.Filesystem;
+    }
+  } catch {
+    // web fallback
+  }
+  return null;
+}
+
+async function saveBibleToDevice(ver: string, chapters: Record<string, OfflineVerse[]>, allMeta: Record<string, OfflineVersionMeta>): Promise<void> {
+  const fs = getCapFS();
+  if (!fs) return;
+  try {
+    await fs.writeFile({
+      path: `${BIBLES_DIR}/${ver}.json`,
+      data: JSON.stringify(chapters),
+      directory: 'DOCUMENTS',
+      encoding: 'utf8',
+      recursive: true,
+    });
+    await fs.writeFile({
+      path: BIBLES_META_FILE,
+      data: JSON.stringify(allMeta, null, 2),
+      directory: 'DOCUMENTS',
+      encoding: 'utf8',
+      recursive: true,
+    });
+  } catch {
+    // IndexedDB copy is still intact
+  }
+}
+
+async function removeBibleFromDevice(ver: string, allMeta: Record<string, OfflineVersionMeta>): Promise<void> {
+  const fs = getCapFS();
+  if (!fs) return;
+  try {
+    await fs.deleteFile({
+      path: `${BIBLES_DIR}/${ver}.json`,
+      directory: 'DOCUMENTS',
+    });
+  } catch {
+    // ignore if missing
+  }
+  try {
+    await fs.writeFile({
+      path: BIBLES_META_FILE,
+      data: JSON.stringify(allMeta, null, 2),
+      directory: 'DOCUMENTS',
+      encoding: 'utf8',
+      recursive: true,
+    });
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Restores any offline Bibles saved in Documents/ScribePad/bibles/ back into
+ * IndexedDB & localStorage meta (e.g. after app update or reinstall).
+ */
+export async function hydrateOfflineBiblesFromDevice(): Promise<string[]> {
+  const fs = getCapFS();
+  if (!fs) return [];
+  const restored: string[] = [];
+
+  try {
+    const currentMeta = getDownloadedVersionsMeta();
+    let deviceMeta: Record<string, OfflineVersionMeta> = {};
+
+    try {
+      const metaFile = await fs.readFile({
+        path: BIBLES_META_FILE,
+        directory: 'DOCUMENTS',
+        encoding: 'utf8',
+      });
+      const parsed = JSON.parse(metaFile?.data || '{}');
+      if (parsed && typeof parsed === 'object') deviceMeta = parsed;
+    } catch {
+      // Fallback: scan directory directly if meta.json wasn't present
+      try {
+        const listing = await fs.readdir({
+          path: BIBLES_DIR,
+          directory: 'DOCUMENTS',
+        });
+        for (const entry of listing?.files || []) {
+          const name = typeof entry === 'string' ? entry : entry?.name;
+          if (name && name.endsWith('.json') && name !== 'meta.json') {
+            const ver = name.replace(/\.json$/i, '').toUpperCase();
+            deviceMeta[ver] = {
+              id: ver,
+              downloadedAt: new Date().toISOString(),
+              verseCount: 0,
+              sizeBytes: 0,
+            };
+          }
+        }
+      } catch {
+        return [];
+      }
+    }
+
+    const missingVersions = Object.keys(deviceMeta).filter((v) => !currentMeta[v]);
+    if (missingVersions.length === 0) return [];
+
+    const db = await openDB();
+    for (const ver of missingVersions) {
+      try {
+        const f = await fs.readFile({
+          path: `${BIBLES_DIR}/${ver}.json`,
+          directory: 'DOCUMENTS',
+          encoding: 'utf8',
+        });
+        const chapters = JSON.parse(f?.data || '{}') as Record<string, OfflineVerse[]>;
+        if (!chapters || Object.keys(chapters).length === 0) continue;
+
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(STORE_NAME, 'readwrite');
+          tx.objectStore(STORE_NAME).put(chapters, ver);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+
+        currentMeta[ver] = deviceMeta[ver];
+        restored.push(ver);
+      } catch {
+        // Skip unreadable file
+      }
+    }
+
+    if (restored.length > 0) {
+      saveMetaMap(currentMeta);
+    }
+  } catch {
+    // ignore
+  }
+  return restored;
+}
+
 export async function downloadTranslationForOffline(id: string): Promise<OfflineVersionMeta> {
   const ver = id.toUpperCase();
   const path = `/static/translations/${encodeURIComponent(ver)}.json`;
@@ -162,6 +306,9 @@ export async function downloadTranslationForOffline(id: string): Promise<Offline
   const all = getDownloadedVersionsMeta();
   all[ver] = meta;
   saveMetaMap(all);
+
+  // Mirror to Documents/ScribePad/bibles/ so downloads survive updates/reinstalls
+  await saveBibleToDevice(ver, chapters, all);
   return meta;
 }
 
@@ -181,6 +328,7 @@ export async function removeOfflineTranslation(id: string): Promise<void> {
   const all = getDownloadedVersionsMeta();
   delete all[ver];
   saveMetaMap(all);
+  await removeBibleFromDevice(ver, all);
 }
 
 export async function getOfflineChapter(

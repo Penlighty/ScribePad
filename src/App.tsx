@@ -18,7 +18,13 @@ import {
 } from '@/components/NoteEditorPane';
 import { BibleJumpTarget, BiblePane } from '@/components/BiblePane';
 import { QuickNoteOverlay } from '@/components/FloatingQuickNote';
-import { loadNotesFromDevice, persistNotesLocally } from '@/services/local-device-storage';
+import {
+  loadNotesFromDevice,
+  loadSettingsFromDevice,
+  persistNotesLocally,
+  persistSettingsLocally,
+} from '@/services/local-device-storage';
+import { hydrateOfflineBiblesFromDevice } from '@/services/offline-bible';
 import {
   BibleIcon,
   NoteIcon,
@@ -105,13 +111,19 @@ export function App() {
     if (settings.theme === 'sepia') root.classList.add('sepia');
   }, [settings.theme]);
 
-  // Hydrate from native device filesystem if running inside Android/iOS APK
+  // Hydrate notes, settings, and offline Bibles from Documents/ScribePad/ on Android/iOS APK
   useEffect(() => {
     loadNotesFromDevice().then((deviceNotes) => {
       if (deviceNotes && deviceNotes.length > 0) {
         setNotes(deviceNotes);
       }
     });
+    loadSettingsFromDevice().then((deviceSettings) => {
+      if (deviceSettings && Object.keys(deviceSettings).length > 0) {
+        setSettings((prev) => ({ ...prev, ...deviceSettings }));
+      }
+    });
+    hydrateOfflineBiblesFromDevice().catch(() => {});
   }, []);
 
   // Persist notes locally (localStorage + native device storage when available)
@@ -122,6 +134,7 @@ export function App() {
 
   useEffect(() => {
     saveSettings(settings);
+    persistSettingsLocally(settings);
   }, [settings]);
 
   // Handle widget / floating bubble deep links on launch & when resuming from background
