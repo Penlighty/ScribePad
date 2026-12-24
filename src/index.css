@@ -286,3 +286,34 @@
   padding: 0 3px;
   color: inherit;
 }
+
+/* Sleek Bottom Action Sheet Animations (Bible & Rich Text) */
+@keyframes sheet-slide-in {
+  from {
+    transform: translateY(100%);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.sheet-enter {
+  animation: sheet-slide-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.sheet-collapsible {
+  transition:
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.22s ease,
+    max-height 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, opacity;
+}
+
+.sheet-shadow {
+  box-shadow: 0 -10px 32px rgba(40, 35, 31, 0.08);
+}
+.dark .sheet-shadow {
+  box-shadow: 0 -10px 32px rgba(0, 0, 0, 0.35);
+}

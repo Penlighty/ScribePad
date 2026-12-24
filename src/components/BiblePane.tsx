@@ -1,8 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bookmark,
   BookOpen,
+  Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Loader2,
   Search,
   Sparkles,
@@ -71,6 +74,8 @@ export function BiblePane({
   // Multi-verse selection for highlighting
   const [selectedVerses, setSelectedVerses] = useState<number[]>([]);
   const [selectedColor, setSelectedColor] = useState<HighlightColor>('yellow');
+  const [expandColors, setExpandColors] = useState<boolean>(false);
+  const [copied, setCopied] = useState<boolean>(false);
   const [flashVerses, setFlashVerses] = useState<number[]>([]);
 
   // Book selector popover / panel
@@ -551,55 +556,107 @@ export function BiblePane({
         </div>
       </div>
 
-      {/* Clean Compact Horizontally Scrollable Footer Highlight Bar */}
-      {selectedVerses.length > 0 && (
-        <div className="shrink-0 z-30 border-t border-border/70 bg-card/95 backdrop-blur-md">
-          <div className="flex items-center gap-2.5 px-3 py-2.5 overflow-x-auto hide-scrollbar whitespace-nowrap">
-            <span className="text-[11px] font-bold text-foreground/85 shrink-0">
-              {formatVerseRange(currentBook.name, chapter, selectedVerses)}
-              <span className="ml-1 text-[10px] font-semibold text-muted-foreground">
-                · {activeVersion}
+      {/* Sleek Rounded-Top Bottom Action Sheet (matching reference style) */}
+      {selectedVerses.length > 0 && (() => {
+        const refLabel = formatVerseRange(currentBook.name, chapter, selectedVerses);
+        const handleCopy = () => {
+          const sorted = [...selectedVerses].sort((a, b) => a - b);
+          const text = verses
+            .filter((v) => sorted.includes(v.verse))
+            .map((v) => (sorted.length > 1 ? `[${v.verse}] ${v.text}` : v.text))
+            .join(' ');
+          navigator.clipboard?.writeText(`"${text}" — ${refLabel} (${activeVersion})`);
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1500);
+        };
+        const primaryColors: HighlightColor[] = ['yellow', 'green', 'blue'];
+        const extraColors: HighlightColor[] = ['orange', 'pink', 'purple'];
+
+        return (
+          <div className="shrink-0 z-30 rounded-t-[26px] bg-card border-t border-border/50 sheet-shadow sheet-enter">
+            {/* Drag/Close handle */}
+            <button
+              onClick={() => {
+                setSelectedVerses([]);
+                setExpandColors(false);
+              }}
+              className="w-full pt-2.5 pb-1 flex flex-col items-center gap-2 focus:outline-none"
+              title="Close actions"
+            >
+              <span className="w-9 h-1 rounded-full bg-foreground/80" />
+              <span className="text-[11px] font-semibold text-muted-foreground tracking-wide">
+                {refLabel} · {activeVersion}
               </span>
-            </span>
+            </button>
 
-            <span className="h-4 w-px bg-border shrink-0" />
+            {/* Horizontally scrollable single row of color capsule + rounded icon+label tiles */}
+            <div className="flex items-stretch gap-2 px-3.5 pt-1 pb-3.5 overflow-x-auto hide-scrollbar">
+              {/* Color Capsule */}
+              <div className="shrink-0 flex items-center gap-2 px-3 py-2 rounded-2xl bg-surface-low">
+                {(expandColors ? [...primaryColors, ...extraColors] : primaryColors).map((c) => (
+                  <button
+                    key={c}
+                    onClick={() => setSelectedColor(c)}
+                    className={cn(
+                      'w-8 h-8 rounded-full shrink-0 transition-transform active:scale-90',
+                      HIGHLIGHT_COLORS[c].dot,
+                      selectedColor === c && 'ring-2 ring-offset-2 ring-foreground/60 scale-105'
+                    )}
+                    title={HIGHLIGHT_COLORS[c].label}
+                  />
+                ))}
+                {!expandColors && (
+                  <button
+                    onClick={() => setExpandColors(true)}
+                    className="flex items-center -space-x-2 pl-1 pr-0.5 py-1 hover:opacity-80 transition-opacity shrink-0"
+                    title="More highlight colors"
+                  >
+                    <span className="w-4 h-4 rounded-full bg-[#e68a5c] ring-1 ring-surface-low" />
+                    <span className="w-4 h-4 rounded-full bg-[#e26d9f] ring-1 ring-surface-low" />
+                    <span className="w-4 h-4 rounded-full bg-[#8d6ee8] ring-1 ring-surface-low" />
+                  </button>
+                )}
+              </div>
 
-            <div className="flex items-center gap-2 shrink-0">
-              {(Object.keys(HIGHLIGHT_COLORS) as HighlightColor[]).map((c) => (
-                <button
-                  key={c}
-                  onClick={() => setSelectedColor(c)}
-                  className={cn(
-                    'w-5 h-5 rounded-full shrink-0 transition-transform',
-                    HIGHLIGHT_COLORS[c].dot,
-                    selectedColor === c
-                      ? 'ring-2 ring-offset-2 ring-foreground/70 scale-110'
-                      : 'opacity-65 hover:opacity-100'
-                  )}
-                  title={HIGHLIGHT_COLORS[c].label}
-                />
-              ))}
+              {/* Action Tiles */}
+              <button
+                onClick={handleHighlightSelection}
+                className="shrink-0 min-w-[64px] px-3 py-2 rounded-2xl bg-surface-low hover:bg-surface-mid flex flex-col items-center justify-center gap-1 transition-colors active:scale-95"
+              >
+                <Bookmark className="w-4 h-4" />
+                <span className="text-[11px] font-semibold">Save</span>
+              </button>
+
+              <button
+                onClick={handleHighlightSelection}
+                className="shrink-0 min-w-[64px] px-3 py-2 rounded-2xl bg-surface-low hover:bg-surface-mid flex flex-col items-center justify-center gap-1 transition-colors active:scale-95"
+              >
+                <StickyNote className="w-4 h-4" />
+                <span className="text-[11px] font-semibold">Note</span>
+              </button>
+
+              <button
+                onClick={handleCopy}
+                className="shrink-0 min-w-[64px] px-3 py-2 rounded-2xl bg-surface-low hover:bg-surface-mid flex flex-col items-center justify-center gap-1 transition-colors active:scale-95"
+              >
+                {copied ? <Check className="w-4 h-4 text-emerald-600" /> : <Copy className="w-4 h-4" />}
+                <span className="text-[11px] font-semibold">{copied ? 'Copied' : 'Copy'}</span>
+              </button>
+
+              <button
+                onClick={() => {
+                  setSelectedVerses([]);
+                  setExpandColors(false);
+                }}
+                className="shrink-0 min-w-[64px] px-3 py-2 rounded-2xl bg-surface-low hover:bg-surface-mid flex flex-col items-center justify-center gap-1 transition-colors active:scale-95"
+              >
+                <X className="w-4 h-4" />
+                <span className="text-[11px] font-semibold">Clear</span>
+              </button>
             </div>
-
-            <span className="h-4 w-px bg-border shrink-0" />
-
-            <button
-              onClick={handleHighlightSelection}
-              className="px-3.5 py-1.5 rounded-full btn-honey text-[11px] font-bold shrink-0 transition-transform active:scale-95"
-            >
-              Highlight &amp; Note
-            </button>
-
-            <button
-              onClick={() => setSelectedVerses([])}
-              className="p-1.5 rounded-full hover:bg-surface-mid text-muted-foreground shrink-0"
-              title="Clear selection"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

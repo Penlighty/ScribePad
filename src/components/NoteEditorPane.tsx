@@ -382,28 +382,42 @@ export function NoteEditorPane({
         </div>
       </div>
 
-      {/* Sleek Collapsible Rich Text Toolbar Dock at Lower Part of Screen */}
-      <div className="shrink-0 z-30 pointer-events-none px-3 pb-3 pt-1 flex justify-center">
+      {/* Sleek Rounded-Top Rich Text Bottom Action Sheet with Smooth In/Out Animation */}
+      <div className="shrink-0 z-30">
         {!toolbarExpanded ? (
-          /* Minimized Compact Pill */
           <button
             onClick={() => setToolbarExpanded(true)}
-            className="pointer-events-auto inline-flex items-center gap-2 px-4 py-2 rounded-full bg-card/95 backdrop-blur-md border border-border/80 shadow-[0_8px_24px_rgba(40,35,31,0.12)] text-xs font-bold hover:bg-surface-low transition-all"
-            title="Show rich text toolbar"
+            className="w-full py-2.5 px-4 bg-card/90 backdrop-blur-md border-t border-border/50 flex items-center justify-center gap-1.5 text-[11px] font-semibold text-muted-foreground hover:text-foreground transition-colors"
+            title="Show rich text formatting"
           >
-            <span className="font-serif text-sm font-extrabold">Aa</span>
-            <ChevronUp className="w-3.5 h-3.5 text-muted-foreground" />
+            <ChevronUp className="w-3.5 h-3.5" />
+            <span>Tap for formatting</span>
           </button>
         ) : (
-          /* Maximized Sleek Single-Row Horizontally Scrollable Dock */
-          <div className="pointer-events-auto w-full max-w-2xl rounded-2xl bg-card/95 backdrop-blur-md border border-border/80 shadow-[0_10px_30px_rgba(40,35,31,0.12)] flex flex-col overflow-hidden">
-            {/* Optional expanded Highlight Colors Row */}
-            {showHighlights && (
-              <div className="flex items-center gap-2.5 px-3 py-2 border-b border-border/50 overflow-x-auto hide-scrollbar">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground shrink-0">
-                  Highlight
-                </span>
-                {(Object.keys(HIGHLIGHT_COLORS) as HighlightColor[]).map((c) => (
+          <div className="rounded-t-[26px] bg-card border-t border-border/50 sheet-shadow sheet-enter">
+            {/* Drag / Minimize handle */}
+            <button
+              onClick={() => {
+                setShowHighlights(false);
+                setToolbarExpanded(false);
+              }}
+              className="w-full pt-2.5 pb-1 flex flex-col items-center gap-2 focus:outline-none"
+              title="Minimize formatting sheet"
+            >
+              <span className="w-9 h-1 rounded-full bg-foreground/80" />
+              <span className="text-[11px] font-semibold text-muted-foreground tracking-wide">
+                Format
+              </span>
+            </button>
+
+            {/* Single horizontally scrollable row: Highlight capsule + icon/label tiles */}
+            <div className="flex items-stretch gap-2 px-3.5 pt-1 pb-2 overflow-x-auto hide-scrollbar">
+              {/* Highlight Color Capsule (3 circles + overlapping dots cluster to expand all 6) */}
+              <div className="shrink-0 flex items-center gap-2 px-3 py-2 rounded-2xl bg-surface-low">
+                {(showHighlights
+                  ? (['yellow', 'green', 'blue', 'orange', 'pink', 'purple'] as HighlightColor[])
+                  : (['yellow', 'green', 'blue'] as HighlightColor[])
+                ).map((c) => (
                   <button
                     key={c}
                     onMouseDown={(e) => {
@@ -411,162 +425,70 @@ export function NoteEditorPane({
                       applyHighlight(c);
                     }}
                     className={cn(
-                      'w-5 h-5 rounded-full shrink-0 transition-transform hover:scale-125',
+                      'w-8 h-8 rounded-full shrink-0 transition-transform active:scale-90 hover:scale-105',
                       HIGHLIGHT_COLORS[c].dot
                     )}
                     title={`Highlight ${HIGHLIGHT_COLORS[c].label}`}
                   />
                 ))}
-                <button
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    clearFormatting();
-                  }}
-                  className="ml-auto inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold text-muted-foreground hover:bg-surface-low shrink-0"
-                  title="Clear formatting"
-                >
-                  <Eraser className="w-3 h-3" /> Clear
-                </button>
-              </div>
-            )}
-
-            {/* Main Formatting Row */}
-            <div className="flex items-center justify-between gap-1 px-2 py-1.5">
-              <div className="flex items-center gap-0.5 overflow-x-auto hide-scrollbar flex-1">
-                <button
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    runCmd('bold');
-                  }}
-                  className="p-2 rounded-xl hover:bg-surface-low transition-colors shrink-0"
-                  title="Bold"
-                >
-                  <Bold className="w-4 h-4" />
-                </button>
-                <button
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    runCmd('italic');
-                  }}
-                  className="p-2 rounded-xl hover:bg-surface-low transition-colors shrink-0"
-                  title="Italic"
-                >
-                  <Italic className="w-4 h-4" />
-                </button>
-                <button
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    runCmd('underline');
-                  }}
-                  className="p-2 rounded-xl hover:bg-surface-low transition-colors shrink-0"
-                  title="Underline"
-                >
-                  <Underline className="w-4 h-4" />
-                </button>
-                <button
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    runCmd('strikeThrough');
-                  }}
-                  className="p-2 rounded-xl hover:bg-surface-low transition-colors shrink-0"
-                  title="Strikethrough"
-                >
-                  <Strikethrough className="w-4 h-4" />
-                </button>
-
-                <span className="h-4 w-px bg-border mx-1 shrink-0" />
-
-                <button
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    toggleHeading();
-                  }}
-                  className="p-2 rounded-xl hover:bg-surface-low transition-colors shrink-0"
-                  title="Heading"
-                >
-                  <Heading2 className="w-4 h-4" />
-                </button>
-                <button
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    runCmd('insertUnorderedList');
-                  }}
-                  className="p-2 rounded-xl hover:bg-surface-low transition-colors shrink-0"
-                  title="Bullet list"
-                >
-                  <List className="w-4 h-4" />
-                </button>
-                <button
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    runCmd('insertOrderedList');
-                  }}
-                  className="p-2 rounded-xl hover:bg-surface-low transition-colors shrink-0"
-                  title="Numbered list"
-                >
-                  <ListOrdered className="w-4 h-4" />
-                </button>
-                <button
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    runCmd('formatBlock', 'BLOCKQUOTE');
-                  }}
-                  className="p-2 rounded-xl hover:bg-surface-low transition-colors shrink-0"
-                  title="Quote block"
-                >
-                  <Quote className="w-4 h-4" />
-                </button>
-
-                <span className="h-4 w-px bg-border mx-1 shrink-0" />
-
-                <button
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    setShowHighlights((v) => !v);
-                  }}
-                  className={cn(
-                    'p-2 rounded-xl transition-colors shrink-0',
-                    showHighlights ? 'bg-primary/25 text-foreground' : 'hover:bg-surface-low'
-                  )}
-                  title="Highlight text color"
-                >
-                  <Highlighter className="w-4 h-4" />
-                </button>
-                <button
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    runCmd('undo');
-                  }}
-                  className="p-2 rounded-xl hover:bg-surface-low transition-colors shrink-0"
-                  title="Undo"
-                >
-                  <Undo2 className="w-4 h-4" />
-                </button>
-                <button
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    runCmd('redo');
-                  }}
-                  className="p-2 rounded-xl hover:bg-surface-low transition-colors shrink-0"
-                  title="Redo"
-                >
-                  <Redo2 className="w-4 h-4" />
-                </button>
+                {!showHighlights && (
+                  <button
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      setShowHighlights(true);
+                    }}
+                    className="flex items-center -space-x-2 pl-1 pr-0.5 py-1 hover:opacity-80 transition-opacity shrink-0"
+                    title="More highlight colors"
+                  >
+                    <span className="w-4 h-4 rounded-full bg-[#e68a5c] ring-1 ring-surface-low" />
+                    <span className="w-4 h-4 rounded-full bg-[#e26d9f] ring-1 ring-surface-low" />
+                    <span className="w-4 h-4 rounded-full bg-[#8d6ee8] ring-1 ring-surface-low" />
+                  </button>
+                )}
               </div>
 
-              {/* Pinned Minimize Toolbar Button */}
-              <button
-                onClick={() => {
-                  setShowHighlights(false);
-                  setToolbarExpanded(false);
-                }}
-                className="p-2 rounded-xl hover:bg-surface-low text-muted-foreground hover:text-foreground shrink-0 border-l border-border/50 ml-1 pl-2.5"
-                title="Minimize formatting bar"
-                aria-label="Minimize formatting bar"
-              >
-                <ChevronDown className="w-4 h-4" />
-              </button>
+              {/* Formatting Action Tiles */}
+              {[
+                { label: 'Bold', icon: Bold, onClick: () => runCmd('bold') },
+                { label: 'Italic', icon: Italic, onClick: () => runCmd('italic') },
+                { label: 'Under', icon: Underline, onClick: () => runCmd('underline') },
+                { label: 'Strike', icon: Strikethrough, onClick: () => runCmd('strikeThrough') },
+                { label: 'Heading', icon: Heading2, onClick: toggleHeading },
+                { label: 'Bullets', icon: List, onClick: () => runCmd('insertUnorderedList') },
+                { label: 'Numbers', icon: ListOrdered, onClick: () => runCmd('insertOrderedList') },
+                { label: 'Quote', icon: Quote, onClick: () => runCmd('formatBlock', 'BLOCKQUOTE') },
+                { label: 'Clear', icon: Eraser, onClick: clearFormatting },
+                { label: 'Undo', icon: Undo2, onClick: () => runCmd('undo') },
+                { label: 'Redo', icon: Redo2, onClick: () => runCmd('redo') },
+              ].map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.label}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      item.onClick();
+                    }}
+                    className="shrink-0 min-w-[60px] px-2.5 py-2 rounded-2xl bg-surface-low hover:bg-surface-mid flex flex-col items-center justify-center gap-1 transition-colors active:scale-95"
+                    title={item.label}
+                  >
+                    <Icon className="w-4 h-4" />
+                    <span className="text-[10px] font-semibold">{item.label}</span>
+                  </button>
+                );
+              })}
             </div>
+
+            <button
+              onClick={() => {
+                setShowHighlights(false);
+                setToolbarExpanded(false);
+              }}
+              className="w-full pb-2.5 pt-0.5 flex items-center justify-center gap-1 text-[10px] font-semibold text-muted-foreground/80 hover:text-foreground transition-colors"
+            >
+              <ChevronDown className="w-3 h-3" />
+              <span>Hide formatting</span>
+            </button>
           </div>
         )}
       </div>
