@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   Bold,
@@ -6,9 +7,14 @@ import {
   ChevronDown,
   ChevronUp,
   Eraser,
+  ExternalLink,
+  Hash,
+  Heading1,
   Heading2,
+  Heading3,
   Highlighter,
   Italic,
+  Link2,
   List,
   ListOrdered,
   MoreVertical,
@@ -38,6 +44,7 @@ export interface PendingScriptureInsert {
 
 interface NoteEditorPaneProps {
   note: SermonNote;
+  allNotes?: SermonNote[];
   isBibleOpen: boolean;
   activeAnchorId: string | null;
   autoDetectRefs: boolean;
@@ -53,6 +60,7 @@ interface NoteEditorPaneProps {
   onOpenNoteSettings?: () => void;
   onUpdateNote: (updated: SermonNote) => void;
   onDeleteNote: (noteId: string) => void;
+  onOpenNoteById?: (noteId: string) => void;
   onJumpToScripture: (target: {
     bookId: number;
     chapter: number;
@@ -236,6 +244,7 @@ function autoLinkScriptureInElement(root: HTMLElement, defaultVersion: string): 
 
 export function NoteEditorPane({
   note,
+  allNotes = [],
   isBibleOpen,
   activeAnchorId,
   autoDetectRefs,
@@ -251,6 +260,7 @@ export function NoteEditorPane({
   onOpenNoteSettings,
   onUpdateNote,
   onDeleteNote,
+  onOpenNoteById,
   onJumpToScripture,
 }: NoteEditorPaneProps) {
   const editorRef = useRef<HTMLDivElement | null>(null);
@@ -268,9 +278,20 @@ export function NoteEditorPane({
   const [showVersesList, setShowVersesList] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
+  // Hyperlink modal state (External URL | Another Note | Section Heading)
+  const [showLinkModal, setShowLinkModal] = useState(false);
+  const [linkTab, setLinkTab] = useState<'url' | 'note' | 'section'>('url');
+  const [linkUrl, setLinkUrl] = useState('');
+  const [linkText, setLinkText] = useState('');
+  const [linkNoteQuery, setLinkNoteQuery] = useState('');
+  const [sectionHeadings, setSectionHeadings] = useState<{ id: string; text: string; level: string }[]>([]);
+
   useEffect(() => {
     const onBack = (e: Event) => {
-      if (showDeleteConfirm) {
+      if (showLinkModal) {
+        e.preventDefault();
+        setShowLinkModal(false);
+      } else if (showDeleteConfirm) {
         e.preventDefault();
         setShowDeleteConfirm(false);
       } else if (showVersesList) {
@@ -283,7 +304,7 @@ export function NoteEditorPane({
     };
     window.addEventListener('scribepad-back', onBack);
     return () => window.removeEventListener('scribepad-back', onBack);
-  }, [showDeleteConfirm, showVersesList, showMoreMenu]);
+  }, [showLinkModal, showDeleteConfirm, showVersesList, showMoreMenu]);
 
   const availableTags = useMemo(() => {
     const seen = new Set<string>();
@@ -508,31 +529,134 @@ export function NoteEditorPane({
     emitEditorContent();
   };
 
-  const toggleHeading = () => {
+  const toggleHeadingLevel = (level: 'H1' | 'H2' | 'H3') => {
     editorRef.current?.focus();
-    const block = document.queryCommandValue('formatBlock');
-    if (block && block.toLowerCase().includes('h2')) {
+    const block = (document.queryCommandValue('formatBlock') || '').toLowerCase();
+    if (block.includes(level.toLowerCase())) {
       document.execCommand('formatBlock', false, 'P');
     } else {
-      document.execCommand('formatBlock', false, 'H2');
+      document.execCommand('formatBlock', false, level);
     }
     emitEditorContent();
   };
 
+  const openLinkModal = () => {
+    saveSelection();
+    const sel = window.getSelection();
+    const selectedText = sel && !sel.isCollapsed ? sel.toString().trim() : '';
+    setLinkText(selectedText);
+    setLinkUrl('');
+    setLinkNoteQuery('');
+    setLinkTab('url');
+
+    // Collect H1/H2/H3 headings inside this note for section jumping
+    const el = editorRef.current;
+    const found: { id: string; text: string; level: string }[] = [];
+    if (el) {
+      const headingEls = el.querySelectorAll('h1, h2, h3');
+      headingEls.forEach((h, idx) => {
+        const text = (h.textContent || '').trim();
+        if (!text) return;
+        let id = h.getAttribute('id') || '';
+        if (!id) {
+          id = `sec-${idx}-${text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 28) || 'heading'}`;
+          h.setAttribute('id', id);
+        }
+        found.push({ id, text, level: h.tagName });
+      });
+    }
+    setSectionHeadings(found);
+    setShowLinkModal(true);
+  };
+
+  const insertHyperlinkHTML = (html: string) => {
+    const el = editorRef.current;
+    if (!el) return;
+    el.focus();
+    const sel = window.getSelection();
+    let range: Range;
+    if (savedRangeRef.current && el.contains(savedRangeRef.current.startContainer)) {
+      range = savedRangeRef.current.cloneRange();
+    } else {
+      range = document.createRange();
+      range.selectNodeContents(el);
+      range.collapse(false);
+    }
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+
+    const temp = document.createElement('div');
+    temp.innerHTML = `${html}&nbsp;`;
+    const frag = document.createDocumentFragment();
+    let lastNode: Node | null = null;
+    while (temp.firstChild) {
+      lastNode = frag.appendChild(temp.firstChild);
+    }
+    range.deleteContents();
+    range.insertNode(frag);
+
+    if (lastNode) {
+      const after = document.createRange();
+      after.setStartAfter(lastNode);
+      after.collapse(true);
+      sel?.removeAllRanges();
+      sel?.addRange(after);
+      savedRangeRef.current = after.cloneRange();
+    }
+    emitEditorContent();
+    setShowLinkModal(false);
+  };
+
   const handleEditorClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    const target = (e.target as HTMLElement).closest('[data-book-id]') as HTMLElement | null;
-    if (!target) return;
-    const bookId = Number(target.getAttribute('data-book-id'));
-    const chapter = Number(target.getAttribute('data-chapter'));
-    const versesStr = target.getAttribute('data-verses') || '1';
-    const version = target.getAttribute('data-version') || note.defaultVersion;
-    const verses = versesStr
-      .split(',')
-      .map((s) => parseInt(s.trim(), 10))
-      .filter((n) => !isNaN(n));
-    if (bookId && chapter && verses.length > 0) {
+    const eventTarget = e.target as HTMLElement;
+
+    // 1. Scripture reference or quote block
+    const scriptureTarget = eventTarget.closest('[data-book-id]') as HTMLElement | null;
+    if (scriptureTarget) {
+      const bookId = Number(scriptureTarget.getAttribute('data-book-id'));
+      const chapter = Number(scriptureTarget.getAttribute('data-chapter'));
+      const versesStr = scriptureTarget.getAttribute('data-verses') || '1';
+      const version = scriptureTarget.getAttribute('data-version') || note.defaultVersion;
+      const verses = versesStr
+        .split(',')
+        .map((s) => parseInt(s.trim(), 10))
+        .filter((n) => !isNaN(n));
+      if (bookId && chapter && verses.length > 0) {
+        e.preventDefault();
+        onJumpToScripture({ bookId, chapter, verses, version });
+        return;
+      }
+    }
+
+    // 2. Internal or external hyperlinks
+    const anchor = eventTarget.closest('a') as HTMLAnchorElement | null;
+    if (!anchor) return;
+    const linkType = anchor.getAttribute('data-link-type');
+    const noteId = anchor.getAttribute('data-note-id');
+    const sectionId = anchor.getAttribute('data-section-id');
+
+    if (linkType === 'note' || noteId) {
       e.preventDefault();
-      onJumpToScripture({ bookId, chapter, verses, version });
+      if (noteId && onOpenNoteById) onOpenNoteById(noteId);
+      return;
+    }
+
+    if (linkType === 'section' || sectionId) {
+      e.preventDefault();
+      const targetId = sectionId || (anchor.getAttribute('href') || '').replace(/^#section:/, '');
+      const el = editorRef.current?.querySelector(`#${CSS.escape(targetId)}`) as HTMLElement | null;
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.classList.add('verse-flash');
+        window.setTimeout(() => el.classList.remove('verse-flash'), 1500);
+      }
+      return;
+    }
+
+    const href = anchor.getAttribute('href') || '';
+    if (/^https?:\/\//i.test(href)) {
+      e.preventDefault();
+      window.open(href, '_blank', 'noopener,noreferrer');
     }
   };
 
@@ -998,7 +1122,10 @@ export function NoteEditorPane({
                 { label: 'Italic', icon: Italic, onClick: () => runCmd('italic') },
                 { label: 'Under', icon: Underline, onClick: () => runCmd('underline') },
                 { label: 'Strike', icon: Strikethrough, onClick: () => runCmd('strikeThrough') },
-                { label: 'Heading', icon: Heading2, onClick: toggleHeading },
+                { label: 'H1', icon: Heading1, onClick: () => toggleHeadingLevel('H1') },
+                { label: 'H2', icon: Heading2, onClick: () => toggleHeadingLevel('H2') },
+                { label: 'H3', icon: Heading3, onClick: () => toggleHeadingLevel('H3') },
+                { label: 'Link', icon: Link2, onClick: openLinkModal },
                 { label: 'Bullets', icon: List, onClick: () => runCmd('insertUnorderedList') },
                 { label: 'Numbers', icon: ListOrdered, onClick: () => runCmd('insertOrderedList') },
                 { label: 'Quote', icon: Quote, onClick: () => runCmd('formatBlock', 'BLOCKQUOTE') },
@@ -1038,131 +1165,333 @@ export function NoteEditorPane({
         )}
       </div>
 
-      {/* List Verses Sheet (visual run-through of every quoted/annotated scripture in this note) */}
-      {showVersesList && (
-        <div
-          className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
-          onClick={() => setShowVersesList(false)}
-        >
+      {/* List Verses Sheet (Portal to viewport to prevent transform clipping) */}
+      {showVersesList &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            className="w-full sm:max-w-md max-h-[75vh] rounded-t-[28px] sm:rounded-[28px] bg-card border border-border/70 shadow-2xl flex flex-col overflow-hidden sheet-enter"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[100] bg-black/35 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
+            onClick={() => setShowVersesList(false)}
           >
-            <div className="px-5 py-4 border-b border-border/50 flex items-center justify-between">
-              <div>
-                <h3 className="text-sm font-extrabold tracking-tight">
-                  Verses in This Note
-                </h3>
-                <p className="text-[11px] text-muted-foreground">
-                  {note.anchors.length} linked {note.anchors.length === 1 ? 'passage' : 'passages'}
-                </p>
-              </div>
-              <button
-                onClick={() => setShowVersesList(false)}
-                className="p-2 rounded-full hover:bg-surface-low text-muted-foreground"
-                aria-label="Close verses list"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
-              {note.anchors.length === 0 ? (
-                <div className="py-10 text-center space-y-1.5">
-                  <p className="text-sm font-bold">No verses linked yet</p>
-                  <p className="text-xs text-muted-foreground">
-                    Open the Bible and tap Quote or Annotate on any verse.
+            <div
+              className="w-full sm:max-w-md max-h-[75vh] rounded-t-[28px] sm:rounded-[28px] bg-card border border-border/70 shadow-2xl flex flex-col overflow-hidden sheet-enter"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 py-4 border-b border-border/50 flex items-center justify-between">
+                <div>
+                  <h3 className="text-sm font-extrabold tracking-tight">
+                    Verses in This Note
+                  </h3>
+                  <p className="text-[11px] text-muted-foreground">
+                    {note.anchors.length} linked {note.anchors.length === 1 ? 'passage' : 'passages'}
                   </p>
                 </div>
-              ) : (
-                note.anchors.map((a) => {
-                  const colorMeta = HIGHLIGHT_COLORS[a.color];
-                  return (
+                <button
+                  onClick={() => setShowVersesList(false)}
+                  className="p-2 rounded-full hover:bg-surface-low text-muted-foreground"
+                  aria-label="Close verses list"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
+                {note.anchors.length === 0 ? (
+                  <div className="py-10 text-center space-y-1.5">
+                    <p className="text-sm font-bold">No verses linked yet</p>
+                    <p className="text-xs text-muted-foreground">
+                      Open the Bible and tap Quote or Annotate on any verse.
+                    </p>
+                  </div>
+                ) : (
+                  note.anchors.map((a) => {
+                    const colorMeta = HIGHLIGHT_COLORS[a.color];
+                    return (
+                      <button
+                        key={a.id}
+                        onClick={() => {
+                          setShowVersesList(false);
+                          onJumpToScripture({
+                            bookId: a.bookId,
+                            chapter: a.chapter,
+                            verses: a.verses,
+                            version: a.version,
+                          });
+                        }}
+                        className="w-full text-left rounded-2xl bg-surface-low/65 hover:bg-surface-mid p-4 space-y-1.5 transition-colors"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-2 text-xs font-extrabold">
+                            <span className={cn('w-2 h-2 rounded-full shrink-0', colorMeta.dot)} />
+                            {a.reference}
+                          </span>
+                          <span className="text-[10px] font-bold text-muted-foreground">
+                            {a.version}
+                          </span>
+                        </div>
+                        {a.textSnapshot && (
+                          <p className="text-xs font-serif text-foreground/85 leading-relaxed line-clamp-3">
+                            &ldquo;{a.textSnapshot}&rdquo;
+                          </p>
+                        )}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Delete Note Confirmation Modal (Portal to viewport to prevent transform clipping) */}
+      {showDeleteConfirm &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[100] bg-black/40 backdrop-blur-[2px] flex items-center justify-center p-5"
+            onClick={() => setShowDeleteConfirm(false)}
+          >
+            <div
+              className="w-full max-w-sm rounded-[28px] bg-card border border-border/70 shadow-2xl p-6 space-y-5 sheet-enter"
+              onClick={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="delete-note-title"
+            >
+              <div className="flex items-start gap-3.5">
+                <div className="w-10 h-10 rounded-full bg-destructive/10 text-destructive flex items-center justify-center shrink-0">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div className="space-y-1 min-w-0">
+                  <h3 id="delete-note-title" className="text-base font-extrabold tracking-tight">
+                    Delete this note?
+                  </h3>
+                  <p className="text-xs text-muted-foreground leading-relaxed">
+                    &ldquo;{note.title?.trim() || 'Untitled Note'}&rdquo; will be permanently removed along with its linked scripture highlights.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowDeleteConfirm(false)}
+                  className="flex-1 py-2.5 rounded-full bg-surface-low hover:bg-surface-mid text-xs font-bold transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowDeleteConfirm(false);
+                    onDeleteNote(note.id);
+                  }}
+                  className="flex-1 py-2.5 rounded-full bg-destructive text-destructive-foreground hover:opacity-90 text-xs font-bold transition-opacity"
+                >
+                  Delete
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Insert Hyperlink Modal (External URL | Another Note | Section Heading) */}
+      {showLinkModal &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[100] bg-black/40 backdrop-blur-[2px] flex items-end sm:items-center justify-center p-0 sm:p-4"
+            onClick={() => setShowLinkModal(false)}
+          >
+            <div
+              className="w-full sm:max-w-md max-h-[80vh] rounded-t-[28px] sm:rounded-[28px] bg-card border border-border/70 shadow-2xl flex flex-col overflow-hidden sheet-enter"
+              onClick={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
+            >
+              <div className="px-5 py-4 border-b border-border/50 flex items-center justify-between">
+                <h3 className="text-sm font-extrabold tracking-tight flex items-center gap-2">
+                  <Link2 className="w-4 h-4 text-primary" />
+                  Add Link
+                </h3>
+                <button
+                  onClick={() => setShowLinkModal(false)}
+                  className="p-2 rounded-full hover:bg-surface-low text-muted-foreground"
+                  aria-label="Close link modal"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* 3-Tab Switcher */}
+              <div className="px-5 pt-3">
+                <div className="grid grid-cols-3 gap-1 bg-surface-low p-1 rounded-full">
+                  {([
+                    { id: 'url', label: 'Web URL', icon: ExternalLink },
+                    { id: 'note', label: 'Note', icon: BookOpen },
+                    { id: 'section', label: 'Section', icon: Hash },
+                  ] as const).map((t) => {
+                    const Icon = t.icon;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        onClick={() => setLinkTab(t.id)}
+                        className={cn(
+                          'flex items-center justify-center gap-1.5 py-2 rounded-full text-xs font-bold transition-colors',
+                          linkTab === t.id
+                            ? 'bg-card shadow-sm text-foreground'
+                            : 'text-muted-foreground hover:text-foreground'
+                        )}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                        <span>{t.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="p-5 space-y-3 overflow-y-auto flex-1">
+                {linkTab === 'url' && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const raw = linkUrl.trim();
+                      if (!raw) return;
+                      const normalized = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+                      const label = linkText.trim() || raw;
+                      insertHyperlinkHTML(
+                        `<a href="${escapeHTML(normalized)}" target="_blank" rel="noopener noreferrer" data-link-type="url">${escapeHTML(label)}</a>`
+                      );
+                    }}
+                    className="space-y-3"
+                  >
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider px-1">
+                        URL
+                      </label>
+                      <input
+                        type="text"
+                        value={linkUrl}
+                        onChange={(e) => setLinkUrl(e.target.value)}
+                        placeholder="https://example.com"
+                        autoFocus
+                        className="w-full px-4 py-2.5 rounded-2xl bg-surface-low text-sm outline-none focus:ring-2 focus:ring-primary/50"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider px-1">
+                        Display Text (optional)
+                      </label>
+                      <input
+                        type="text"
+                        value={linkText}
+                        onChange={(e) => setLinkText(e.target.value)}
+                        placeholder="Label shown in note"
+                        className="w-full px-4 py-2.5 rounded-2xl bg-surface-low text-sm outline-none focus:ring-2 focus:ring-primary/50"
+                      />
+                    </div>
                     <button
-                      key={a.id}
-                      onClick={() => {
-                        setShowVersesList(false);
-                        onJumpToScripture({
-                          bookId: a.bookId,
-                          chapter: a.chapter,
-                          verses: a.verses,
-                          version: a.version,
-                        });
-                      }}
-                      className="w-full text-left rounded-2xl bg-surface-low/65 hover:bg-surface-mid p-4 space-y-1.5 transition-colors"
+                      type="submit"
+                      disabled={!linkUrl.trim()}
+                      className="w-full py-2.5 rounded-full btn-honey text-xs font-extrabold disabled:opacity-40 transition-opacity"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-2 text-xs font-extrabold">
-                          <span className={cn('w-2 h-2 rounded-full shrink-0', colorMeta.dot)} />
-                          {a.reference}
-                        </span>
-                        <span className="text-[10px] font-bold text-muted-foreground">
-                          {a.version}
-                        </span>
-                      </div>
-                      {a.textSnapshot && (
-                        <p className="text-xs font-serif text-foreground/85 leading-relaxed line-clamp-3">
-                          &ldquo;{a.textSnapshot}&rdquo;
+                      Insert Link
+                    </button>
+                  </form>
+                )}
+
+                {linkTab === 'note' && (
+                  <div className="space-y-2.5">
+                    <input
+                      type="text"
+                      value={linkNoteQuery}
+                      onChange={(e) => setLinkNoteQuery(e.target.value)}
+                      placeholder="Search your notes…"
+                      className="w-full px-4 py-2.5 rounded-2xl bg-surface-low text-sm outline-none focus:ring-2 focus:ring-primary/50"
+                    />
+                    <div className="space-y-1.5 max-h-60 overflow-y-auto">
+                      {allNotes
+                        .filter(
+                          (n) =>
+                            n.id !== note.id &&
+                            (!linkNoteQuery.trim() ||
+                              (n.title || '').toLowerCase().includes(linkNoteQuery.trim().toLowerCase()))
+                        )
+                        .map((target) => {
+                          const label = linkText.trim() || target.title || 'Untitled Note';
+                          return (
+                            <button
+                              key={target.id}
+                              type="button"
+                              onClick={() =>
+                                insertHyperlinkHTML(
+                                  `<a href="#note:${escapeHTML(target.id)}" class="sp-note-link" data-link-type="note" data-note-id="${escapeHTML(target.id)}">${escapeHTML(label)}</a>`
+                                )
+                              }
+                              className="w-full text-left px-4 py-3 rounded-2xl bg-surface-low/70 hover:bg-surface-mid flex items-center justify-between gap-2 transition-colors"
+                            >
+                              <div className="min-w-0">
+                                <p className="text-xs font-bold truncate">{target.title || 'Untitled Note'}</p>
+                                <p className="text-[10px] text-muted-foreground">{target.date}</p>
+                              </div>
+                              <span className="text-[10px] font-bold text-primary shrink-0">Link →</span>
+                            </button>
+                          );
+                        })}
+                      {allNotes.filter((n) => n.id !== note.id).length === 0 && (
+                        <p className="py-6 text-center text-xs text-muted-foreground">
+                          Create another note first to link to it.
                         </p>
                       )}
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+                    </div>
+                  </div>
+                )}
 
-      {/* Delete Note Confirmation Modal */}
-      {showDeleteConfirm && (
-        <div
-          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-[2px] flex items-center justify-center p-5"
-          onClick={() => setShowDeleteConfirm(false)}
-        >
-          <div
-            className="w-full max-w-sm rounded-[28px] bg-card border border-border/70 shadow-2xl p-6 space-y-5 sheet-enter"
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="delete-note-title"
-          >
-            <div className="flex items-start gap-3.5">
-              <div className="w-10 h-10 rounded-full bg-destructive/10 text-destructive flex items-center justify-center shrink-0">
-                <Trash2 className="w-5 h-5" />
-              </div>
-              <div className="space-y-1 min-w-0">
-                <h3 id="delete-note-title" className="text-base font-extrabold tracking-tight">
-                  Delete this note?
-                </h3>
-                <p className="text-xs text-muted-foreground leading-relaxed">
-                  &ldquo;{note.title?.trim() || 'Untitled Note'}&rdquo; will be permanently removed along with its linked scripture highlights.
-                </p>
+                {linkTab === 'section' && (
+                  <div className="space-y-1.5 max-h-64 overflow-y-auto">
+                    {sectionHeadings.length === 0 ? (
+                      <div className="py-8 text-center space-y-1">
+                        <p className="text-xs font-bold">No headings in this note yet</p>
+                        <p className="text-[11px] text-muted-foreground">
+                          Add an H1, H2, or H3 heading first, then link straight to it.
+                        </p>
+                      </div>
+                    ) : (
+                      sectionHeadings.map((sec) => {
+                        const label = linkText.trim() || sec.text;
+                        return (
+                          <button
+                            key={sec.id}
+                            type="button"
+                            onClick={() =>
+                              insertHyperlinkHTML(
+                                `<a href="#section:${escapeHTML(sec.id)}" class="sp-section-link" data-link-type="section" data-section-id="${escapeHTML(sec.id)}">${escapeHTML(label)}</a>`
+                              )
+                            }
+                            className="w-full text-left px-4 py-3 rounded-2xl bg-surface-low/70 hover:bg-surface-mid flex items-center justify-between gap-2 transition-colors"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="px-1.5 py-0.5 rounded bg-card border border-border/60 text-[9px] font-extrabold text-muted-foreground shrink-0">
+                                {sec.level}
+                              </span>
+                              <span className="text-xs font-bold truncate">{sec.text}</span>
+                            </div>
+                            <span className="text-[10px] font-bold text-primary shrink-0">Jump →</span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
               </div>
             </div>
-
-            <div className="flex items-center gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={() => setShowDeleteConfirm(false)}
-                className="flex-1 py-2.5 rounded-full bg-surface-low hover:bg-surface-mid text-xs font-bold transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowDeleteConfirm(false);
-                  onDeleteNote(note.id);
-                }}
-                className="flex-1 py-2.5 rounded-full bg-destructive text-destructive-foreground hover:opacity-90 text-xs font-bold transition-opacity"
-              >
-                Delete
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

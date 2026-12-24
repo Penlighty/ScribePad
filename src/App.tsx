@@ -734,6 +734,7 @@ export function App() {
     activeNote ? (
       <NoteEditorPane
         note={activeNote}
+        allNotes={notes}
         isBibleOpen={isSideBySide ? isBibleOpen : primaryTab === 'note' ? companionOpen : true}
         activeAnchorId={activeAnchorId}
         autoDetectRefs={settings.autoDetectRefs}
@@ -757,6 +758,7 @@ export function App() {
         }}
         onUpdateNote={handleUpdateNote}
         onDeleteNote={handleDeleteNote}
+        onOpenNoteById={(id) => handleOpenNote(id)}
         onJumpToScripture={handleJumpToScripture}
       />
     ) : null;
@@ -917,6 +919,13 @@ export function App() {
                   setShowNotesPage(false);
                   setBibleOnlyMode(false);
                   handleOpenNote(noteId);
+                }
+              }}
+              onDeleteNotes={(ids) => {
+                const idSet = new Set(ids);
+                setNotes((prev) => prev.filter((n) => !idSet.has(n.id)));
+                if (activeNoteId && idSet.has(activeNoteId)) {
+                  setActiveNoteId(null);
                 }
               }}
               onOpenHome={() => {

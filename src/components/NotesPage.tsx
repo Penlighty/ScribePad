@@ -1,12 +1,15 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowUpDown,
+  Check,
   LayoutGrid,
   LayoutList,
   Plus,
   Search,
   Sparkles,
   Tag,
+  Trash2,
   X,
 } from 'lucide-react';
 import {
@@ -36,6 +39,7 @@ interface NotesPageProps {
   onAddCustomTag: (tag: string) => void;
   onCreateNote: (initialTag?: string) => void;
   onOpenNote: (noteId: string) => void;
+  onDeleteNotes?: (noteIds: string[]) => void;
   onOpenHome: () => void;
   onOpenBible: () => void;
   onOpenSettings: () => void;
@@ -100,6 +104,7 @@ export function NotesPage({
   onAddCustomTag,
   onCreateNote,
   onOpenNote,
+  onDeleteNotes,
   onOpenHome,
   onOpenBible,
   onOpenSettings,
@@ -114,7 +119,75 @@ export function NotesPage({
   const [newTagName, setNewTagName] = useState('');
   const resultsSectionRef = useRef<HTMLDivElement | null>(null);
 
+  // Multi-select state for long-press bulk delete
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [showBulkDeleteConfirm, setShowBulkDeleteConfirm] = useState(false);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
+  const longPressTriggeredRef = useRef(false);
+
+  const isSelecting = selectedIds.length > 0;
   const isPickerMode = Boolean(pendingAnchorLabel);
+
+  useEffect(() => {
+    const onBack = (e: Event) => {
+      if (showBulkDeleteConfirm) {
+        e.preventDefault();
+        setShowBulkDeleteConfirm(false);
+      } else if (selectedIds.length > 0) {
+        e.preventDefault();
+        setSelectedIds([]);
+      }
+    };
+    window.addEventListener('scribepad-back', onBack);
+    return () => window.removeEventListener('scribepad-back', onBack);
+  }, [showBulkDeleteConfirm, selectedIds.length]);
+
+  const cancelLongPress = () => {
+    if (longPressTimerRef.current) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressStartRef.current = null;
+  };
+
+  const handleCardPointerDown = (e: React.PointerEvent, noteId: string) => {
+    if (isPickerMode || !onDeleteNotes) return;
+    longPressTriggeredRef.current = false;
+    longPressStartRef.current = { x: e.clientX, y: e.clientY };
+    cancelLongPress();
+    longPressStartRef.current = { x: e.clientX, y: e.clientY };
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTriggeredRef.current = true;
+      try {
+        navigator.vibrate?.(18);
+      } catch {
+        // ignore
+      }
+      setSelectedIds((prev) => (prev.includes(noteId) ? prev : [...prev, noteId]));
+    }, 450);
+  };
+
+  const handleCardPointerMove = (e: React.PointerEvent) => {
+    if (!longPressStartRef.current) return;
+    const dx = Math.abs(e.clientX - longPressStartRef.current.x);
+    const dy = Math.abs(e.clientY - longPressStartRef.current.y);
+    if (dx > 10 || dy > 10) cancelLongPress();
+  };
+
+  const handleCardClick = (noteId: string) => {
+    if (longPressTriggeredRef.current) {
+      longPressTriggeredRef.current = false;
+      return;
+    }
+    if (isSelecting) {
+      setSelectedIds((prev) =>
+        prev.includes(noteId) ? prev.filter((id) => id !== noteId) : [...prev, noteId]
+      );
+      return;
+    }
+    onOpenNote(noteId);
+  };
 
   // Merge preset tags, user-created custom tags, and any tags already used on notes
   const allTags = useMemo(() => {
@@ -214,6 +287,49 @@ export function NotesPage({
   return (
     <div className="min-h-full bg-background flex flex-col">
       <main className="w-full max-w-xl mx-auto px-5 pt-7 pb-28 space-y-5 flex-1">
+        {/* Multi-Select Bulk Action Bar */}
+        {isSelecting && (
+          <div className="sticky top-2 z-30 rounded-2xl bg-secondary text-secondary-foreground px-3.5 py-2.5 shadow-lg flex items-center justify-between gap-2 sheet-enter">
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => setSelectedIds([])}
+                className="p-1.5 rounded-full hover:bg-white/10 transition-colors"
+                aria-label="Cancel selection"
+              >
+                <X className="w-4 h-4" />
+              </button>
+              <span className="text-xs font-extrabold truncate">
+                {selectedIds.length} selected
+              </span>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectedIds.length === filteredAndSorted.length) {
+                    setSelectedIds([]);
+                  } else {
+                    setSelectedIds(filteredAndSorted.map((n) => n.id));
+                  }
+                }}
+                className="px-2.5 py-1.5 rounded-full bg-white/12 hover:bg-white/20 text-[11px] font-bold transition-colors"
+              >
+                {selectedIds.length === filteredAndSorted.length ? 'Clear' : 'All'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowBulkDeleteConfirm(true)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-destructive text-destructive-foreground text-[11px] font-bold hover:opacity-90 transition-opacity"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Delete
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Picker Banner when quoting/annotating a Bible verse with no active note */}
         {isPickerMode && (
           <div className="rounded-2xl bg-primary/18 border border-primary/45 px-4 py-3.5 flex items-center justify-between gap-3 sheet-enter">
@@ -541,15 +657,40 @@ export function NotesPage({
               const tint = HIGHLIGHT_COLORS[tintKey];
               const firstTag = note.tags?.[0];
               const snippet = getPreviewSnippet(note, query);
+              const isSelected = selectedIds.includes(note.id);
               return (
                 <button
                   key={note.id}
-                  onClick={() => onOpenNote(note.id)}
-                  className="min-h-[160px] rounded-2xl bg-card border border-border/60 shadow-[0_4px_14px_rgba(40,35,31,0.04)] hover:border-primary/60 p-4 flex flex-col justify-between text-left transition-all active:scale-[0.98]"
+                  onPointerDown={(e) => handleCardPointerDown(e, note.id)}
+                  onPointerMove={handleCardPointerMove}
+                  onPointerUp={cancelLongPress}
+                  onPointerCancel={cancelLongPress}
+                  onPointerLeave={cancelLongPress}
+                  onContextMenu={(e) => {
+                    if (isSelecting || longPressTriggeredRef.current) e.preventDefault();
+                  }}
+                  onClick={() => handleCardClick(note.id)}
+                  className={cn(
+                    'relative min-h-[160px] rounded-2xl bg-card border shadow-[0_4px_14px_rgba(40,35,31,0.04)] p-4 flex flex-col justify-between text-left transition-all active:scale-[0.98] select-none',
+                    isSelected
+                      ? 'border-primary ring-2 ring-primary/50 bg-primary/10'
+                      : 'border-border/60 hover:border-primary/60'
+                  )}
                 >
                   <div className="space-y-2 w-full">
                     <div className="flex items-center justify-between gap-1.5">
-                      {firstTag ? (
+                      {isSelecting ? (
+                        <span
+                          className={cn(
+                            'w-5 h-5 rounded-full flex items-center justify-center shrink-0 transition-colors',
+                            isSelected
+                              ? 'bg-primary text-primary-foreground'
+                              : 'border-2 border-muted-foreground/40 bg-background'
+                          )}
+                        >
+                          {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                        </span>
+                      ) : firstTag ? (
                         <span
                           className={cn(
                             'px-2 py-0.5 rounded-full text-[9px] font-bold truncate max-w-[75%]',
@@ -611,15 +752,42 @@ export function NotesPage({
               const tintKey = PASTEL_ICON_COLORS[idx % PASTEL_ICON_COLORS.length];
               const tint = HIGHLIGHT_COLORS[tintKey];
               const snippet = getPreviewSnippet(note, query);
+              const isSelected = selectedIds.includes(note.id);
               return (
                 <button
                   key={note.id}
-                  onClick={() => onOpenNote(note.id)}
-                  className="w-full rounded-2xl bg-card border border-border/60 shadow-[0_4px_14px_rgba(40,35,31,0.04)] hover:border-primary/60 p-4 sm:p-5 flex flex-col gap-2.5 text-left transition-all active:scale-[0.99]"
+                  onPointerDown={(e) => handleCardPointerDown(e, note.id)}
+                  onPointerMove={handleCardPointerMove}
+                  onPointerUp={cancelLongPress}
+                  onPointerCancel={cancelLongPress}
+                  onPointerLeave={cancelLongPress}
+                  onContextMenu={(e) => {
+                    if (isSelecting || longPressTriggeredRef.current) e.preventDefault();
+                  }}
+                  onClick={() => handleCardClick(note.id)}
+                  className={cn(
+                    'w-full rounded-2xl bg-card border shadow-[0_4px_14px_rgba(40,35,31,0.04)] p-4 sm:p-5 flex flex-col gap-2.5 text-left transition-all active:scale-[0.99] select-none',
+                    isSelected
+                      ? 'border-primary ring-2 ring-primary/50 bg-primary/10'
+                      : 'border-border/60 hover:border-primary/60'
+                  )}
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <span className={cn('w-2 h-2 rounded-full shrink-0', tint.dot)} />
+                      {isSelecting ? (
+                        <span
+                          className={cn(
+                            'w-5 h-5 rounded-full flex items-center justify-center shrink-0 transition-colors',
+                            isSelected
+                              ? 'bg-primary text-primary-foreground'
+                              : 'border-2 border-muted-foreground/40 bg-background'
+                          )}
+                        >
+                          {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
+                        </span>
+                      ) : (
+                        <span className={cn('w-2 h-2 rounded-full shrink-0', tint.dot)} />
+                      )}
                       <h3 className="text-sm font-bold truncate">
                         <HighlightMatch text={note.title || 'Untitled Note'} query={query} />
                       </h3>
@@ -710,6 +878,59 @@ export function NotesPage({
           </button>
         </div>
       </nav>
+
+      {/* Bulk Delete Confirmation Modal (Portal to viewport) */}
+      {showBulkDeleteConfirm &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[100] bg-black/40 backdrop-blur-[2px] flex items-center justify-center p-5"
+            onClick={() => setShowBulkDeleteConfirm(false)}
+          >
+            <div
+              className="w-full max-w-sm rounded-[28px] bg-card border border-border/70 shadow-2xl p-6 space-y-5 sheet-enter"
+              onClick={(e) => e.stopPropagation()}
+              role="dialog"
+              aria-modal="true"
+            >
+              <div className="flex items-start gap-3.5">
+                <div className="w-10 h-10 rounded-full bg-destructive/10 text-destructive flex items-center justify-center shrink-0">
+                  <Trash2 className="w-5 h-5" />
+                </div>
+                <div className="space-y-1 min-w-0">
+                  <h3 className="text-base font-extrabold tracking-tight">
+                    Delete {selectedIds.length} {selectedIds.length === 1 ? 'note' : 'notes'}?
+                  </h3>
+                  <p className="text-xs text-muted-foreground leading-relaxed">
+                    The selected {selectedIds.length === 1 ? 'note' : 'notes'} and linked scripture highlights will be permanently removed.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowBulkDeleteConfirm(false)}
+                  className="flex-1 py-2.5 rounded-full bg-surface-low hover:bg-surface-mid text-xs font-bold transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDeleteNotes?.(selectedIds);
+                    setSelectedIds([]);
+                    setShowBulkDeleteConfirm(false);
+                  }}
+                  className="flex-1 py-2.5 rounded-full bg-destructive text-destructive-foreground hover:opacity-90 text-xs font-bold transition-opacity"
+                >
+                  Delete
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }
