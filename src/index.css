@@ -2,6 +2,14 @@
 @tailwind components;
 @tailwind utilities;
 
+@font-face {
+  font-family: 'Caveat';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('/fonts/Caveat.woff2') format('woff2');
+}
+
 @layer base {
   :root {
     --background: 36 33% 97%;         /* #faf8f4 warm alabaster */

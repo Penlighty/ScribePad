@@ -15,7 +15,7 @@ const NOTE_FONT_OPTIONS: { id: NoteFont; label: string; sample: string; cls: str
   { id: 'serif', label: 'Serif', sample: 'Newsreader', cls: 'font-serif' },
   { id: 'sans', label: 'Sans', sample: 'Inter', cls: 'font-sans' },
   { id: 'mono', label: 'Mono', sample: 'JetBrains', cls: 'font-mono' },
-  { id: 'script', label: 'Script', sample: 'Kalam', cls: 'font-script' },
+  { id: 'script', label: 'Script', sample: 'Caveat', cls: 'font-script' },
 ];
 
 const THEME_OPTIONS: { id: ThemeMode; label: string; swatch: string; icon: React.ElementType }[] = [
