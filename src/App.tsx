@@ -338,6 +338,11 @@ export function App() {
       existingAnchors={activeNote?.anchors || []}
       jumpTarget={jumpTarget}
       fontSize={settings.fontSize}
+      theme={settings.theme}
+      readerFont={settings.readerFont}
+      readerAlign={settings.readerAlign}
+      readerBrightness={settings.readerBrightness}
+      onUpdatePrefs={(patch) => updateSettings(patch)}
       isNoteSplitOpen={isSideBySide ? true : primaryTab === 'bible' && companionOpen}
       onToggleNoteSplit={
         !isSideBySide && primaryTab === 'bible' ? () => setCompanionOpen((v) => !v) : undefined

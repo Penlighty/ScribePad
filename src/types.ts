@@ -41,10 +41,16 @@ export interface SermonNote {
   updatedAt: string;
 }
 
+export type ReaderFont = 'serif' | 'sans' | 'mono';
+export type ReaderAlign = 'left' | 'center';
+
 export interface AppSettings {
   theme: ThemeMode;
-  fontSize: number;             // 14 - 22 px
-  defaultVersion: string;       // e.g. "KJV", "ESV", "NIV", "NLT"
+  fontSize: number;             // 13 - 24 px
+  readerFont: ReaderFont;
+  readerAlign: ReaderAlign;
+  readerBrightness: number;     // 0.65 - 1.0
+  defaultVersion: string;       // e.g. "NKJV", "KJV", "ESV", "NLT"
   floatingBubbleEnabled: boolean;
   floatingBubblePosition: { x: number; y: number };
   autoDetectRefs: boolean;

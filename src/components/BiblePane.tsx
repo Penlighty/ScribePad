@@ -1,16 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BookOpen,
+  AlignCenter,
+  AlignLeft,
   Check,
   ChevronLeft,
   ChevronRight,
-  Copy,
   Loader2,
-  PenLine,
-  Quote,
+  Moon,
   Search,
-  Sparkles,
-  StickyNote,
+  Sun,
   X,
 } from 'lucide-react';
 import {
@@ -24,7 +22,14 @@ import {
   searchBible,
 } from '@/services/bible';
 import { formatVerseRange, parseScriptureReference } from '@/lib/scripture-utils';
-import { HIGHLIGHT_COLORS, HighlightColor, ScriptureAnchor } from '@/types';
+import {
+  HIGHLIGHT_COLORS,
+  HighlightColor,
+  ReaderAlign,
+  ReaderFont,
+  ScriptureAnchor,
+  ThemeMode,
+} from '@/types';
 import { cn } from '@/lib/utils';
 import {
   AnnotateIcon,
@@ -48,6 +53,17 @@ interface BiblePaneProps {
   existingAnchors: ScriptureAnchor[];
   jumpTarget: BibleJumpTarget | null;
   fontSize: number;
+  theme?: ThemeMode;
+  readerFont?: ReaderFont;
+  readerAlign?: ReaderAlign;
+  readerBrightness?: number;
+  onUpdatePrefs?: (patch: {
+    theme?: ThemeMode;
+    fontSize?: number;
+    readerFont?: ReaderFont;
+    readerAlign?: ReaderAlign;
+    readerBrightness?: number;
+  }) => void;
   isNoteSplitOpen?: boolean;
   onToggleNoteSplit?: () => void;
   onCreateAnchor: (payload: {
@@ -71,6 +87,11 @@ export function BiblePane({
   existingAnchors,
   jumpTarget,
   fontSize,
+  theme = 'light',
+  readerFont = 'serif',
+  readerAlign = 'left',
+  readerBrightness = 1,
+  onUpdatePrefs,
   isNoteSplitOpen = false,
   onToggleNoteSplit,
   onCreateAnchor,
@@ -125,16 +146,51 @@ export function BiblePane({
   const [searchResults, setSearchResults] = useState<BibleSearchResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
 
+  const [showPrefs, setShowPrefs] = useState(false);
+
   const verseRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const pendingScrollVerses = useRef<number[] | null>(null);
   const spotlightLockUntilRef = useRef<number>(0);
+  const prevBookChapRef = useRef<string>(`${bookId}_${chapter}`);
 
   const currentBook = useMemo(() => getBookById(bookId), [bookId]);
   const pickerBook = useMemo(() => getBookById(pickerBookId), [pickerBookId]);
 
   const clearSpotlight = () => {
     if (spotlightVerses.length > 0) setSpotlightVerses([]);
+  };
+
+  const getTopVisibleVerse = (): number | null => {
+    const container = scrollContainerRef.current;
+    if (!container) return null;
+    const containerRect = container.getBoundingClientRect();
+    for (const v of verses) {
+      const el = verseRefs.current[v.verse];
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
+      if (r.bottom > containerRect.top + 12) return v.verse;
+    }
+    return null;
+  };
+
+  const handleVersionSelect = (newVersion: string) => {
+    if (newVersion.toUpperCase() === activeVersion.toUpperCase()) return;
+    // Preserve selected verse, or spotlighted verse, or current top visible verse
+    const preserved =
+      selectedVerses.length > 0
+        ? [...selectedVerses]
+        : spotlightVerses.length > 0
+          ? [...spotlightVerses]
+          : (() => {
+              const topV = getTopVisibleVerse();
+              return topV ? [topV] : [];
+            })();
+    if (preserved.length > 0) {
+      pendingScrollVerses.current = preserved;
+      setScrollSignal((n) => n + 1);
+    }
+    onVersionChange(newVersion);
   };
 
   const recordRecentRef = (bkId: number, ch: number) => {
@@ -166,9 +222,17 @@ export function BiblePane({
   // Load chapter whenever book, chapter, or translation changes
   useEffect(() => {
     let cancelled = false;
+    const bookChapKey = `${bookId}_${chapter}`;
+    const changedLocation = prevBookChapRef.current !== bookChapKey;
+    prevBookChapRef.current = bookChapKey;
+
     setIsLoading(true);
     setError('');
-    setSelectedVerses([]);
+    // Only clear selected verses when moving to a different book/chapter;
+    // keep them selected when merely switching Bible translations!
+    if (changedLocation) {
+      setSelectedVerses([]);
+    }
 
     fetchChapter(activeVersion, bookId, chapter)
       .then((data) => {
@@ -393,6 +457,7 @@ export function BiblePane({
               const opening = !showBookPicker;
               setShowBookPicker(opening);
               setShowSearch(false);
+              setShowPrefs(false);
               if (opening) {
                 setPickerBookId(bookId);
                 setPickerChapter(chapter);
@@ -418,7 +483,7 @@ export function BiblePane({
 
           <select
             value={activeVersion}
-            onChange={(e) => onVersionChange(e.target.value)}
+            onChange={(e) => handleVersionSelect(e.target.value)}
             className="px-2.5 py-1.5 rounded-full bg-surface-low hover:bg-surface-mid text-xs font-bold tracking-wide outline-none cursor-pointer transition-colors"
             title="Bible translation"
           >
@@ -435,6 +500,7 @@ export function BiblePane({
             onClick={() => {
               setShowSearch((v) => !v);
               setShowBookPicker(false);
+              setShowPrefs(false);
             }}
             className={cn(
               'p-1.5 rounded-full transition-colors',
@@ -445,18 +511,19 @@ export function BiblePane({
             <Search className="w-4 h-4" />
           </button>
           <button
-            onClick={handlePrevChapter}
-            className="p-1.5 rounded-full hover:bg-surface-mid text-muted-foreground transition-colors"
-            title="Previous chapter"
+            onClick={() => {
+              setShowPrefs((v) => !v);
+              setShowBookPicker(false);
+              setShowSearch(false);
+            }}
+            className={cn(
+              'px-2 py-1 rounded-full font-serif text-xs font-extrabold transition-colors',
+              showPrefs ? 'bg-primary text-primary-foreground' : 'hover:bg-surface-mid text-muted-foreground hover:text-foreground'
+            )}
+            title="Reader Preferences (font, size, color)"
+            aria-label="Bible reader preferences"
           >
-            <ChevronLeft className="w-4 h-4" />
-          </button>
-          <button
-            onClick={handleNextChapter}
-            className="p-1.5 rounded-full hover:bg-surface-mid text-muted-foreground transition-colors"
-            title="Next chapter"
-          >
-            <ChevronRight className="w-4 h-4" />
+            Aa
           </button>
           {onToggleNoteSplit && (
             <button
@@ -483,6 +550,151 @@ export function BiblePane({
           )}
         </div>
       </div>
+
+      {/* Scribera-Style Compact Bible Reader Preferences Popover */}
+      {showPrefs && (
+        <>
+          <div
+            className="absolute inset-0 z-20 bg-black/15 backdrop-blur-[1px]"
+            onClick={() => setShowPrefs(false)}
+          />
+          <div className="absolute right-2.5 top-[54px] z-30 w-[min(320px,calc(100%-20px))] rounded-2xl bg-card border border-border/80 shadow-[0_18px_40px_rgba(40,35,31,0.16)] p-4 space-y-4 sheet-enter">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground">
+                Reader Settings
+              </h3>
+              <button
+                onClick={() => setShowPrefs(false)}
+                className="p-1 rounded-full hover:bg-surface-mid text-muted-foreground"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {/* Brightness Slider */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-muted-foreground">Brightness</span>
+                <span className="font-bold">{Math.round(readerBrightness * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={65}
+                max={100}
+                step={5}
+                value={Math.round(readerBrightness * 100)}
+                onChange={(e) => onUpdatePrefs?.({ readerBrightness: Number(e.target.value) / 100 })}
+                className="w-full accent-[#f9bd3b]"
+              />
+            </div>
+
+            {/* Font Size Slider */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-muted-foreground">Text Size</span>
+                <span className="font-bold">{fontSize}px</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-bold text-muted-foreground">A</span>
+                <input
+                  type="range"
+                  min={13}
+                  max={24}
+                  step={1}
+                  value={fontSize}
+                  onChange={(e) => onUpdatePrefs?.({ fontSize: Number(e.target.value) })}
+                  className="flex-1 accent-[#f9bd3b]"
+                />
+                <span className="text-base font-extrabold">A</span>
+              </div>
+            </div>
+
+            {/* Font Family */}
+            <div className="space-y-1.5">
+              <span className="text-xs font-semibold text-muted-foreground">Font</span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {([
+                  { id: 'serif', label: 'Serif', cls: 'font-serif' },
+                  { id: 'sans', label: 'Sans', cls: 'font-sans' },
+                  { id: 'mono', label: 'Mono', cls: 'font-mono' },
+                ] as { id: ReaderFont; label: string; cls: string }[]).map((f) => (
+                  <button
+                    key={f.id}
+                    onClick={() => onUpdatePrefs?.({ readerFont: f.id })}
+                    className={cn(
+                      'py-1.5 rounded-xl text-xs font-semibold border transition-colors',
+                      f.cls,
+                      readerFont === f.id
+                        ? 'bg-primary text-primary-foreground border-primary'
+                        : 'bg-surface-low border-transparent hover:border-border'
+                    )}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Text Alignment */}
+            <div className="space-y-1.5">
+              <span className="text-xs font-semibold text-muted-foreground">Alignment</span>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  onClick={() => onUpdatePrefs?.({ readerAlign: 'left' })}
+                  className={cn(
+                    'flex items-center justify-center gap-1.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors',
+                    readerAlign === 'left'
+                      ? 'bg-primary text-primary-foreground border-primary'
+                      : 'bg-surface-low border-transparent hover:border-border'
+                  )}
+                >
+                  <AlignLeft className="w-3.5 h-3.5" /> Left
+                </button>
+                <button
+                  onClick={() => onUpdatePrefs?.({ readerAlign: 'center' })}
+                  className={cn(
+                    'flex items-center justify-center gap-1.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors',
+                    readerAlign === 'center'
+                      ? 'bg-primary text-primary-foreground border-primary'
+                      : 'bg-surface-low border-transparent hover:border-border'
+                  )}
+                >
+                  <AlignCenter className="w-3.5 h-3.5" /> Center
+                </button>
+              </div>
+            </div>
+
+            {/* Color Mode */}
+            <div className="space-y-1.5">
+              <span className="text-xs font-semibold text-muted-foreground">Color Mode</span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {([
+                  { id: 'light', label: 'Light', icon: Sun },
+                  { id: 'sepia', label: 'Sepia', icon: Sun },
+                  { id: 'dark', label: 'Dark', icon: Moon },
+                ] as { id: ThemeMode; label: string; icon: React.ElementType }[]).map((m) => {
+                  const Icon = m.icon;
+                  return (
+                    <button
+                      key={m.id}
+                      onClick={() => onUpdatePrefs?.({ theme: m.id })}
+                      className={cn(
+                        'flex items-center justify-center gap-1 py-1.5 rounded-xl text-xs font-semibold border transition-colors',
+                        theme === m.id
+                          ? 'bg-primary text-primary-foreground border-primary'
+                          : 'bg-surface-low border-transparent hover:border-border'
+                      )}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      {m.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </>
+      )}
 
       {/* Unified Compact Floating Stepped Reference Picker (Book → Ch → Verse) */}
       {showBookPicker && (
@@ -792,17 +1004,6 @@ export function BiblePane({
         </div>
       )}
 
-      {/* Subtle hint bar */}
-      <div className="shrink-0 px-4 py-1.5 bg-surface-low/60 text-[11px] text-muted-foreground flex items-center justify-between">
-        <span className="flex items-center gap-1.5">
-          <Sparkles className="w-3 h-3 text-secondary dark:text-primary" />
-          Tap any verse to highlight it in your note area
-        </span>
-        <span className="font-semibold uppercase tracking-wider text-[10px] opacity-75">
-          {activeVersion}
-        </span>
-      </div>
-
       {/* Chapter Reading Area — clears verse spotlight smoothly when user scrolls */}
       <div
         ref={scrollContainerRef}
@@ -821,14 +1022,25 @@ export function BiblePane({
             clearSpotlight();
           }
         }}
-        className="flex-1 overflow-y-auto px-5 py-6 pb-28"
+        style={{ filter: `brightness(${readerBrightness})` }}
+        className="flex-1 overflow-y-auto px-5 py-6 pb-20"
       >
-        <div className="max-w-xl mx-auto">
+        <div
+          className={cn(
+            'max-w-xl mx-auto',
+            readerAlign === 'center' && 'text-center'
+          )}
+        >
           <div className="mb-6">
             <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-muted-foreground">
               {currentBook.testament === 'OT' ? 'Old Testament' : 'New Testament'} · {activeVersion}
             </p>
-            <h2 className="font-serif text-3xl font-bold tracking-tight mt-1">
+            <h2
+              className={cn(
+                'text-3xl font-bold tracking-tight mt-1',
+                readerFont === 'sans' ? 'font-sans' : readerFont === 'mono' ? 'font-mono' : 'font-serif'
+              )}
+            >
               {currentBook.name} {chapter}
             </h2>
           </div>
@@ -853,7 +1065,13 @@ export function BiblePane({
               </button>
             </div>
           ) : (
-            <div className="space-y-2.5" style={{ fontSize: `${fontSize}px`, lineHeight: 1.8 }}>
+            <div
+              className={cn(
+                'space-y-2.5',
+                readerFont === 'sans' ? 'font-sans' : readerFont === 'mono' ? 'font-mono' : 'font-serif'
+              )}
+              style={{ fontSize: `${fontSize}px`, lineHeight: 1.8 }}
+            >
               {verses.map((v) => {
                 const isSelected = selectedVerses.includes(v.verse);
                 const linkedAnchor = verseAnchorMap.get(v.verse);
@@ -872,7 +1090,7 @@ export function BiblePane({
                       toggleVerse(v.verse);
                     }}
                     className={cn(
-                      'group relative px-2 py-1 rounded-xl cursor-pointer transition-all duration-300 font-serif',
+                      'group relative px-2 py-1 rounded-xl cursor-pointer transition-all duration-300',
                       hasSpotlight && !isSpotlighted && 'opacity-30',
                       hasSpotlight && isSpotlighted && 'opacity-100 bg-primary/12 shadow-[0_2px_14px_rgba(249,189,59,0.16)]',
                       !hasSpotlight && !linkedAnchor && !isSelected && 'hover:bg-surface-low/60'
@@ -914,6 +1132,46 @@ export function BiblePane({
           )}
         </div>
       </div>
+
+      {/* Sleek Lower Previous / Next Chapter Footer (hidden when verse action sheet is open) */}
+      {selectedVerses.length === 0 && (
+        <div className="shrink-0 z-20 px-4 py-2 bg-background/95 backdrop-blur-sm border-t border-border/40 flex items-center justify-between gap-3">
+          <button
+            onClick={handlePrevChapter}
+            disabled={bookId === 1 && chapter === 1}
+            className="w-10 h-10 rounded-full bg-surface-low hover:bg-surface-mid disabled:opacity-35 flex items-center justify-center transition-all active:scale-95"
+            title="Previous chapter"
+            aria-label="Previous chapter"
+          >
+            <ChevronLeft className="w-5 h-5" />
+          </button>
+
+          <button
+            onClick={() => {
+              setPickerBookId(bookId);
+              setPickerChapter(chapter);
+              setPickerVerseCount(verses.length || 30);
+              setPickerStep('chapter');
+              setShowBookPicker(true);
+              setShowPrefs(false);
+              setShowSearch(false);
+            }}
+            className="text-xs font-bold text-muted-foreground hover:text-foreground transition-colors truncate"
+          >
+            {currentBook.name} {chapter} · {activeVersion}
+          </button>
+
+          <button
+            onClick={handleNextChapter}
+            disabled={bookId === 66 && chapter === currentBook.chapters}
+            className="w-10 h-10 rounded-full bg-surface-low hover:bg-surface-mid disabled:opacity-35 flex items-center justify-center transition-all active:scale-95"
+            title="Next chapter"
+            aria-label="Next chapter"
+          >
+            <ChevronRight className="w-5 h-5" />
+          </button>
+        </div>
+      )}
 
       {/* Sleek Rounded-Top Bottom Action Sheet (matching reference style) */}
       {selectedVerses.length > 0 && (() => {

@@ -10,6 +10,9 @@ const fiveDaysAgoISO = new Date(Date.now() - 5 * 86400000).toISOString().slice(0
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'light',
   fontSize: 16,
+  readerFont: 'serif',
+  readerAlign: 'left',
+  readerBrightness: 1,
   defaultVersion: 'NKJV',
   floatingBubbleEnabled: true,
   floatingBubblePosition: { x: 24, y: 120 },
