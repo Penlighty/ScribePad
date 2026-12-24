@@ -329,6 +329,8 @@
   color: hsl(var(--muted-foreground));
   font-family: Lora, Georgia, serif;
   font-style: italic;
+  font-size: 0.9em;
+  line-height: 1.6;
 }
 .scribepad-editor .sp-inline-ref {
   display: inline;
@@ -345,13 +347,15 @@
   opacity: 0.72;
 }
 .scribepad-editor .sp-scripture-block {
-  margin: 1.1em 0;
-  padding: 0.85em 1em;
+  margin: 1em 0;
+  padding: 0.75em 0.95em;
   border-radius: 0.85rem;
   background-color: hsl(var(--surface-container-low));
   border: 1px solid hsl(var(--border) / 0.7);
   font-family: Lora, Georgia, serif;
   font-style: italic;
+  font-size: 0.9em;
+  line-height: 1.6;
   color: hsl(var(--foreground) / 0.88);
   cursor: pointer;
   transition: border-color 0.15s ease;
@@ -365,7 +369,7 @@
   gap: 0.35em;
   font-family: "Plus Jakarta Sans", system-ui, sans-serif;
   font-style: normal;
-  font-size: 0.72em;
+  font-size: 0.78em;
   font-weight: 700;
   letter-spacing: 0.02em;
   margin-bottom: 0.3em;
