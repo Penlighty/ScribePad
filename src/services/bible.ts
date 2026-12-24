@@ -4,9 +4,29 @@
  * and full chapter + single verse + keyword search support.
  */
 
-import { getOfflineChapter, searchOfflineTranslation } from './offline-bible';
+import {
+  getDownloadedVersionsMeta,
+  getOfflineChapter,
+  OFFLINE_CLEAN_VERSION,
+  repairLegacySpacing,
+  searchOfflineTranslation,
+} from './offline-bible';
 
-const CACHE_PREFIX = 'scribepad_bible_v1_';
+const CACHE_PREFIX = 'scribepad_bible_v2_';
+
+// One-time cleanup of stale v1 chapter caches that had stripped <br/> tags without spaces
+try {
+  const keysToDelete: string[] = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    if (k && k.startsWith('scribepad_bible_v1_')) {
+      keysToDelete.push(k);
+    }
+  }
+  keysToDelete.forEach((k) => localStorage.removeItem(k));
+} catch {
+  // ignore
+}
 
 export interface BibleTranslation {
   id: string;
@@ -229,6 +249,7 @@ function cleanVerseText(raw: string): string {
     .replace(/<S>\d+<\/S>/gi, '')
     .replace(/<br\s*\/?>/gi, ' ')
     .replace(/<\/?(?:p|div|li|h\d|blockquote)[^>]*>/gi, ' ')
+    .replace(/[\r\n\t]+/g, ' ')
     .replace(/<[^>]+>/g, '')
     .replace(/[\u24D0-\u24E9]/g, '') // remove circled letters like ⓒ ⓓ from CSB
     .replace(/\[(?:\d{1,3}|[A-Z]{1,3})\]/g, '') // remove footnote markers like [5], [AA]
@@ -272,9 +293,17 @@ export async function fetchChapter(
   const cacheKey = `${CACHE_PREFIX}ch_${ver}_${bookId}_${chapter}`;
 
   // 1. Check full offline IndexedDB translation first (instant & works 100% offline)
+  const offlineMeta = getDownloadedVersionsMeta()[ver];
+  const isOfflineClean = (offlineMeta?.cleanVersion ?? 0) >= OFFLINE_CLEAN_VERSION;
   const offlineVerses = await getOfflineChapter(ver, bookId, chapter);
+  const online = typeof navigator === 'undefined' || navigator.onLine;
   if (offlineVerses && offlineVerses.length > 0) {
-    return offlineVerses;
+    if (isOfflineClean || !online) {
+      return isOfflineClean
+        ? offlineVerses
+        : offlineVerses.map((v) => ({ ...v, text: repairLegacySpacing(v.text) }));
+    }
+    // Legacy offline download (created before <br/> -> ' ' fix): fall through to fetch clean chapter once while online
   }
 
   // 2. Check chapter localStorage cache
@@ -296,11 +325,20 @@ export async function fetchChapter(
   }
 
   // 3. Enforce offline-only availability if device is offline and version isn't downloaded
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+  if (!online) {
     throw new Error(`${getTranslationLabel(ver)} is not downloaded for offline use. Download it from the Versions list when online.`);
   }
 
-  let data = await fetchBollsJSON(`/get-text/${ver}/${bookId}/${chapter}/`);
+  let data: any;
+  try {
+    data = await fetchBollsJSON(`/get-text/${ver}/${bookId}/${chapter}/`);
+  } catch (err) {
+    // If live refresh of a legacy offline chapter fails (e.g. flaky network), return repaired offline verses
+    if (offlineVerses && offlineVerses.length > 0) {
+      return offlineVerses.map((v) => ({ ...v, text: repairLegacySpacing(v.text) }));
+    }
+    throw err;
+  }
   if (
     Array.isArray(data) &&
     data.length > 0 &&

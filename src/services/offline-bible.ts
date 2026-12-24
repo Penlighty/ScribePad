@@ -23,7 +23,10 @@ export interface OfflineVersionMeta {
   downloadedAt: string;
   verseCount: number;
   sizeBytes: number;
+  cleanVersion?: number;
 }
+
+export const OFFLINE_CLEAN_VERSION = 2;
 
 export interface OfflineSearchResult {
   pk: number;
@@ -40,10 +43,23 @@ function cleanOfflineText(raw: string): string {
     .replace(/<S>\d+<\/S>/gi, '')
     .replace(/<br\s*\/?>/gi, ' ')
     .replace(/<\/?(?:p|div|li|h\d|blockquote)[^>]*>/gi, ' ')
+    .replace(/[\r\n\t]+/g, ' ')
     .replace(/<[^>]+>/g, '')
     .replace(/[\u24D0-\u24E9]/g, '')
     .replace(/\[(?:\d{1,3}|[A-Z]{1,3})\]/g, '')
     .replace(/\s+([,.;:!?])/g, '$1')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+/**
+ * Best-effort spacing repair for verses cached/downloaded before <br/> -> ' ' fix.
+ */
+export function repairLegacySpacing(text: string): string {
+  if (!text) return '';
+  return text
+    .replace(/([.!?])([A-Z])/g, '$1 $2')
+    .replace(/(:)([""'A-Z])/g, '$1 $2')
     .replace(/\s{2,}/g, ' ')
     .trim();
 }
@@ -305,6 +321,7 @@ export async function downloadTranslationForOffline(id: string): Promise<Offline
     downloadedAt: new Date().toISOString(),
     verseCount: parsed.length,
     sizeBytes: rawText.length,
+    cleanVersion: OFFLINE_CLEAN_VERSION,
   };
   const all = getDownloadedVersionsMeta();
   all[ver] = meta;
