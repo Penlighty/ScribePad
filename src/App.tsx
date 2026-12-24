@@ -157,9 +157,15 @@ export function App() {
     handleUpdateNote(updated);
     setActiveAnchorId(newAnchor.id);
 
-    // If on the Bible tab in portrait, seamlessly open the Note pane underneath so user can type immediately
-    if (!isSideBySide && primaryTab === 'bible') {
-      setCompanionOpen(true);
+    // Seamless flow:
+    // - On Bible tab (portrait): open Note pane underneath so user can type immediately
+    // - On Note tab (portrait): minimize Bible pane after annotating so user can keep typing full-screen
+    if (!isSideBySide) {
+      if (primaryTab === 'bible') {
+        setCompanionOpen(true);
+      } else if (mode === 'annotate') {
+        setCompanionOpen(false);
+      }
     }
   };
 
