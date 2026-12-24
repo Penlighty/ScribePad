@@ -9,6 +9,7 @@ import {
   Plus,
   Search,
   Sparkles,
+  User,
   X,
 } from 'lucide-react';
 import {
@@ -21,12 +22,15 @@ import {
 import {
   DailyThoughtResult,
   DailyThoughtSlide,
-  fetchScriberaDailyThought,
+  SCRIBERA_URL,
+  getCachedDailyThought,
+  syncScriberaDailyThought,
 } from '@/services/daily-thoughts';
 import { cn, formatRelativeDate } from '@/lib/utils';
 import {
   BibleIcon,
   HomeIcon,
+  NoteIcon,
   SettingsIcon,
 } from '@/components/icons/ScribeIcons';
 
@@ -38,6 +42,9 @@ interface LibraryViewProps {
   onCreateNote: () => void;
   onCreateNoteFromThought: (slide: DailyThoughtSlide, date: string) => void;
   onOpenNote: (noteId: string, jumpTo?: ScriptureAnchor) => void;
+  onOpenBible: () => void;
+  onOpenNotes: () => void;
+  onOpenProfile: () => void;
   onOpenSettings: () => void;
 }
 
@@ -87,16 +94,14 @@ export function LibraryView({
   onCreateNote,
   onCreateNoteFromThought,
   onOpenNote,
+  onOpenBible,
+  onOpenNotes,
+  onOpenProfile,
   onOpenSettings,
 }: LibraryViewProps) {
   const [query, setQuery] = useState('');
   const [showSearch, setShowSearch] = useState(false);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
-
-  // Live Scribera Daily Thoughts state
-  const [thought, setThought] = useState<DailyThoughtResult | null>(null);
-  const [thoughtLoading, setThoughtLoading] = useState(true);
-  const [slideIndex, setSlideIndex] = useState(0);
 
   const calendarRef = useRef<HTMLDivElement | null>(null);
   const todayBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -105,6 +110,17 @@ export function LibraryView({
   const todayISO = useMemo(() => getTodayISO(), []);
   const activeThoughtDate = selectedDay || todayISO;
 
+  // Live Scribera Daily Thoughts state (hydrated synchronously from cache to prevent flicker)
+  const [thought, setThought] = useState<DailyThoughtResult | null>(() =>
+    getCachedDailyThought(todayISO)
+  );
+  const [thoughtLoading, setThoughtLoading] = useState<boolean>(() =>
+    !getCachedDailyThought(todayISO)
+  );
+  const [slideIndex, setSlideIndex] = useState(0);
+  const thoughtRef = useRef<DailyThoughtResult | null>(thought);
+  thoughtRef.current = thought;
+
   // Auto-scroll calendar so Today sits comfortably near the center
   useEffect(() => {
     requestAnimationFrame(() => {
@@ -112,21 +128,29 @@ export function LibraryView({
     });
   }, []);
 
-  // Fetch synchronized Daily Thoughts directly from Scribera's Firestore
+  // Stale-while-revalidate sync: keeps current card visible with zero spinner flash on day switch
   useEffect(() => {
     let cancelled = false;
-    setThoughtLoading(true);
-    setSlideIndex(0);
+    const cached = getCachedDailyThought(activeThoughtDate);
+    if (cached && cached.date !== thoughtRef.current?.date) {
+      setThought(cached);
+      setThoughtLoading(false);
+      setSlideIndex(0);
+    } else if (!thoughtRef.current) {
+      setThoughtLoading(true);
+    }
 
-    fetchScriberaDailyThought(activeThoughtDate)
-      .then((res) => {
+    syncScriberaDailyThought(activeThoughtDate, thoughtRef.current)
+      .then(({ result, changed }) => {
         if (cancelled) return;
-        setThought(res);
+        if (result && changed) {
+          setThought(result);
+          setSlideIndex(0);
+        }
         setThoughtLoading(false);
       })
       .catch(() => {
         if (cancelled) return;
-        setThought(null);
         setThoughtLoading(false);
       });
 
@@ -208,11 +232,12 @@ export function LibraryView({
               {showSearch ? <X className="w-4 h-4" /> : <Search className="w-4 h-4" />}
             </button>
             <button
-              onClick={onOpenSettings}
+              onClick={onOpenProfile}
               className="w-10 h-10 rounded-full bg-card shadow-sm border border-border/50 flex items-center justify-center text-foreground hover:bg-surface-low transition-colors"
-              title="Settings & Name"
+              title="Edit Profile"
+              aria-label="Edit Profile"
             >
-              <SettingsIcon className="w-4 h-4" />
+              <User className="w-4 h-4" />
             </button>
           </div>
         </header>
@@ -288,11 +313,17 @@ export function LibraryView({
               <Sparkles className="w-4 h-4 text-[#e0a82e]" />
               Daily Thoughts
             </h2>
-            {thought && (
-              <span className="text-[10px] font-semibold text-muted-foreground">
-                Synced from Scribera{!thought.isExactDate ? ` · ${thought.date}` : ''}
-              </span>
-            )}
+            <span className="text-[10px] font-semibold text-muted-foreground">
+              Powered by{' '}
+              <a
+                href={SCRIBERA_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-bold text-foreground underline underline-offset-2 decoration-border hover:decoration-foreground transition-colors"
+              >
+                Scribera
+              </a>
+            </span>
           </div>
 
           {thoughtLoading ? (
@@ -519,24 +550,24 @@ export function LibraryView({
         </section>
       </main>
 
-      {/* Clean Minimal Bottom Navigation Bar (no Quick tab clutter) */}
+      {/* Clean 5-Slot Bottom Navigation Bar: Home | Bible | + | Notes | Settings */}
       <nav className="fixed bottom-0 left-0 right-0 z-30 bg-card/90 backdrop-blur-md border-t border-border/50">
-        <div className="max-w-xl mx-auto px-8 h-[66px] flex items-center justify-between">
+        <div className="max-w-xl mx-auto px-5 h-[66px] flex items-center justify-between">
           <button
             onClick={() => {
               setSelectedDay(null);
               setQuery('');
               setShowSearch(false);
             }}
-            className="flex flex-col items-center gap-0.5 text-foreground"
+            className="flex flex-col items-center gap-0.5 text-foreground min-w-[48px]"
           >
             <HomeIcon className="w-5 h-5" />
             <span className="text-[10px] font-bold">Home</span>
           </button>
 
           <button
-            onClick={() => (latestNote ? onOpenNote(latestNote.id) : onCreateNote())}
-            className="flex flex-col items-center gap-0.5 text-muted-foreground hover:text-foreground transition-colors"
+            onClick={onOpenBible}
+            className="flex flex-col items-center gap-0.5 text-muted-foreground hover:text-foreground transition-colors min-w-[48px]"
           >
             <BibleIcon className="w-5 h-5" />
             <span className="text-[10px] font-semibold">Bible</span>
@@ -544,7 +575,7 @@ export function LibraryView({
 
           <button
             onClick={onCreateNote}
-            className="w-12 h-12 -mt-4 rounded-full btn-honey shadow-[0_8px_20px_rgba(249,189,59,0.42)] flex items-center justify-center hover:scale-105 active:scale-95 transition-transform"
+            className="w-12 h-12 -mt-4 rounded-full btn-honey shadow-[0_8px_20px_rgba(249,189,59,0.42)] flex items-center justify-center hover:scale-105 active:scale-95 transition-transform shrink-0"
             title="New note"
             aria-label="New note"
           >
@@ -552,8 +583,16 @@ export function LibraryView({
           </button>
 
           <button
+            onClick={onOpenNotes}
+            className="flex flex-col items-center gap-0.5 text-muted-foreground hover:text-foreground transition-colors min-w-[48px]"
+          >
+            <NoteIcon className="w-5 h-5" />
+            <span className="text-[10px] font-semibold">Notes</span>
+          </button>
+
+          <button
             onClick={onOpenSettings}
-            className="flex flex-col items-center gap-0.5 text-muted-foreground hover:text-foreground transition-colors"
+            className="flex flex-col items-center gap-0.5 text-muted-foreground hover:text-foreground transition-colors min-w-[48px]"
           >
             <SettingsIcon className="w-5 h-5" />
             <span className="text-[10px] font-semibold">Settings</span>

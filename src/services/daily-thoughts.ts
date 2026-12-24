@@ -1,18 +1,21 @@
 /**
  * Scribera Daily Thoughts Sync Service
  *
- * Synchronizes directly with Scribera's public Firestore collection
- * (`playground-651b1`: daily_thoughts/{YYYY-MM-DD} & daily_thoughts_schema/columns)
- * using the lightweight REST API — zero Firebase SDK bundle bloat.
- * Uses same-origin `/api/scribera` proxy first (for Preview), falling back
- * to direct `https://firestore.googleapis.com` for production web/Android builds.
+ * Synchronizes with Scribera's public Firestore collection (`playground-651b1`)
+ * using stale-while-revalidate caching (in-memory + localStorage) and
+ * `updateTime` comparison so switching dates never flickers while edits in
+ * Scribera still propagate cleanly.
  */
 
 const PROJECT_ID = 'playground-651b1';
 const BASE_PATH = `/v1/projects/${PROJECT_ID}/databases/(default)/documents`;
 const PROXY_BASE = '/api/scribera';
 const DIRECT_BASE = 'https://firestore.googleapis.com';
-const CACHE_PREFIX = 'scribepad_daily_thought_v1_';
+const CACHE_PREFIX = 'scribepad_dt_v2_';
+const SCHEMA_CACHE_KEY = 'scribepad_dt_schema_v2';
+const LATEST_CACHE_KEY = 'scribepad_dt_latest_v2';
+
+export const SCRIBERA_URL = 'https://www.scribera.space';
 
 export interface DailyThoughtSlide {
   id: string;
@@ -25,6 +28,7 @@ export interface DailyThoughtSlide {
 export interface DailyThoughtResult {
   date: string;
   isExactDate: boolean;
+  updateTime?: string;
   slides: DailyThoughtSlide[];
 }
 
@@ -56,6 +60,11 @@ const DEFAULT_COLUMNS: ColumnDef[] = [
     bgGradient: 'linear-gradient(135deg, #7c3aed 0%, #6d28d9 100%)',
   },
 ];
+
+// Fast in-memory cache to avoid redundant parsing/flicker on day switches
+const memoryCache = new Map<string, DailyThoughtResult>();
+let memorySchema: ColumnDef[] | null = null;
+let memorySchemaFetchedAt = 0;
 
 function tailwindGradientToCSS(tw: string | undefined, fallback: string): string {
   if (!tw) return fallback;
@@ -122,33 +131,126 @@ function getDateFromDocName(name: string): string {
   return parts[parts.length - 1] || '';
 }
 
+function saveToCache(key: string, value: DailyThoughtResult): void {
+  memoryCache.set(key, value);
+  try {
+    localStorage.setItem(`${CACHE_PREFIX}${key}`, JSON.stringify(value));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+function readFromCache(key: string): DailyThoughtResult | null {
+  if (memoryCache.has(key)) return memoryCache.get(key)!;
+  try {
+    const raw = localStorage.getItem(`${CACHE_PREFIX}${key}`);
+    if (raw) {
+      const parsed = JSON.parse(raw) as DailyThoughtResult;
+      if (parsed?.slides?.length > 0) {
+        memoryCache.set(key, parsed);
+        return parsed;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
 /**
- * Fetches Daily Thoughts for the target date from Scribera's Firestore.
- * Falls back gracefully to the latest available Daily Thought on Scribera if
- * today's entry hasn't been posted yet.
+ * Synchronously returns the best cached Daily Thought for a date
+ * (exact date cache first, else latest cached thought) so UI never flickers.
  */
-export async function fetchScriberaDailyThought(dateStr: string): Promise<DailyThoughtResult | null> {
-  const cacheKey = `${CACHE_PREFIX}${dateStr}`;
+export function getCachedDailyThought(dateStr: string): DailyThoughtResult | null {
+  const exact = readFromCache(dateStr);
+  if (exact) return exact;
+  try {
+    const raw = localStorage.getItem(LATEST_CACHE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as DailyThoughtResult;
+      if (parsed?.slides?.length > 0) return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function hasChanged(prev: DailyThoughtResult | null, next: DailyThoughtResult | null): boolean {
+  if (!prev && !next) return false;
+  if (!prev || !next) return true;
+  if (prev.date !== next.date) return true;
+  if (prev.updateTime && next.updateTime && prev.updateTime === next.updateTime) return false;
+  return JSON.stringify(prev.slides) !== JSON.stringify(next.slides);
+}
+
+async function getColumnsCached(): Promise<ColumnDef[]> {
+  // Reuse schema for 30 minutes to avoid redundant requests on every day tap
+  if (memorySchema && Date.now() - memorySchemaFetchedAt < 30 * 60 * 1000) {
+    return memorySchema;
+  }
+  try {
+    const raw = localStorage.getItem(SCHEMA_CACHE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { columns: ColumnDef[]; ts: number };
+      if (parsed?.columns?.length && Date.now() - parsed.ts < 30 * 60 * 1000) {
+        memorySchema = parsed.columns;
+        memorySchemaFetchedAt = parsed.ts;
+        return memorySchema;
+      }
+    }
+  } catch {
+    // ignore
+  }
 
   const schemaDoc = await fetchFirestoreJSON('/daily_thoughts_schema/columns');
-  const columns = parseColumns(schemaDoc);
+  const cols = parseColumns(schemaDoc);
+  memorySchema = cols;
+  memorySchemaFetchedAt = Date.now();
+  try {
+    localStorage.setItem(SCHEMA_CACHE_KEY, JSON.stringify({ columns: cols, ts: memorySchemaFetchedAt }));
+  } catch {
+    // ignore
+  }
+  return cols;
+}
+
+/**
+ * Checks Firestore for updates for `dateStr`.
+ * Returns `{ result, changed }` so callers only re-render when the database actually updated.
+ */
+export async function syncScriberaDailyThought(
+  dateStr: string,
+  previous: DailyThoughtResult | null
+): Promise<{ result: DailyThoughtResult | null; changed: boolean }> {
+  const columns = await getColumnsCached();
 
   // 1. Try exact requested date
   const dayDoc = await fetchFirestoreJSON(`/daily_thoughts/${dateStr}`);
   if (dayDoc) {
     const slides = parseThoughtDoc(dayDoc, columns);
     if (slides.length > 0) {
-      const result: DailyThoughtResult = { date: dateStr, isExactDate: true, slides };
-      try {
-        localStorage.setItem(cacheKey, JSON.stringify(result));
-      } catch {
-        // ignore
-      }
-      return result;
+      const next: DailyThoughtResult = {
+        date: dateStr,
+        isExactDate: true,
+        updateTime: dayDoc.updateTime,
+        slides,
+      };
+      saveToCache(dateStr, next);
+      return { result: next, changed: hasChanged(previous, next) };
     }
   }
 
-  // 2. Fallback: fetch the latest available thought from Scribera collection
+  // 2. Fallback: only re-list collection if we don't already have a cached latest thought
+  const latestCached = (() => {
+    try {
+      const raw = localStorage.getItem(LATEST_CACHE_KEY);
+      return raw ? (JSON.parse(raw) as DailyThoughtResult) : null;
+    } catch {
+      return null;
+    }
+  })();
+
   const listRes = await fetchFirestoreJSON('/daily_thoughts?pageSize=60');
   const docs: any[] = Array.isArray(listRes?.documents) ? listRes.documents : [];
   if (docs.length > 0) {
@@ -160,28 +262,23 @@ export async function fetchScriberaDailyThought(dateStr: string): Promise<DailyT
     for (const candidate of sorted) {
       const slides = parseThoughtDoc(candidate.doc, columns);
       if (slides.length > 0) {
-        const result: DailyThoughtResult = {
+        const next: DailyThoughtResult = {
           date: candidate.date,
           isExactDate: candidate.date === dateStr,
+          updateTime: candidate.doc.updateTime,
           slides,
         };
         try {
-          localStorage.setItem(cacheKey, JSON.stringify(result));
+          localStorage.setItem(LATEST_CACHE_KEY, JSON.stringify(next));
         } catch {
           // ignore
         }
-        return result;
+        saveToCache(candidate.date, next);
+        return { result: next, changed: hasChanged(previous, next) };
       }
     }
   }
 
-  // 3. Offline cache fallback
-  try {
-    const cached = localStorage.getItem(cacheKey);
-    if (cached) return JSON.parse(cached) as DailyThoughtResult;
-  } catch {
-    // ignore
-  }
-
-  return null;
+  const fallback = readFromCache(dateStr) || latestCached;
+  return { result: fallback, changed: hasChanged(previous, fallback) };
 }

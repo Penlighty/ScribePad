@@ -1,0 +1,298 @@
+import React, { useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Download,
+  FolderOpen,
+  HardDrive,
+  Moon,
+  Sun,
+  Upload,
+} from 'lucide-react';
+import { AppSettings, SermonNote, ThemeMode } from '@/types';
+import { BIBLE_TRANSLATIONS } from '@/services/bible';
+import { exportNotesAsJSON } from '@/services/storage';
+import {
+  getDeviceStorageInfo,
+  importNotesFromFile,
+  requestDeviceStorageAccess,
+} from '@/services/local-device-storage';
+import { SCRIBERA_URL } from '@/services/daily-thoughts';
+import { BibleIcon } from '@/components/icons/ScribeIcons';
+import { cn } from '@/lib/utils';
+
+interface SettingsPageProps {
+  settings: AppSettings;
+  notes: SermonNote[];
+  focusProfile?: boolean;
+  onBack: () => void;
+  onUpdate: (patch: Partial<AppSettings>) => void;
+  onImportNotes: (notes: SermonNote[]) => void;
+}
+
+export function SettingsPage({
+  settings,
+  notes,
+  focusProfile = false,
+  onBack,
+  onUpdate,
+  onImportNotes,
+}: SettingsPageProps) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [storageMsg, setStorageMsg] = useState<string>('');
+  const storageInfo = getDeviceStorageInfo();
+
+  const handleRequestStorage = async () => {
+    const res = await requestDeviceStorageAccess();
+    setStorageMsg(res.message);
+  };
+
+  const handleImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const imported = await importNotesFromFile(file);
+      onImportNotes(imported);
+      setStorageMsg(`Imported ${imported.length} note${imported.length === 1 ? '' : 's'}.`);
+    } catch (err: any) {
+      setStorageMsg(err?.message || 'Could not read backup file.');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  return (
+    <div className="min-h-full bg-background flex flex-col">
+      {/* Clean Dedicated Page Header */}
+      <header className="sticky top-0 z-20 bg-background/90 backdrop-blur-md border-b border-border/50">
+        <div className="max-w-xl mx-auto px-4 h-14 flex items-center justify-between">
+          <button
+            onClick={onBack}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full hover:bg-surface-low text-sm font-semibold transition-colors"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>Back</span>
+          </button>
+          <h1 className="text-sm font-extrabold tracking-tight">
+            {focusProfile ? 'Profile' : 'Settings'}
+          </h1>
+          <div className="w-16" />
+        </div>
+      </header>
+
+      {/* Clean, Flat Grouped Sections (no card-in-card clutter) */}
+      <main className="w-full max-w-xl mx-auto px-5 py-6 pb-20 space-y-8 flex-1">
+        {/* Profile Section */}
+        <section className="space-y-2.5">
+          <h2 className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground px-1">
+            Profile
+          </h2>
+          <div className="rounded-2xl bg-card border border-border/50 px-4 py-3.5 flex items-center gap-3.5">
+            <div className="w-11 h-11 rounded-full btn-honey flex items-center justify-center text-base font-extrabold shrink-0">
+              {(settings.userName?.trim()?.[0] || 'F').toUpperCase()}
+            </div>
+            <div className="flex-1 min-w-0">
+              <label className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block">
+                Display Name
+              </label>
+              <input
+                type="text"
+                value={settings.userName || ''}
+                onChange={(e) => onUpdate({ userName: e.target.value })}
+                placeholder="Enter your name"
+                autoFocus={focusProfile}
+                className="w-full bg-transparent text-base font-bold outline-none placeholder:text-muted-foreground/45"
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* Appearance & Reading */}
+        <section className="space-y-2.5">
+          <h2 className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground px-1">
+            Appearance &amp; Reading
+          </h2>
+          <div className="rounded-2xl bg-card border border-border/50 divide-y divide-border/50">
+            <div className="p-4 flex items-center justify-between gap-4">
+              <span className="text-sm font-semibold">Theme</span>
+              <div className="flex items-center gap-1 bg-surface-low p-0.5 rounded-full">
+                {([
+                  { id: 'light', label: 'Light', icon: Sun },
+                  { id: 'sepia', label: 'Sepia', icon: BibleIcon },
+                  { id: 'dark', label: 'Dark', icon: Moon },
+                ] as { id: ThemeMode; label: string; icon: React.ElementType }[]).map((m) => {
+                  const Icon = m.icon;
+                  return (
+                    <button
+                      key={m.id}
+                      onClick={() => onUpdate({ theme: m.id })}
+                      className={cn(
+                        'flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold transition-colors',
+                        settings.theme === m.id
+                          ? 'bg-card shadow-sm text-foreground'
+                          : 'text-muted-foreground hover:text-foreground'
+                      )}
+                    >
+                      <Icon className="w-3 h-3" />
+                      {m.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="p-4 flex items-center justify-between gap-4">
+              <span className="text-sm font-semibold">Default Version</span>
+              <select
+                value={settings.defaultVersion}
+                onChange={(e) => onUpdate({ defaultVersion: e.target.value })}
+                className="px-3 py-1.5 rounded-full bg-surface-low text-xs font-bold outline-none cursor-pointer"
+              >
+                {BIBLE_TRANSLATIONS.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="p-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-semibold">Text Size</span>
+                <span className="text-xs font-bold text-muted-foreground">{settings.fontSize}px</span>
+              </div>
+              <input
+                type="range"
+                min={13}
+                max={24}
+                step={1}
+                value={settings.fontSize}
+                onChange={(e) => onUpdate({ fontSize: Number(e.target.value) })}
+                className="w-full accent-[#f9bd3b]"
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* Preferences */}
+        <section className="space-y-2.5">
+          <h2 className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground px-1">
+            Preferences
+          </h2>
+          <div className="rounded-2xl bg-card border border-border/50 divide-y divide-border/50">
+            <div className="p-4 flex items-center justify-between gap-4">
+              <div>
+                <p className="text-sm font-semibold">Auto-Detect References</p>
+                <p className="text-xs text-muted-foreground">Link typed verses like John 3:16</p>
+              </div>
+              <button
+                onClick={() => onUpdate({ autoDetectRefs: !settings.autoDetectRefs })}
+                className={cn(
+                  'w-11 h-6 rounded-full transition-colors relative shrink-0',
+                  settings.autoDetectRefs ? 'bg-secondary dark:bg-primary' : 'bg-border'
+                )}
+                aria-label="Toggle auto-detect scripture references"
+              >
+                <span
+                  className={cn(
+                    'block w-4 h-4 rounded-full bg-white shadow absolute top-1 transition-transform',
+                    settings.autoDetectRefs ? 'translate-x-6' : 'translate-x-1'
+                  )}
+                />
+              </button>
+            </div>
+
+            <div className="p-4 flex items-center justify-between gap-4">
+              <div>
+                <p className="text-sm font-semibold">Quick-Note Floating Widget</p>
+                <p className="text-xs text-muted-foreground">Draw-over tab for installed Android/iOS app</p>
+              </div>
+              <button
+                onClick={() => onUpdate({ floatingBubbleEnabled: !settings.floatingBubbleEnabled })}
+                className={cn(
+                  'w-11 h-6 rounded-full transition-colors relative shrink-0',
+                  settings.floatingBubbleEnabled ? 'bg-secondary dark:bg-primary' : 'bg-border'
+                )}
+                aria-label="Toggle floating quick-note widget"
+              >
+                <span
+                  className={cn(
+                    'block w-4 h-4 rounded-full bg-white shadow absolute top-1 transition-transform',
+                    settings.floatingBubbleEnabled ? 'translate-x-6' : 'translate-x-1'
+                  )}
+                />
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* Local Device Storage */}
+        <section className="space-y-2.5">
+          <h2 className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground px-1">
+            Local Storage
+          </h2>
+          <div className="rounded-2xl bg-card border border-border/50 divide-y divide-border/50">
+            <div className="p-4 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <HardDrive className="w-4 h-4 text-muted-foreground shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold truncate">{storageInfo.locationLabel}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {notes.length} {notes.length === 1 ? 'note' : 'notes'} stored locally
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={handleRequestStorage}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-low hover:bg-surface-mid text-[11px] font-bold shrink-0 transition-colors"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                Access
+              </button>
+            </div>
+
+            <div className="p-4 flex items-center justify-between gap-2">
+              <button
+                onClick={() => exportNotesAsJSON(notes)}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-surface-low hover:bg-surface-mid text-xs font-bold transition-colors"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Export Backup
+              </button>
+              <button
+                onClick={() => fileInputRef.current?.click()}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-surface-low hover:bg-surface-mid text-xs font-bold transition-colors"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                Import Backup
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="application/json"
+                onChange={handleImport}
+                className="hidden"
+              />
+            </div>
+
+            {storageMsg && (
+              <p className="px-4 py-2.5 text-xs font-medium text-muted-foreground">{storageMsg}</p>
+            )}
+          </div>
+        </section>
+
+        {/* Quiet Attribution */}
+        <footer className="text-center text-xs text-muted-foreground pt-2">
+          Daily Thoughts powered by{' '}
+          <a
+            href={SCRIBERA_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-bold text-foreground hover:underline underline-offset-4"
+          >
+            Scribera
+          </a>
+        </footer>
+      </main>
+    </div>
+  );
+}

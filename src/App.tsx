@@ -16,7 +16,8 @@ import {
 } from '@/components/NoteEditorPane';
 import { BibleJumpTarget, BiblePane } from '@/components/BiblePane';
 import { QuickNoteOverlay } from '@/components/FloatingQuickNote';
-import { SettingsModal } from '@/components/SettingsModal';
+import { SettingsPage } from '@/components/SettingsPage';
+import { loadNotesFromDevice, persistNotesLocally } from '@/services/local-device-storage';
 import {
   BibleIcon,
   NoteIcon,
@@ -39,6 +40,7 @@ export function App() {
   const [mobileTab, setMobileTab] = useState<'note' | 'bible'>('note');
 
   const [showSettings, setShowSettings] = useState(false);
+  const [settingsFocusProfile, setSettingsFocusProfile] = useState(false);
   const [showQuickNote, setShowQuickNote] = useState(false);
 
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
@@ -52,9 +54,19 @@ export function App() {
     if (settings.theme === 'sepia') root.classList.add('sepia');
   }, [settings.theme]);
 
-  // Persist notes & settings
+  // Hydrate from native device filesystem if running inside Android/iOS APK
+  useEffect(() => {
+    loadNotesFromDevice().then((deviceNotes) => {
+      if (deviceNotes && deviceNotes.length > 0) {
+        setNotes(deviceNotes);
+      }
+    });
+  }, []);
+
+  // Persist notes locally (localStorage + native device storage when available)
   useEffect(() => {
     saveNotes(notes);
+    persistNotesLocally(notes);
   }, [notes]);
 
   useEffect(() => {
@@ -387,9 +399,48 @@ export function App() {
   const topPaneIsNote = primaryTab === 'note' ? !splitFlipped : splitFlipped;
   const leftPaneIsBible = !splitFlipped;
 
+  const handleOpenBibleDirect = () => {
+    const target = notes[0] || createNewNote(settings.defaultVersion);
+    if (!notes[0]) setNotes((prev) => [target, ...prev]);
+    setActiveNoteId(target.id);
+    setActiveVersion(target.defaultVersion || settings.defaultVersion);
+    setIsBibleOpen(true);
+    setPrimaryTab('bible');
+    setCompanionOpen(false);
+    setShowSettings(false);
+  };
+
+  const handleOpenNotesDirect = () => {
+    const target = notes[0] || createNewNote(settings.defaultVersion);
+    if (!notes[0]) setNotes((prev) => [target, ...prev]);
+    setActiveNoteId(target.id);
+    setActiveVersion(target.defaultVersion || settings.defaultVersion);
+    setPrimaryTab('note');
+    setCompanionOpen(false);
+    setShowSettings(false);
+  };
+
   return (
     <div className="h-screen w-screen overflow-hidden bg-background text-foreground flex flex-col">
-      {!activeNote ? (
+      {showSettings ? (
+        <div className="flex-1 overflow-y-auto">
+          <SettingsPage
+            settings={settings}
+            notes={notes}
+            focusProfile={settingsFocusProfile}
+            onBack={() => {
+              setShowSettings(false);
+              setSettingsFocusProfile(false);
+            }}
+            onUpdate={updateSettings}
+            onImportNotes={(imported) => {
+              setNotes(imported);
+              saveNotes(imported);
+              persistNotesLocally(imported);
+            }}
+          />
+        </div>
+      ) : !activeNote ? (
         <div className="flex-1 overflow-y-auto">
           <LibraryView
             notes={notes}
@@ -412,7 +463,16 @@ export function App() {
               setCompanionOpen(false);
             }}
             onOpenNote={handleOpenNote}
-            onOpenSettings={() => setShowSettings(true)}
+            onOpenBible={handleOpenBibleDirect}
+            onOpenNotes={handleOpenNotesDirect}
+            onOpenProfile={() => {
+              setSettingsFocusProfile(true);
+              setShowSettings(true);
+            }}
+            onOpenSettings={() => {
+              setSettingsFocusProfile(false);
+              setShowSettings(true);
+            }}
           />
         </div>
       ) : (
@@ -575,15 +635,6 @@ export function App() {
         defaultVersion={activeNote?.defaultVersion || settings.defaultVersion}
         onClose={() => setShowQuickNote(false)}
         onSaveAnchorToNote={handleSaveQuickAnchor}
-      />
-
-      {/* Settings, Theme, Draw-Over Widget Option & Home Screen Widgets */}
-      <SettingsModal
-        open={showSettings}
-        settings={settings}
-        notes={notes}
-        onClose={() => setShowSettings(false)}
-        onUpdate={updateSettings}
       />
     </div>
   );
