@@ -59,26 +59,26 @@
   }
 
   .dark {
-    --background: 24 10% 9%;          /* #191614 warm obsidian */
-    --foreground: 36 20% 94%;         /* #f3f0ec */
-    --muted: 24 8% 14%;
-    --muted-foreground: 28 8% 62%;
-    --card: 24 9% 13%;
-    --card-foreground: 36 20% 94%;
-    --border: 24 8% 21%;
-    --input: 24 8% 21%;
+    --background: 26 8% 15%;          /* #292623 soft washed-out warm charcoal */
+    --foreground: 34 14% 86%;         /* #dfd9d2 gentle low-glare off-white */
+    --muted: 26 7% 20%;               /* #363330 */
+    --muted-foreground: 28 8% 66%;
+    --card: 26 8% 19%;                /* #33302c */
+    --card-foreground: 34 14% 86%;
+    --border: 26 7% 27%;              /* #4a4641 */
+    --input: 26 7% 27%;
     --primary: 42 96% 62%;            /* warm honey amber pops on dark */
     --primary-foreground: 26 42% 14%;
-    --secondary: 36 20% 90%;
-    --secondary-foreground: 24 10% 10%;
-    --accent: 28 32% 24%;
-    --accent-foreground: 36 20% 94%;
-    --destructive: 0 65% 52%;
+    --secondary: 34 14% 83%;
+    --secondary-foreground: 26 8% 15%;
+    --accent: 28 24% 28%;
+    --accent-foreground: 34 14% 88%;
+    --destructive: 0 65% 55%;
     --destructive-foreground: 0 0% 98%;
     --ring: 42 96% 62%;
-    --surface-container-low: 24 8% 12%;
-    --surface-container: 24 8% 16%;
-    --surface-container-high: 24 8% 20%;
+    --surface-container-low: 26 7% 17%;
+    --surface-container: 26 7% 21%;
+    --surface-container-high: 26 7% 25%;
   }
 
   * {
