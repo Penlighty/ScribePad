@@ -447,11 +447,12 @@ export async function startVoiceTypingSession(
   recognition.continuous = true;
   recognition.interimResults = true;
 
-  let active = true;
+  let userStopped = false;
   let lastInterim = '';
   let deliveredFinalForStop = false;
+  let restartTimer: number | null = null;
   recognition.onstart = () => {
-    if (active) opts.onStateChange?.('listening');
+    if (!userStopped) opts.onStateChange?.('listening');
   };
   recognition.onresult = (event: any) => {
     let interim = '';
@@ -473,17 +474,35 @@ export async function startVoiceTypingSession(
   };
   recognition.onerror = (event: any) => {
     if (event?.error === 'aborted' || event?.error === 'no-speech') return;
-    opts.onError?.(
-      event?.error === 'not-allowed'
-        ? 'Microphone permission denied.'
-        : 'Voice typing stopped. Try again.'
-    );
+    if (event?.error === 'not-allowed' || event?.error === 'service-not-allowed') {
+      userStopped = true;
+      opts.onError?.('Microphone permission denied.');
+      return;
+    }
+    // Soft errors during continuous recording will auto-restart in onend
+    if (!userStopped && event?.error === 'network') {
+      userStopped = true;
+      opts.onError?.('Network unavailable. Switch to Offline Voice Model in Settings.');
+    }
   };
   recognition.onend = () => {
-    active = false;
     if (!deliveredFinalForStop && lastInterim) {
       opts.onFinal(lastInterim);
       lastInterim = '';
+    }
+    if (!userStopped) {
+      deliveredFinalForStop = false;
+      opts.onPartial?.('');
+      opts.onStateChange?.('listening');
+      restartTimer = window.setTimeout(() => {
+        if (userStopped) return;
+        try {
+          recognition.start();
+        } catch {
+          // ignore if already restarting
+        }
+      }, 150);
+      return;
     }
     opts.onPartial?.('');
     opts.onStateChange?.('idle');
@@ -498,8 +517,12 @@ export async function startVoiceTypingSession(
 
   return {
     stop: async () => {
-      active = false;
+      userStopped = true;
       deliveredFinalForStop = false;
+      if (restartTimer !== null) {
+        window.clearTimeout(restartTimer);
+        restartTimer = null;
+      }
       try {
         recognition.stop();
       } catch {

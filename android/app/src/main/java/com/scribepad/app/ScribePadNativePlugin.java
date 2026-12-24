@@ -10,6 +10,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
@@ -52,7 +54,10 @@ public class ScribePadNativePlugin extends Plugin {
 
     private SpeechRecognizer speechRecognizer;
     private boolean isListening = false;
+    private boolean keepListening = false;
     private boolean preferOfflineSpeech = false;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private Runnable restartRunnable = null;
     private final ExecutorService downloadExecutor = Executors.newSingleThreadExecutor();
     private final AtomicBoolean cancelDownloadFlag = new AtomicBoolean(false);
     private final AtomicBoolean isDownloadingFlag = new AtomicBoolean(false);
@@ -188,6 +193,44 @@ public class ScribePadNativePlugin extends Plugin {
         }
     }
 
+    private Intent createRecognizerIntent() {
+        Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag());
+        intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+        intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && preferOfflineSpeech) {
+            intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
+        }
+        return intent;
+    }
+
+    private void cancelPendingRestart() {
+        if (restartRunnable != null) {
+            mainHandler.removeCallbacks(restartRunnable);
+            restartRunnable = null;
+        }
+    }
+
+    private void scheduleRestart(long delayMs) {
+        cancelPendingRestart();
+        if (!keepListening) return;
+        restartRunnable = () -> {
+            if (!keepListening || getActivity() == null) return;
+            try {
+                if (speechRecognizer != null) {
+                    speechRecognizer.startListening(createRecognizerIntent());
+                    isListening = true;
+                }
+            } catch (Exception e) {
+                if (keepListening) {
+                    scheduleRestart(450);
+                }
+            }
+        };
+        mainHandler.postDelayed(restartRunnable, delayMs);
+    }
+
     private void beginNativeListening(PluginCall call) {
         if (getActivity() == null) {
             call.reject("Activity unavailable.");
@@ -196,10 +239,12 @@ public class ScribePadNativePlugin extends Plugin {
         getActivity().runOnUiThread(() -> {
             try {
                 if (!SpeechRecognizer.isRecognitionAvailable(getContext())) {
+                    keepListening = false;
                     emitSpeechState("idle");
                     call.reject("Speech recognition is not available on this device.");
                     return;
                 }
+                cancelPendingRestart();
                 if (speechRecognizer != null) {
                     try {
                         speechRecognizer.destroy();
@@ -207,6 +252,7 @@ public class ScribePadNativePlugin extends Plugin {
                     speechRecognizer = null;
                 }
 
+                keepListening = true;
                 speechRecognizer = SpeechRecognizer.createSpeechRecognizer(getContext());
                 speechRecognizer.setRecognitionListener(new RecognitionListener() {
                     @Override
@@ -228,12 +274,28 @@ public class ScribePadNativePlugin extends Plugin {
 
                     @Override
                     public void onEndOfSpeech() {
-                        emitSpeechState("processing");
+                        // Stay in listening state during continuous 90s capture; only show processing when stopping
+                        if (!keepListening) {
+                            emitSpeechState("processing");
+                        }
                     }
 
                     @Override
                     public void onError(int error) {
                         isListening = false;
+                        boolean recoverable =
+                            error == SpeechRecognizer.ERROR_NO_MATCH ||
+                            error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                            error == SpeechRecognizer.ERROR_CLIENT ||
+                            error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY;
+
+                        if (keepListening && recoverable) {
+                            scheduleRestart(error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ? 350 : 200);
+                            return;
+                        }
+
+                        keepListening = false;
+                        cancelPendingRestart();
                         JSObject err = new JSObject();
                         err.put("code", error);
                         err.put("message", mapSpeechError(error));
@@ -253,7 +315,11 @@ public class ScribePadNativePlugin extends Plugin {
                                 notifyListeners("speechResult", data);
                             }
                         }
-                        emitSpeechState("idle");
+                        if (keepListening) {
+                            scheduleRestart(180);
+                        } else {
+                            emitSpeechState("idle");
+                        }
                     }
 
                     @Override
@@ -273,16 +339,7 @@ public class ScribePadNativePlugin extends Plugin {
                     public void onEvent(int eventType, Bundle params) {}
                 });
 
-                Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag());
-                intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
-                intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && preferOfflineSpeech) {
-                    intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
-                }
-
-                speechRecognizer.startListening(intent);
+                speechRecognizer.startListening(createRecognizerIntent());
                 isListening = true;
                 emitSpeechState("listening");
 
@@ -290,6 +347,7 @@ public class ScribePadNativePlugin extends Plugin {
                 ret.put("started", true);
                 call.resolve(ret);
             } catch (Exception e) {
+                keepListening = false;
                 isListening = false;
                 emitSpeechState("idle");
                 call.reject("Could not start speech recognition: " + e.getMessage());
@@ -301,6 +359,8 @@ public class ScribePadNativePlugin extends Plugin {
     public void stopSpeechRecognition(PluginCall call) {
         if (getActivity() != null) {
             getActivity().runOnUiThread(() -> {
+                keepListening = false;
+                cancelPendingRestart();
                 boolean wasListening = isListening;
                 try {
                     if (speechRecognizer != null && isListening) {
@@ -318,6 +378,8 @@ public class ScribePadNativePlugin extends Plugin {
                 call.resolve(ret);
             });
         } else {
+            keepListening = false;
+            cancelPendingRestart();
             call.resolve();
         }
     }
@@ -549,6 +611,8 @@ public class ScribePadNativePlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
+        keepListening = false;
+        cancelPendingRestart();
         cancelDownloadFlag.set(true);
         downloadExecutor.shutdownNow();
         if (getActivity() != null && speechRecognizer != null) {
