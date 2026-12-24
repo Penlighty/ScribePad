@@ -262,29 +262,43 @@ export function NotesPage({
           </div>
         </header>
 
-        {/* Intelligent Live Search with Auto-Suggestions as you type */}
+        {/* Intelligent Live Search with Instant Results Dropdown & Search Submit Button */}
         {(showSearch || query) && (
-          <div className="space-y-2">
-            <div className="relative">
-              <Search className="w-4 h-4 text-muted-foreground absolute left-4 top-1/2 -translate-y-1/2" />
+          <div className="space-y-2 relative z-20">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                (document.activeElement as HTMLElement | null)?.blur?.();
+              }}
+              className="flex items-center gap-2 rounded-2xl bg-card border border-border/70 shadow-sm px-3 py-1.5 focus-within:ring-2 focus-within:ring-primary/50"
+            >
+              <Search className="w-4 h-4 text-muted-foreground shrink-0 ml-1" />
               <input
-                type="text"
+                type="search"
+                enterKeyHint="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Type any word, tag, speaker, or verse…"
                 autoFocus={showSearch}
-                className="w-full pl-11 pr-9 py-2.5 rounded-2xl bg-card border border-border/60 shadow-sm text-sm outline-none focus:ring-2 focus:ring-primary/50"
+                className="flex-1 min-w-0 bg-transparent py-1.5 text-sm outline-none placeholder:text-muted-foreground/60 [&::-webkit-search-cancel-button]:hidden"
               />
               {query && (
                 <button
+                  type="button"
                   onClick={() => setQuery('')}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 p-1 rounded-full hover:bg-surface-low text-muted-foreground"
+                  className="p-1.5 rounded-full hover:bg-surface-low text-muted-foreground shrink-0"
                   aria-label="Clear search"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               )}
-            </div>
+              <button
+                type="submit"
+                className="px-3 py-1.5 rounded-xl btn-honey text-xs font-bold shrink-0 active:scale-95 transition-transform"
+              >
+                Search
+              </button>
+            </form>
 
             {smartSuggestions.length > 0 && (
               <div className="flex items-center gap-1.5 overflow-x-auto hide-scrollbar py-0.5">
@@ -292,6 +306,7 @@ export function NotesPage({
                 {smartSuggestions.map((s) => (
                   <button
                     key={`${s.kind}-${s.value}`}
+                    type="button"
                     onClick={() => {
                       if (s.kind === 'tag') {
                         setSelectedTag(s.value);
@@ -308,6 +323,46 @@ export function NotesPage({
                     </span>
                   </button>
                 ))}
+              </div>
+            )}
+
+            {/* Instant matching note dropdown right under the search bar */}
+            {query.trim().length > 0 && (
+              <div className="rounded-2xl bg-card border border-border/70 shadow-[0_14px_34px_rgba(40,35,31,0.14)] overflow-hidden max-h-[240px] overflow-y-auto sheet-enter">
+                <div className="px-3.5 py-2 border-b border-border/40 flex items-center justify-between text-[11px] font-semibold text-muted-foreground">
+                  <span>
+                    {filteredAndSorted.length} {filteredAndSorted.length === 1 ? 'result' : 'results'}
+                  </span>
+                  <span className="text-[10px]">Tap to open</span>
+                </div>
+                {filteredAndSorted.length === 0 ? (
+                  <div className="px-4 py-4 text-center text-xs text-muted-foreground">
+                    No notes match &ldquo;{query.trim()}&rdquo;
+                  </div>
+                ) : (
+                  <div className="divide-y divide-border/40">
+                    {filteredAndSorted.slice(0, 6).map((note) => (
+                      <button
+                        key={note.id}
+                        type="button"
+                        onClick={() => onOpenNote(note.id)}
+                        className="w-full px-4 py-2.5 text-left hover:bg-surface-low transition-colors flex flex-col gap-0.5"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold truncate">
+                            <HighlightMatch text={note.title || 'Untitled Note'} query={query} />
+                          </span>
+                          <span className="text-[10px] text-muted-foreground shrink-0">
+                            {formatRelativeDate(note.updatedAt)}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground line-clamp-1">
+                          <HighlightMatch text={getPreviewSnippet(note, query)} query={query} />
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>

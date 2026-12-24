@@ -243,18 +243,138 @@ export function LibraryView({
           </div>
         </header>
 
-        {/* Collapsible Search */}
+        {/* Intelligent Live Search with Instant Results Dropdown & Search Submit Button */}
         {showSearch && (
-          <div className="relative">
-            <Search className="w-4 h-4 text-muted-foreground absolute left-4 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search notes, speakers, or verses…"
-              autoFocus
-              className="w-full pl-11 pr-4 py-3 rounded-2xl bg-card border border-border/60 shadow-sm text-sm outline-none focus:ring-2 focus:ring-primary/60"
-            />
+          <div className="relative z-30 space-y-2">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                // Dismiss mobile keyboard & finalize search filter
+                (document.activeElement as HTMLElement | null)?.blur?.();
+              }}
+              className="flex items-center gap-2 rounded-2xl bg-card border border-border/70 shadow-sm px-3 py-1.5 focus-within:ring-2 focus-within:ring-primary/60"
+            >
+              <Search className="w-4 h-4 text-muted-foreground shrink-0 ml-1" />
+              <input
+                type="search"
+                enterKeyHint="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search notes, tags, or verses…"
+                autoFocus
+                className="flex-1 min-w-0 bg-transparent py-1.5 text-sm outline-none placeholder:text-muted-foreground/60 [&::-webkit-search-cancel-button]:hidden"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  className="p-1.5 rounded-full hover:bg-surface-low text-muted-foreground shrink-0"
+                  aria-label="Clear search"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <button
+                type="submit"
+                className="px-3 py-1.5 rounded-xl btn-honey text-xs font-bold shrink-0 active:scale-95 transition-transform"
+              >
+                Search
+              </button>
+            </form>
+
+            {/* Instant matching results right under the bar so they stay visible above the mobile keyboard */}
+            {query.trim().length > 0 && (() => {
+              const q = query.trim().toLowerCase();
+              const matches = sortedNotes.filter(
+                (n) =>
+                  (n.title || '').toLowerCase().includes(q) ||
+                  (n.speaker || '').toLowerCase().includes(q) ||
+                  (n.series || '').toLowerCase().includes(q) ||
+                  (n.body || '').toLowerCase().includes(q) ||
+                  (n.tags || []).some((t) => t.toLowerCase().includes(q)) ||
+                  n.anchors.some(
+                    (a) =>
+                      a.reference.toLowerCase().includes(q) ||
+                      a.version.toLowerCase().includes(q) ||
+                      (a.textSnapshot || '').toLowerCase().includes(q)
+                  )
+              );
+
+              const renderHighlight = (text: string) => {
+                const idx = text.toLowerCase().indexOf(q);
+                if (idx === -1) return text;
+                return (
+                  <>
+                    {text.slice(0, idx)}
+                    <mark className="bg-primary/45 text-foreground rounded px-0.5 font-semibold">
+                      {text.slice(idx, idx + q.length)}
+                    </mark>
+                    {text.slice(idx + q.length)}
+                  </>
+                );
+              };
+
+              return (
+                <div className="rounded-2xl bg-card border border-border/70 shadow-[0_14px_34px_rgba(40,35,31,0.14)] overflow-hidden max-h-[260px] overflow-y-auto sheet-enter">
+                  <div className="px-3.5 py-2 border-b border-border/40 flex items-center justify-between text-[11px] font-semibold text-muted-foreground">
+                    <span>
+                      {matches.length} {matches.length === 1 ? 'result' : 'results'} for &ldquo;{query.trim()}&rdquo;
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setQuery('')}
+                      className="text-foreground/70 hover:text-foreground font-bold"
+                    >
+                      Clear
+                    </button>
+                  </div>
+
+                  {matches.length === 0 ? (
+                    <div className="px-4 py-5 text-center text-xs text-muted-foreground">
+                      No notes match &ldquo;{query.trim()}&rdquo;
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-border/40">
+                      {matches.slice(0, 8).map((n) => {
+                        const plain = (n.body || '').replace(/\s+/g, ' ').trim();
+                        const matchIdx = plain.toLowerCase().indexOf(q);
+                        const snippet =
+                          matchIdx >= 0
+                            ? `${matchIdx > 24 ? '…' : ''}${plain.slice(Math.max(0, matchIdx - 24), matchIdx + q.length + 56)}${matchIdx + q.length + 56 < plain.length ? '…' : ''}`
+                            : plain || (n.anchors[0]?.reference ?? '');
+
+                        return (
+                          <button
+                            key={n.id}
+                            type="button"
+                            onClick={() => {
+                              setShowSearch(false);
+                              setQuery('');
+                              onOpenNote(n.id);
+                            }}
+                            className="w-full px-4 py-3 text-left hover:bg-surface-low transition-colors flex flex-col gap-0.5"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold truncate">
+                                {renderHighlight(n.title || 'Untitled Note')}
+                              </span>
+                              <span className="text-[10px] text-muted-foreground shrink-0">
+                                {formatRelativeDate(n.updatedAt)}
+                              </span>
+                            </div>
+                            {snippet && (
+                              <p className="text-[11px] text-muted-foreground line-clamp-1">
+                                {renderHighlight(snippet)}
+                              </p>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
         )}
 
