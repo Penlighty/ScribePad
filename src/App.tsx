@@ -56,6 +56,9 @@ const OnboardingModal = lazy(() =>
 const BibleVersionsPage = lazy(() =>
   import('@/components/BibleVersionsPage').then((m) => ({ default: m.BibleVersionsPage }))
 );
+const CompareVersesPage = lazy(() =>
+  import('@/components/CompareVersesPage').then((m) => ({ default: m.CompareVersesPage }))
+);
 
 export function App() {
   const [notes, setNotes] = useState<SermonNote[]>(() => loadNotes());
@@ -78,6 +81,11 @@ export function App() {
   const [showReaderSettings, setShowReaderSettings] = useState(false);
   const [showNoteSettings, setShowNoteSettings] = useState(false);
   const [showVersionsPage, setShowVersionsPage] = useState(false);
+  const [compareTarget, setCompareTarget] = useState<{
+    bookId: number;
+    chapter: number;
+    verses: number[];
+  } | null>(null);
   const [settingsFocusProfile, setSettingsFocusProfile] = useState(false);
   const [showNotesPage, setShowNotesPage] = useState(initialAppStateRef.current.showNotesPage);
   const [searchResultsQuery, setSearchResultsQuery] = useState<string | null>(null);
@@ -346,6 +354,10 @@ export function App() {
         setSearchResultsQuery(null);
         return true;
       }
+      if (compareTarget) {
+        setCompareTarget(null);
+        return true;
+      }
       if (showNoteSettings) {
         setShowNoteSettings(false);
         return true;
@@ -403,6 +415,7 @@ export function App() {
     showOnboarding,
     showVersionsPage,
     searchResultsQuery,
+    compareTarget,
     showNoteSettings,
     showReaderSettings,
     showSettings,
@@ -716,6 +729,10 @@ export function App() {
           }
         }
       }}
+      onCompareVerses={(target) => {
+        setBibleImmersive(false);
+        setCompareTarget(target);
+      }}
       onImmersiveChange={handleImmersiveChange}
       onClose={() => {
         if (isSideBySide) {
@@ -832,6 +849,21 @@ export function App() {
                 setBibleOnlyMode(false);
                 handleOpenNote(noteId);
               }}
+            />
+          </Suspense>
+        </div>
+      ) : compareTarget ? (
+        <div className="flex-1 overflow-y-auto">
+          <Suspense fallback={pageFallback}>
+            <CompareVersesPage
+              bookId={compareTarget.bookId}
+              chapter={compareTarget.chapter}
+              verses={compareTarget.verses}
+              activeVersion={activeVersion}
+              fontSize={settings.fontSize}
+              readerFont={settings.readerFont}
+              readerLineHeight={settings.readerLineHeight ?? 1.75}
+              onBack={() => setCompareTarget(null)}
             />
           </Suspense>
         </div>

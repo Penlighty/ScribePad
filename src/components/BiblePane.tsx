@@ -3,6 +3,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  GitCompareArrows,
   Loader2,
   Search,
   X,
@@ -80,6 +81,7 @@ interface BiblePaneProps {
   }) => void;
   onSelectExistingAnchor?: (anchorId: string) => void;
   onRemoveHighlight?: (payload: { bookId: number; chapter: number; verses: number[] }) => void;
+  onCompareVerses?: (payload: { bookId: number; chapter: number; verses: number[] }) => void;
   onImmersiveChange?: (immersive: boolean) => void;
   onClose?: () => void;
 }
@@ -101,6 +103,7 @@ export function BiblePane({
   onCreateAnchor,
   onSelectExistingAnchor,
   onRemoveHighlight,
+  onCompareVerses,
   onImmersiveChange,
 }: BiblePaneProps) {
   const [bookId, setBookId] = useState<number>(() => {
@@ -1305,6 +1308,23 @@ export function BiblePane({
                 <AnnotateIcon className="w-4 h-4" />
                 <span className="text-[11px] font-semibold">Annotate</span>
               </button>
+
+              {onCompareVerses && (
+                <button
+                  onClick={() => {
+                    onCompareVerses({
+                      bookId,
+                      chapter,
+                      verses: [...selectedVerses].sort((a, b) => a - b),
+                    });
+                  }}
+                  className="shrink-0 min-w-[68px] px-3 py-2 rounded-2xl bg-surface-low hover:bg-surface-mid flex flex-col items-center justify-center gap-1 transition-colors active:scale-95"
+                  title="Compare selected verse(s) across versions"
+                >
+                  <GitCompareArrows className="w-4 h-4" />
+                  <span className="text-[11px] font-semibold">Compare</span>
+                </button>
+              )}
 
               <button
                 onClick={handleCopy}
