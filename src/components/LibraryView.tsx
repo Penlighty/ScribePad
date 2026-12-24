@@ -464,7 +464,7 @@ export function LibraryView({
                     ? 'bg-card shadow-sm text-foreground'
                     : 'text-muted-foreground hover:text-foreground'
                 )}
-                title="Grid view (3-column)"
+                title="Grid view (2-column)"
                 aria-label="Grid view"
               >
                 <LayoutGrid className="w-3.5 h-3.5" />
@@ -538,31 +538,40 @@ export function LibraryView({
               })}
             </div>
           ) : (
-            /* Clean 3x3 Matrix Grid View */
-            <div className="grid grid-cols-3 gap-2.5">
+            /* Clean 2-Column Grid View */
+            <div className="grid grid-cols-2 gap-3">
               {filteredNotes.map((note, idx) => {
                 const tintKey = PASTEL_ICON_COLORS[idx % PASTEL_ICON_COLORS.length];
                 const tint = HIGHLIGHT_COLORS[tintKey];
+                const previewText = (note.body || '').replace(/\s+/g, ' ').trim();
                 return (
                   <button
                     key={note.id}
                     onClick={() => onOpenNote(note.id)}
-                    className="aspect-square rounded-2xl bg-card border border-border/60 shadow-[0_4px_14px_rgba(40,35,31,0.04)] hover:border-primary/60 p-3 flex flex-col justify-between text-left transition-all active:scale-[0.98]"
+                    className="min-h-[144px] rounded-2xl bg-card border border-border/60 shadow-[0_4px_14px_rgba(40,35,31,0.04)] hover:border-primary/60 p-3.5 flex flex-col justify-between text-left transition-all active:scale-[0.98]"
                   >
-                    <div className="flex items-center justify-between gap-1">
-                      <span className={cn('w-2 h-2 rounded-full shrink-0', tint.dot)} />
-                      <span className="text-[9px] font-bold text-muted-foreground truncate">
-                        {note.defaultVersion}
-                      </span>
+                    <div className="space-y-2 w-full">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className={cn('w-2 h-2 rounded-full shrink-0', tint.dot)} />
+                        <span className="text-[10px] font-bold text-muted-foreground truncate">
+                          {note.defaultVersion}
+                        </span>
+                      </div>
+
+                      <p className="text-[13px] font-bold leading-snug line-clamp-2">
+                        {note.title || 'Untitled Note'}
+                      </p>
+
+                      {previewText && (
+                        <p className="text-[11px] leading-relaxed text-muted-foreground line-clamp-2">
+                          {previewText}
+                        </p>
+                      )}
                     </div>
 
-                    <p className="text-[12px] font-extrabold leading-snug line-clamp-3">
-                      {note.title || 'Untitled Note'}
-                    </p>
-
-                    <div className="flex items-center justify-between text-[9px] font-semibold text-muted-foreground">
-                      <span>{note.anchors.length}v</span>
-                      <span>{note.date.slice(5)}</span>
+                    <div className="flex items-center justify-between gap-1 pt-2.5 mt-2 border-t border-border/40 text-[10px] font-semibold text-muted-foreground w-full">
+                      <span className="truncate">{formatRelativeDate(note.updatedAt)}</span>
+                      <span className="shrink-0">{note.anchors.length}v</span>
                     </div>
                   </button>
                 );

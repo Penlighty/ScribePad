@@ -78,6 +78,7 @@ interface BiblePaneProps {
     mode: 'quote' | 'annotate';
   }) => void;
   onSelectExistingAnchor?: (anchorId: string) => void;
+  onImmersiveChange?: (immersive: boolean) => void;
   onClose?: () => void;
 }
 
@@ -96,6 +97,7 @@ export function BiblePane({
   onToggleNoteSplit,
   onCreateAnchor,
   onSelectExistingAnchor,
+  onImmersiveChange,
   onClose,
 }: BiblePaneProps) {
   const [bookId, setBookId] = useState<number>(43); // John
@@ -104,6 +106,8 @@ export function BiblePane({
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [error, setError] = useState<string>('');
   const [retryCount, setRetryCount] = useState<number>(0);
+  const [isImmersive, setIsImmersive] = useState<boolean>(false);
+  const lastScrollTopRef = useRef<number>(0);
 
   // Multi-verse selection for highlighting
   const [selectedVerses, setSelectedVerses] = useState<number[]>([]);
@@ -160,6 +164,22 @@ export function BiblePane({
   const clearSpotlight = () => {
     if (spotlightVerses.length > 0) setSpotlightVerses([]);
   };
+
+  useEffect(() => {
+    if (showBookPicker || showSearch || showPrefs || selectedVerses.length > 0) {
+      setIsImmersive(false);
+    }
+  }, [showBookPicker, showSearch, showPrefs, selectedVerses.length]);
+
+  useEffect(() => {
+    onImmersiveChange?.(isImmersive);
+  }, [isImmersive, onImmersiveChange]);
+
+  useEffect(() => {
+    return () => {
+      onImmersiveChange?.(false);
+    };
+  }, [onImmersiveChange]);
 
   const getTopVisibleVerse = (): number | null => {
     const container = scrollContainerRef.current;
@@ -449,8 +469,15 @@ export function BiblePane({
 
   return (
     <div className="relative flex flex-col h-full bg-background overflow-hidden select-text">
-      {/* Bible Top Navigation Bar */}
-      <div className="shrink-0 px-3 py-2.5 border-b border-border/70 bg-card/80 backdrop-blur-sm flex items-center justify-between gap-2 z-30">
+      {/* Bible Top Navigation Bar — slides away on scroll down for fullscreen reading */}
+      <div
+        className={cn(
+          'shrink-0 border-border/70 bg-card/85 backdrop-blur-sm flex items-center justify-between gap-2 z-30 transition-all duration-300 ease-out overflow-hidden',
+          isImmersive
+            ? 'max-h-0 py-0 px-3 opacity-0 -translate-y-full border-b-0 pointer-events-none'
+            : 'max-h-16 px-3 py-2.5 opacity-100 translate-y-0 border-b'
+        )}
+      >
         <div className="flex items-center gap-1.5 min-w-0">
           <button
             onClick={() => {
@@ -1008,10 +1035,22 @@ export function BiblePane({
             clearSpotlight();
           }
         }}
-        onScroll={() => {
+        onScroll={(e) => {
           if (spotlightVerses.length > 0 && Date.now() > spotlightLockUntilRef.current) {
             clearSpotlight();
           }
+          if (showBookPicker || showSearch || showPrefs || selectedVerses.length > 0) return;
+          const el = e.currentTarget;
+          const st = el.scrollTop;
+          const delta = st - lastScrollTopRef.current;
+          if (st <= 24) {
+            setIsImmersive(false);
+          } else if (delta > 8 && st > 56) {
+            setIsImmersive(true);
+          } else if (delta < -8) {
+            setIsImmersive(false);
+          }
+          lastScrollTopRef.current = st;
         }}
         style={{ filter: `brightness(${readerBrightness})` }}
         className="flex-1 overflow-y-auto px-5 py-6 pb-20"
@@ -1121,9 +1160,16 @@ export function BiblePane({
         </div>
       </div>
 
-      {/* Sleek Lower Previous / Next Chapter Footer (hidden when verse action sheet is open) */}
+      {/* Sleek Lower Previous / Next Chapter Footer (hidden when verse action sheet or fullscreen reading is active) */}
       {selectedVerses.length === 0 && (
-        <div className="shrink-0 z-20 px-4 py-2 bg-background/95 backdrop-blur-sm border-t border-border/40 flex items-center justify-between gap-3">
+        <div
+          className={cn(
+            'shrink-0 z-20 px-4 bg-background/95 backdrop-blur-sm border-border/40 flex items-center justify-between gap-3 transition-all duration-300 ease-out overflow-hidden',
+            isImmersive
+              ? 'max-h-0 py-0 opacity-0 translate-y-full border-t-0 pointer-events-none'
+              : 'max-h-16 py-2 opacity-100 translate-y-0 border-t'
+          )}
+        >
           <button
             onClick={handlePrevChapter}
             disabled={bookId === 1 && chapter === 1}

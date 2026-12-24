@@ -44,10 +44,20 @@ export interface SermonNote {
 export type ReaderFont = 'serif' | 'sans' | 'mono';
 export type ReaderAlign = 'left' | 'center';
 export type HomeViewMode = 'list' | 'grid';
+export type NotesSortMode = 'modified' | 'created' | 'name' | 'size';
+
+export const PRESET_TAGS: string[] = [
+  'Sermon',
+  'Personal Devotion',
+  'Bible Study',
+  'Prayer Meeting',
+  'Bible',
+];
 
 export interface AppSettings {
   userName?: string;
   homeViewMode?: HomeViewMode;
+  customTags?: string[];
   theme: ThemeMode;
   fontSize: number;             // 13 - 24 px
   readerFont: ReaderFont;

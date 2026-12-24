@@ -12,14 +12,17 @@ import {
   List,
   ListOrdered,
   Pin,
+  Plus,
   Quote,
   Redo2,
   Strikethrough,
+  Tag,
   Trash2,
   Underline,
   Undo2,
+  X,
 } from 'lucide-react';
-import { HIGHLIGHT_COLORS, HighlightColor, ScriptureAnchor, SermonNote } from '@/types';
+import { HIGHLIGHT_COLORS, HighlightColor, PRESET_TAGS, ScriptureAnchor, SermonNote } from '@/types';
 import { sanitizeNoteHTML } from '@/lib/sanitize';
 import { cn, formatRelativeDate } from '@/lib/utils';
 import { BibleIcon } from '@/components/icons/ScribeIcons';
@@ -38,6 +41,8 @@ interface NoteEditorPaneProps {
   fontSize: number;
   pendingInsert?: PendingScriptureInsert | null;
   onInsertConsumed?: () => void;
+  customTags?: string[];
+  onAddCustomTag?: (tag: string) => void;
   onBack: () => void;
   onToggleBible: () => void;
   onUpdateNote: (updated: SermonNote) => void;
@@ -141,6 +146,8 @@ export function NoteEditorPane({
   fontSize,
   pendingInsert,
   onInsertConsumed,
+  customTags = [],
+  onAddCustomTag,
   onBack,
   onToggleBible,
   onUpdateNote,
@@ -156,6 +163,46 @@ export function NoteEditorPane({
 
   const [toolbarExpanded, setToolbarExpanded] = useState(true);
   const [showHighlights, setShowHighlights] = useState(false);
+  const [showTagPicker, setShowTagPicker] = useState(false);
+  const [newTagDraft, setNewTagDraft] = useState('');
+
+  const availableTags = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    const add = (t: string) => {
+      const clean = t.trim();
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      list.push(clean);
+    };
+    PRESET_TAGS.forEach(add);
+    customTags.forEach(add);
+    (note.tags || []).forEach(add);
+    return list;
+  }, [customTags, note.tags]);
+
+  const toggleNoteTag = (tag: string) => {
+    const current = note.tags || [];
+    const exists = current.some((t) => t.toLowerCase() === tag.toLowerCase());
+    const next = exists
+      ? current.filter((t) => t.toLowerCase() !== tag.toLowerCase())
+      : [...current, tag];
+    updateField('tags', next);
+  };
+
+  const handleAddInlineTag = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newTagDraft.trim();
+    if (!clean) return;
+    onAddCustomTag?.(clean);
+    const current = note.tags || [];
+    if (!current.some((t) => t.toLowerCase() === clean.toLowerCase())) {
+      updateField('tags', [...current, clean]);
+    }
+    setNewTagDraft('');
+  };
 
   const saveSelection = () => {
     const el = editorRef.current;
@@ -459,6 +506,75 @@ export function NoteEditorPane({
                 placeholder="Topic / Series"
                 className="bg-transparent outline-none w-28 sm:w-36 text-foreground/85 placeholder:text-muted-foreground/50"
               />
+            </div>
+
+            {/* Compact Note Tags Row */}
+            <div className="space-y-1.5 pt-0.5">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {(note.tags || []).map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => toggleNoteTag(tag)}
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-primary/20 text-foreground text-[10px] font-semibold hover:bg-primary/30 transition-colors"
+                    title="Remove tag"
+                  >
+                    <span>{tag}</span>
+                    <X className="w-2.5 h-2.5 opacity-60" />
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setShowTagPicker((v) => !v)}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-surface-low hover:bg-surface-mid text-[10px] font-semibold text-muted-foreground hover:text-foreground transition-colors"
+                >
+                  <Tag className="w-2.5 h-2.5" />
+                  <span>{(note.tags || []).length > 0 ? 'Tags' : '+ Add tag'}</span>
+                </button>
+              </div>
+
+              {showTagPicker && (
+                <div className="p-2.5 rounded-2xl bg-card border border-border/70 shadow-sm space-y-2">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    {availableTags.map((tag) => {
+                      const active = (note.tags || []).some(
+                        (t) => t.toLowerCase() === tag.toLowerCase()
+                      );
+                      return (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={() => toggleNoteTag(tag)}
+                          className={cn(
+                            'px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors',
+                            active
+                              ? 'bg-primary text-primary-foreground'
+                              : 'bg-surface-low hover:bg-surface-mid text-muted-foreground hover:text-foreground'
+                          )}
+                        >
+                          {tag}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <form onSubmit={handleAddInlineTag} className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={newTagDraft}
+                      onChange={(e) => setNewTagDraft(e.target.value)}
+                      placeholder="Create custom tag…"
+                      className="flex-1 px-3 py-1.5 rounded-full bg-surface-low text-xs outline-none focus:ring-2 focus:ring-primary/50"
+                    />
+                    <button
+                      type="submit"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full btn-honey text-[11px] font-bold shrink-0"
+                    >
+                      <Plus className="w-3 h-3" />
+                      Add
+                    </button>
+                  </form>
+                </div>
+              )}
             </div>
 
             {/* Minimal horizontally scrollable linked-scripture index strip */}

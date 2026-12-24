@@ -17,6 +17,7 @@ import {
 import { BibleJumpTarget, BiblePane } from '@/components/BiblePane';
 import { QuickNoteOverlay } from '@/components/FloatingQuickNote';
 import { SettingsPage } from '@/components/SettingsPage';
+import { NotesPage } from '@/components/NotesPage';
 import { loadNotesFromDevice, persistNotesLocally } from '@/services/local-device-storage';
 import {
   BibleIcon,
@@ -41,6 +42,8 @@ export function App() {
 
   const [showSettings, setShowSettings] = useState(false);
   const [settingsFocusProfile, setSettingsFocusProfile] = useState(false);
+  const [showNotesPage, setShowNotesPage] = useState(false);
+  const [bibleImmersive, setBibleImmersive] = useState(false);
   const [showQuickNote, setShowQuickNote] = useState(false);
 
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
@@ -94,12 +97,27 @@ export function App() {
     setSettings((prev) => ({ ...prev, ...patch }));
   };
 
-  const handleCreateNote = () => {
+  const handleAddCustomTag = (tag: string) => {
+    const clean = tag.trim();
+    if (!clean) return;
+    setSettings((prev) => {
+      const existing = prev.customTags || [];
+      if (existing.some((t) => t.toLowerCase() === clean.toLowerCase())) return prev;
+      return { ...prev, customTags: [...existing, clean] };
+    });
+  };
+
+  const handleCreateNote = (initialTag?: string) => {
     const fresh = createNewNote(settings.defaultVersion);
+    if (initialTag) fresh.tags = [initialTag];
     setNotes((prev) => [fresh, ...prev]);
     setActiveNoteId(fresh.id);
     setActiveVersion(settings.defaultVersion);
     setIsBibleOpen(true);
+    setShowNotesPage(false);
+    setShowSettings(false);
+    setPrimaryTab('note');
+    setCompanionOpen(false);
     setMobileTab('note');
   };
 
@@ -365,6 +383,7 @@ export function App() {
         setActiveAnchorId(id);
         if (!isSideBySide) setCompanionOpen(true);
       }}
+      onImmersiveChange={setBibleImmersive}
       onClose={() => {
         if (isSideBySide) {
           setIsBibleOpen(false);
@@ -388,7 +407,12 @@ export function App() {
         fontSize={settings.fontSize}
         pendingInsert={pendingInsert}
         onInsertConsumed={() => setPendingInsert(null)}
-        onBack={() => setActiveNoteId(null)}
+        customTags={settings.customTags}
+        onAddCustomTag={handleAddCustomTag}
+        onBack={() => {
+          setActiveNoteId(null);
+          setBibleImmersive(false);
+        }}
         onToggleBible={handleToggleBiblePane}
         onUpdateNote={handleUpdateNote}
         onDeleteNote={handleDeleteNote}
@@ -407,17 +431,16 @@ export function App() {
     setIsBibleOpen(true);
     setPrimaryTab('bible');
     setCompanionOpen(false);
+    setShowNotesPage(false);
     setShowSettings(false);
+    setBibleImmersive(false);
   };
 
   const handleOpenNotesDirect = () => {
-    const target = notes[0] || createNewNote(settings.defaultVersion);
-    if (!notes[0]) setNotes((prev) => [target, ...prev]);
-    setActiveNoteId(target.id);
-    setActiveVersion(target.defaultVersion || settings.defaultVersion);
-    setPrimaryTab('note');
-    setCompanionOpen(false);
+    setActiveNoteId(null);
     setShowSettings(false);
+    setShowNotesPage(true);
+    setBibleImmersive(false);
   };
 
   return (
@@ -440,6 +463,30 @@ export function App() {
             }}
           />
         </div>
+      ) : !activeNote && showNotesPage ? (
+        <div className="flex-1 overflow-y-auto">
+          <NotesPage
+            notes={notes}
+            viewMode={settings.homeViewMode}
+            customTags={settings.customTags}
+            onChangeViewMode={(mode) => updateSettings({ homeViewMode: mode })}
+            onAddCustomTag={handleAddCustomTag}
+            onCreateNote={(initialTag) => handleCreateNote(initialTag)}
+            onOpenNote={(noteId) => {
+              setShowNotesPage(false);
+              handleOpenNote(noteId);
+            }}
+            onOpenHome={() => {
+              setShowNotesPage(false);
+              setActiveNoteId(null);
+            }}
+            onOpenBible={handleOpenBibleDirect}
+            onOpenSettings={() => {
+              setSettingsFocusProfile(false);
+              setShowSettings(true);
+            }}
+          />
+        </div>
       ) : !activeNote ? (
         <div className="flex-1 overflow-y-auto">
           <LibraryView
@@ -447,7 +494,7 @@ export function App() {
             userName={settings.userName}
             homeViewMode={settings.homeViewMode}
             onChangeViewMode={(mode) => updateSettings({ homeViewMode: mode })}
-            onCreateNote={handleCreateNote}
+            onCreateNote={() => handleCreateNote()}
             onCreateNoteFromThought={(slide: DailyThoughtSlide, date: string) => {
               const fresh = createNewNote(settings.defaultVersion);
               fresh.title = slide.title || slide.category;
@@ -459,10 +506,14 @@ export function App() {
               setActiveNoteId(fresh.id);
               setActiveVersion(settings.defaultVersion);
               setIsBibleOpen(true);
+              setShowNotesPage(false);
               setPrimaryTab('note');
               setCompanionOpen(false);
             }}
-            onOpenNote={handleOpenNote}
+            onOpenNote={(noteId, jumpTo) => {
+              setShowNotesPage(false);
+              handleOpenNote(noteId, jumpTo);
+            }}
             onOpenBible={handleOpenBibleDirect}
             onOpenNotes={handleOpenNotesDirect}
             onOpenProfile={() => {
@@ -477,14 +528,22 @@ export function App() {
         </div>
       ) : (
         <div className="flex-1 flex flex-col overflow-hidden">
-          {/* Portrait Mode Clean 2-Tab Switcher + Split Icon Button */}
+          {/* Portrait Mode Clean 2-Tab Switcher + Split Icon Button (collapses smoothly during fullscreen Bible reading) */}
           {!isSideBySide && (
-            <div className="shrink-0 px-3 py-1.5 bg-card border-b border-border/60 flex items-center gap-1.5">
+            <div
+              className={cn(
+                'shrink-0 px-3 bg-card border-border/60 flex items-center gap-1.5 transition-all duration-300 ease-out overflow-hidden',
+                bibleImmersive && primaryTab === 'bible' && !companionOpen
+                  ? 'max-h-0 py-0 opacity-0 -translate-y-full border-b-0 pointer-events-none'
+                  : 'max-h-16 py-1.5 opacity-100 translate-y-0 border-b'
+              )}
+            >
               <button
                 onClick={() => {
                   setPrimaryTab('note');
                   setCompanionOpen(false);
                   setSplitFlipped(false);
+                  setBibleImmersive(false);
                 }}
                 className={cn(
                   'flex-1 flex items-center justify-center gap-1.5 py-2 rounded-full text-xs font-bold transition-colors',
@@ -516,6 +575,7 @@ export function App() {
               <button
                 onClick={() => {
                   setIsBibleOpen(true);
+                  setBibleImmersive(false);
                   setCompanionOpen((v) => !v);
                 }}
                 className={cn(
