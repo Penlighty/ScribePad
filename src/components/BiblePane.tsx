@@ -15,6 +15,7 @@ import {
   fetchChapter,
   findBookByName,
   getBookById,
+  getTranslationLabel,
   searchBible,
 } from '@/services/bible';
 import { formatVerseRange, parseScriptureReference } from '@/lib/scripture-utils';
@@ -61,6 +62,7 @@ interface BiblePaneProps {
     readerBrightness?: number;
   }) => void;
   onOpenReaderSettings?: () => void;
+  onOpenVersionsPage?: () => void;
   isNoteSplitOpen?: boolean;
   onToggleNoteSplit?: () => void;
   onCreateAnchor: (payload: {
@@ -89,6 +91,7 @@ export function BiblePane({
   readerAlign = 'left',
   readerBrightness = 1,
   onOpenReaderSettings,
+  onOpenVersionsPage,
   isNoteSplitOpen = false,
   onToggleNoteSplit,
   onCreateAnchor,
@@ -512,18 +515,44 @@ export function BiblePane({
             </span>
           </button>
 
-          <select
-            value={activeVersion}
-            onChange={(e) => handleVersionSelect(e.target.value)}
-            className="px-2.5 py-1.5 rounded-full bg-surface-low hover:bg-surface-mid text-xs font-bold tracking-wide outline-none cursor-pointer transition-colors"
-            title="Bible translation"
-          >
-            {BIBLE_TRANSLATIONS.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.label}
-              </option>
-            ))}
-          </select>
+          {onOpenVersionsPage ? (
+            <button
+              onClick={() => {
+                // Save current verse before opening versions page so switching translation preserves it
+                const preserved =
+                  selectedVerses.length > 0
+                    ? [...selectedVerses]
+                    : spotlightVerses.length > 0
+                      ? [...spotlightVerses]
+                      : (() => {
+                          const topV = getTopVisibleVerse();
+                          return topV ? [topV] : [];
+                        })();
+                if (preserved.length > 0) {
+                  pendingScrollVerses.current = preserved;
+                  setScrollSignal((n) => n + 1);
+                }
+                onOpenVersionsPage();
+              }}
+              className="px-2.5 py-1.5 rounded-full bg-surface-low hover:bg-surface-mid text-xs font-bold tracking-wide transition-colors shrink-0"
+              title="Bible versions & offline downloads"
+            >
+              {getTranslationLabel(activeVersion)}
+            </button>
+          ) : (
+            <select
+              value={activeVersion}
+              onChange={(e) => handleVersionSelect(e.target.value)}
+              className="px-2.5 py-1.5 rounded-full bg-surface-low hover:bg-surface-mid text-xs font-bold tracking-wide outline-none cursor-pointer transition-colors"
+              title="Bible translation"
+            >
+              {BIBLE_TRANSLATIONS.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
 
         <div className="flex items-center gap-1 shrink-0">

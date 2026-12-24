@@ -42,6 +42,9 @@ const SearchResultsPage = lazy(() =>
 const OnboardingModal = lazy(() =>
   import('@/components/OnboardingModal').then((m) => ({ default: m.OnboardingModal }))
 );
+const BibleVersionsPage = lazy(() =>
+  import('@/components/BibleVersionsPage').then((m) => ({ default: m.BibleVersionsPage }))
+);
 
 export function App() {
   const [notes, setNotes] = useState<SermonNote[]>(() => loadNotes());
@@ -56,6 +59,7 @@ export function App() {
 
   const [showSettings, setShowSettings] = useState(false);
   const [showReaderSettings, setShowReaderSettings] = useState(false);
+  const [showVersionsPage, setShowVersionsPage] = useState(false);
   const [settingsFocusProfile, setSettingsFocusProfile] = useState(false);
   const [showNotesPage, setShowNotesPage] = useState(false);
   const [searchResultsQuery, setSearchResultsQuery] = useState<string | null>(null);
@@ -467,6 +471,10 @@ export function App() {
         setBibleImmersive(false);
         setShowReaderSettings(true);
       }}
+      onOpenVersionsPage={() => {
+        setBibleImmersive(false);
+        setShowVersionsPage(true);
+      }}
       onUpdatePrefs={(patch) => updateSettings(patch)}
       isNoteSplitOpen={isSideBySide ? true : primaryTab === 'bible' && companionOpen}
       onToggleNoteSplit={
@@ -557,7 +565,20 @@ export function App() {
 
   return (
     <div className="h-screen w-screen overflow-hidden bg-background text-foreground flex flex-col">
-      {searchResultsQuery !== null ? (
+      {showVersionsPage ? (
+        <div className="flex-1 overflow-y-auto">
+          <Suspense fallback={pageFallback}>
+            <BibleVersionsPage
+              activeVersion={activeVersion}
+              onSelectVersion={(v) => {
+                setActiveVersion(v);
+                if (activeNote) handleUpdateNote({ ...activeNote, defaultVersion: v });
+              }}
+              onBack={() => setShowVersionsPage(false)}
+            />
+          </Suspense>
+        </div>
+      ) : searchResultsQuery !== null ? (
         <div className="flex-1 overflow-y-auto">
           <Suspense fallback={pageFallback}>
             <SearchResultsPage
@@ -583,6 +604,7 @@ export function App() {
                 setActiveVersion(v);
                 if (activeNote) handleUpdateNote({ ...activeNote, defaultVersion: v });
               }}
+              onOpenVersionsPage={() => setShowVersionsPage(true)}
               onUpdate={updateSettings}
               onBack={() => setShowReaderSettings(false)}
             />

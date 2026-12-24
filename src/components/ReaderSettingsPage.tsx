@@ -21,6 +21,7 @@ interface ReaderSettingsPageProps {
   settings: AppSettings;
   activeVersion: string;
   onVersionChange: (version: string) => void;
+  onOpenVersionsPage?: () => void;
   onUpdate: (patch: Partial<AppSettings>) => void;
   onBack: () => void;
 }
@@ -46,6 +47,7 @@ export function ReaderSettingsPage({
   settings,
   activeVersion,
   onVersionChange,
+  onOpenVersionsPage,
   onUpdate,
   onBack,
 }: ReaderSettingsPageProps) {
@@ -235,18 +237,27 @@ export function ReaderSettingsPage({
 
             <div className="p-4 flex items-center justify-between gap-4">
               <span className="text-sm font-semibold">Translation</span>
-              <select
-                value={activeVersion}
-                onChange={(e) => onVersionChange(e.target.value)}
-                aria-label="Bible translation"
-                className="px-3.5 py-2 rounded-full bg-surface-low hover:bg-surface-mid text-xs font-bold outline-none cursor-pointer transition-colors"
-              >
-                {BIBLE_TRANSLATIONS.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.label}
-                  </option>
-                ))}
-              </select>
+              {onOpenVersionsPage ? (
+                <button
+                  onClick={onOpenVersionsPage}
+                  className="px-3.5 py-2 rounded-full bg-surface-low hover:bg-surface-mid text-xs font-bold transition-colors"
+                >
+                  {BIBLE_TRANSLATIONS.find((t) => t.id.toUpperCase() === activeVersion.toUpperCase())?.label || activeVersion} · Manage →
+                </button>
+              ) : (
+                <select
+                  value={activeVersion}
+                  onChange={(e) => onVersionChange(e.target.value)}
+                  aria-label="Bible translation"
+                  className="px-3.5 py-2 rounded-full bg-surface-low hover:bg-surface-mid text-xs font-bold outline-none cursor-pointer transition-colors"
+                >
+                  {BIBLE_TRANSLATIONS.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
           </div>
         </section>

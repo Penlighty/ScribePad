@@ -4,6 +4,8 @@
  * and full chapter + single verse + keyword search support.
  */
 
+import { getOfflineChapter, searchOfflineTranslation } from './offline-bible';
+
 const CACHE_PREFIX = 'scribepad_bible_v1_';
 
 export interface BibleTranslation {
@@ -266,6 +268,13 @@ export async function fetchChapter(
   if (ver === 'NIV') ver = 'NKJV';
   const cacheKey = `${CACHE_PREFIX}ch_${ver}_${bookId}_${chapter}`;
 
+  // 1. Check full offline IndexedDB translation first (instant & works 100% offline)
+  const offlineVerses = await getOfflineChapter(ver, bookId, chapter);
+  if (offlineVerses && offlineVerses.length > 0) {
+    return offlineVerses;
+  }
+
+  // 2. Check chapter localStorage cache
   const cached = localStorage.getItem(cacheKey);
   if (cached) {
     try {
@@ -281,6 +290,11 @@ export async function fetchChapter(
     } catch {
       // ignore invalid cache
     }
+  }
+
+  // 3. Enforce offline-only availability if device is offline and version isn't downloaded
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    throw new Error(`${getTranslationLabel(ver)} is not downloaded for offline use. Download it from the Versions list when online.`);
   }
 
   let data = await fetchBollsJSON(`/get-text/${ver}/${bookId}/${chapter}/`);
@@ -335,7 +349,7 @@ export async function fetchPassage(
 }
 
 /**
- * Searches Bible text via Bolls.life keyword endpoint.
+ * Searches Bible text locally (if downloaded for offline) or via Bolls.life keyword endpoint.
  */
 export async function searchBible(
   query: string,
@@ -344,6 +358,16 @@ export async function searchBible(
   const trimmed = query.trim();
   if (!trimmed) return [];
   const ver = translation.toUpperCase();
+
+  const localResults = await searchOfflineTranslation(ver, trimmed, 40);
+  if (localResults.length > 0) {
+    return localResults;
+  }
+
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return [];
+  }
+
   const data = await fetchBollsJSON(
     `/v2/find/${ver}?search=${encodeURIComponent(trimmed)}&match_case=false&match_whole=false`
   );
