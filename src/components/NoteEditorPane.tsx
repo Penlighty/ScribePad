@@ -112,7 +112,7 @@ export function buildScriptureBlockHTML(anchor: ScriptureAnchor): string {
   const ref = escapeHTML(anchor.reference);
   const ver = escapeHTML(anchor.version);
   const quote = escapeHTML(anchor.textSnapshot || '');
-  return `<div class="sp-scripture-block" contenteditable="false" data-anchor-id="${escapeHTML(anchor.id)}" data-book-id="${anchor.bookId}" data-chapter="${anchor.chapter}" data-verses="${anchor.verses.join(',')}" data-version="${ver}" data-ref="${ref}"><div class="sp-scripture-label" style="text-decoration-color:${hex};">${ref} · ${ver}</div><div>&ldquo;${quote}&rdquo;</div></div><p><br></p>`;
+  return `<div class="sp-scripture-block" data-anchor-id="${escapeHTML(anchor.id)}" data-book-id="${anchor.bookId}" data-chapter="${anchor.chapter}" data-verses="${anchor.verses.join(',')}" data-version="${ver}" data-ref="${ref}"><div class="sp-scripture-label" contenteditable="false" style="text-decoration-color:${hex};">${ref} · ${ver}</div><div class="sp-scripture-text">&ldquo;${quote}&rdquo;</div></div><p><br></p>`;
 }
 
 export function buildScriptureRefHTML(anchor: ScriptureAnchor): string {
@@ -611,6 +611,16 @@ export function NoteEditorPane({
 
     if (isNewNote || isExternalAppend) {
       el.innerHTML = incomingHTML;
+      // Upgrade previously saved quote blocks so quoted text responds to formatting tools
+      el.querySelectorAll('.sp-scripture-block').forEach((block) => {
+        if (block.getAttribute('contenteditable') === 'false') {
+          block.removeAttribute('contenteditable');
+        }
+        const label = block.querySelector('.sp-scripture-label');
+        if (label) {
+          label.setAttribute('contenteditable', 'false');
+        }
+      });
       if (autoDetectRefs) {
         autoLinkScriptureInElement(el, note.defaultVersion);
       }
@@ -841,8 +851,16 @@ export function NoteEditorPane({
   const handleEditorClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const eventTarget = e.target as HTMLElement;
 
-    // 1. Scripture reference or quote block
-    const scriptureTarget = eventTarget.closest('[data-book-id]') as HTMLElement | null;
+    // Never jump away when user is selecting text to format/highlight
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed) return;
+
+    // 1. Inline scripture reference OR the reference label inside a quote block
+    const inlineRef = eventTarget.closest('.sp-inline-ref') as HTMLElement | null;
+    const blockLabel = eventTarget.closest('.sp-scripture-label') as HTMLElement | null;
+    const scriptureTarget =
+      inlineRef || (blockLabel?.closest('[data-book-id]') as HTMLElement | null);
+
     if (scriptureTarget) {
       const bookId = Number(scriptureTarget.getAttribute('data-book-id'));
       const chapter = Number(scriptureTarget.getAttribute('data-chapter'));
