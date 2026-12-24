@@ -710,9 +710,11 @@ export function App() {
     <BiblePane
       activeVersion={activeVersion}
       onVersionChange={(v) => {
+        setJumpTarget(null);
         setActiveVersion(v);
         if (activeNote) handleUpdateNote({ ...activeNote, defaultVersion: v });
       }}
+      onJumpConsumed={() => setJumpTarget(null)}
       existingAnchors={activeNote?.anchors || []}
       allNotes={notes}
       verseHighlights={verseHighlights}
@@ -875,6 +877,7 @@ export function App() {
             <BibleVersionsPage
               activeVersion={activeVersion}
               onSelectVersion={(v) => {
+                setJumpTarget(null);
                 setActiveVersion(v);
                 if (activeNote) handleUpdateNote({ ...activeNote, defaultVersion: v });
               }}

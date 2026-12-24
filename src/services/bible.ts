@@ -5,6 +5,8 @@
  */
 
 import {
+  cleanOfflineText,
+  extractVerseParts,
   getDownloadedVersionsMeta,
   getOfflineChapter,
   OFFLINE_CLEAN_VERSION,
@@ -12,14 +14,14 @@ import {
   searchOfflineTranslation,
 } from './offline-bible';
 
-const CACHE_PREFIX = 'scribepad_bible_v2_';
+const CACHE_PREFIX = 'scribepad_bible_v3_';
 
-// One-time cleanup of stale v1 chapter caches that had stripped <br/> tags without spaces
+// One-time cleanup of stale v1/v2 chapter caches
 try {
   const keysToDelete: string[] = [];
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
-    if (k && k.startsWith('scribepad_bible_v1_')) {
+    if (k && (k.startsWith('scribepad_bible_v1_') || k.startsWith('scribepad_bible_v2_'))) {
       keysToDelete.push(k);
     }
   }
@@ -232,6 +234,7 @@ export interface ChapterVerse {
   pk?: number;
   verse: number;
   text: string;
+  heading?: string;
 }
 
 export interface BibleSearchResult {
@@ -244,18 +247,7 @@ export interface BibleSearchResult {
 }
 
 function cleanVerseText(raw: string): string {
-  if (!raw) return '';
-  return raw
-    .replace(/<S>\d+<\/S>/gi, '')
-    .replace(/<br\s*\/?>/gi, ' ')
-    .replace(/<\/?(?:p|div|li|h\d|blockquote)[^>]*>/gi, ' ')
-    .replace(/[\r\n\t]+/g, ' ')
-    .replace(/<[^>]+>/g, '')
-    .replace(/[\u24D0-\u24E9]/g, '') // remove circled letters like ⓒ ⓓ from CSB
-    .replace(/\[(?:\d{1,3}|[A-Z]{1,3})\]/g, '') // remove footnote markers like [5], [AA]
-    .replace(/\s+([,.;:!?])/g, '$1')
-    .replace(/\s{2,}/g, ' ')
-    .trim();
+  return cleanOfflineText(raw);
 }
 
 const DIRECT_BASE = 'https://bolls.life';
@@ -297,13 +289,20 @@ export async function fetchChapter(
   const isOfflineClean = (offlineMeta?.cleanVersion ?? 0) >= OFFLINE_CLEAN_VERSION;
   const offlineVerses = await getOfflineChapter(ver, bookId, chapter);
   const online = typeof navigator === 'undefined' || navigator.onLine;
+  const repairOffline = (list: ChapterVerse[]) =>
+    list.map((v) => {
+      const parts = extractVerseParts(repairLegacySpacing(v.text), bookId, chapter, v.verse);
+      return {
+        ...v,
+        text: parts.text,
+        heading: v.heading || parts.heading,
+      };
+    });
   if (offlineVerses && offlineVerses.length > 0) {
     if (isOfflineClean || !online) {
-      return isOfflineClean
-        ? offlineVerses
-        : offlineVerses.map((v) => ({ ...v, text: repairLegacySpacing(v.text) }));
+      return isOfflineClean ? offlineVerses : repairOffline(offlineVerses);
     }
-    // Legacy offline download (created before <br/> -> ' ' fix): fall through to fetch clean chapter once while online
+    // Legacy offline download (created before superscription/spacing fix): fall through to fetch clean chapter once while online
   }
 
   // 2. Check chapter localStorage cache
@@ -335,7 +334,7 @@ export async function fetchChapter(
   } catch (err) {
     // If live refresh of a legacy offline chapter fails (e.g. flaky network), return repaired offline verses
     if (offlineVerses && offlineVerses.length > 0) {
-      return offlineVerses.map((v) => ({ ...v, text: repairLegacySpacing(v.text) }));
+      return repairOffline(offlineVerses);
     }
     throw err;
   }
@@ -350,11 +349,16 @@ export async function fetchChapter(
     throw new Error(`No verses found for ${getBookById(bookId).name} ${chapter} (${ver})`);
   }
 
-  const verses: ChapterVerse[] = data.map((item: { pk?: number; verse: number; text: string }) => ({
-    pk: item.pk,
-    verse: Number(item.verse),
-    text: cleanVerseText(item.text),
-  }));
+  const verses: ChapterVerse[] = data.map((item: { pk?: number; verse: number; text: string }) => {
+    const verseNum = Number(item.verse);
+    const parts = extractVerseParts(item.text, bookId, chapter, verseNum);
+    return {
+      pk: item.pk,
+      verse: verseNum,
+      text: parts.text,
+      ...(parts.heading ? { heading: parts.heading } : {}),
+    };
+  });
 
   try {
     localStorage.setItem(cacheKey, JSON.stringify(verses));

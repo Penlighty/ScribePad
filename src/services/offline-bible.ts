@@ -16,6 +16,7 @@ export interface OfflineVerse {
   pk?: number;
   verse: number;
   text: string;
+  heading?: string;
 }
 
 export interface OfflineVersionMeta {
@@ -26,7 +27,7 @@ export interface OfflineVersionMeta {
   cleanVersion?: number;
 }
 
-export const OFFLINE_CLEAN_VERSION = 2;
+export const OFFLINE_CLEAN_VERSION = 3;
 
 export interface OfflineSearchResult {
   pk: number;
@@ -37,7 +38,7 @@ export interface OfflineSearchResult {
   text: string;
 }
 
-function cleanOfflineText(raw: string): string {
+export function cleanOfflineText(raw: string): string {
   if (!raw) return '';
   return raw
     .replace(/<S>\d+<\/S>/gi, '')
@@ -50,6 +51,65 @@ function cleanOfflineText(raw: string): string {
     .replace(/\s+([,.;:!?])/g, '$1')
     .replace(/\s{2,}/g, ' ')
     .trim();
+}
+
+const SUPERSCRIPTION_START_RE =
+  /^(?:To the (?:chief Musician|choir(?:master| director)|director)|For the (?:director|choir(?:master)?)|A (?:[A-Za-z'-]+\s+){0,3}(?:psalm|song|prayer|pilgrim song|maskil|maschil|miktam|michtam|shiggaion|praise)|Maskil|Maschil|Miktam|Michtam|Shiggaion|Hallelujah|Prayer of|Song of|Psalm of)\b/i;
+
+/**
+ * Separates liturgical introductions/superscriptions (e.g. "A Psalm of David.", "A David psalm")
+ * from verse 1 of Psalms (book 19) and Habakkuk 3 (book 35, chapter 3) so they render above the verse.
+ */
+export function extractVerseParts(
+  raw: string,
+  bookId: number,
+  chapter: number,
+  verse: number
+): { heading?: string; text: string } {
+  if (!raw) return { text: '' };
+  const canHaveSuperscription =
+    verse === 1 && (bookId === 19 || (bookId === 35 && chapter === 3));
+
+  if (!canHaveSuperscription) {
+    return { text: cleanOfflineText(raw) };
+  }
+
+  // 1. Leading <i>...</i> superscription (NKJV, etc.)
+  const italicMatch = raw.match(/^\s*<i>([\s\S]*?)<\/i>(?:\s*<\/i>)?\s*([\s\S]+)$/i);
+  if (italicMatch) {
+    const candidate = cleanOfflineText(italicMatch[1]);
+    const rest = cleanOfflineText(italicMatch[2]);
+    if (candidate && rest && candidate.length <= 280 && SUPERSCRIPTION_START_RE.test(candidate)) {
+      return { heading: candidate, text: rest };
+    }
+  }
+
+  // 2. Leading line before <br/> (MSG, etc.)
+  const brMatch = raw.match(/^\s*([\s\S]*?)<br\s*\/?>\s*([\s\S]+)$/i);
+  if (brMatch) {
+    const candidate = cleanOfflineText(brMatch[1]);
+    const rest = cleanOfflineText(brMatch[2]);
+    if (candidate && rest && candidate.length <= 280 && SUPERSCRIPTION_START_RE.test(candidate)) {
+      return { heading: candidate, text: rest };
+    }
+  }
+
+  // 3. Plain-text superscription ending in a period (KJV, legacy cached text, etc.)
+  const cleaned = cleanOfflineText(raw);
+  const plainMatch = cleaned.match(
+    /^((?:To the (?:chief Musician|choir(?:master| director)|director)|For the (?:director|choir(?:master)?)|A (?:[A-Za-z'-]+\s+){0,3}(?:psalm|song|prayer|pilgrim song|maskil|maschil|miktam|michtam|shiggaion|praise)|Maskil|Maschil|Miktam|Michtam|Shiggaion|Prayer of|Song of|Psalm of)[^.!?]{0,260}\.)\s+([\s\S]+)$/i
+  );
+  if (plainMatch) {
+    return { heading: plainMatch[1].trim(), text: plainMatch[2].trim() };
+  }
+
+  // 4. Legacy MSG-like text where <br/> was previously stripped before "God," / "The LORD" etc.
+  const davidPsalmMatch = cleaned.match(/^(A (?:David|Asaph|Korah|Solomon|Moses|Ethan|Heman) psalm)\s+([\s\S]+)$/i);
+  if (davidPsalmMatch) {
+    return { heading: davidPsalmMatch[1].trim(), text: davidPsalmMatch[2].trim() };
+  }
+
+  return { text: cleaned };
 }
 
 /**
@@ -296,10 +356,12 @@ export async function downloadTranslationForOffline(id: string): Promise<Offline
   for (const row of parsed) {
     const k = `${row.book}_${row.chapter}`;
     if (!chapters[k]) chapters[k] = [];
+    const parts = extractVerseParts(row.text, row.book, row.chapter, row.verse);
     chapters[k].push({
       pk: row.pk,
       verse: row.verse,
-      text: cleanOfflineText(row.text),
+      text: parts.text,
+      ...(parts.heading ? { heading: parts.heading } : {}),
     });
   }
 

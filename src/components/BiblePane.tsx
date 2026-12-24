@@ -79,6 +79,7 @@ interface BiblePaneProps {
   }) => void;
   onOpenReaderSettings?: () => void;
   onOpenVersionsPage?: () => void;
+  onJumpConsumed?: () => void;
   isNoteSplitOpen?: boolean;
   onToggleNoteSplit?: () => void;
   onCreateAnchor: (payload: {
@@ -121,6 +122,7 @@ export function BiblePane({
   readerLineHeight = 1.8,
   onOpenReaderSettings,
   onOpenVersionsPage,
+  onJumpConsumed,
   isNoteSplitOpen = false,
   onToggleNoteSplit,
   onCreateAnchor,
@@ -306,6 +308,7 @@ export function BiblePane({
     setSelectedVerses([]);
     pendingScrollVerses.current = jumpTarget.verses;
     setScrollSignal((n) => n + 1);
+    onJumpConsumed?.();
   }, [jumpTarget]);
 
   // Load chapter whenever book, chapter, or translation changes
@@ -1165,22 +1168,27 @@ export function BiblePane({
                 const activeColor: HighlightColor | undefined = markerColor;
 
                 return (
-                  <div
-                    key={v.verse}
-                    ref={(el) => {
-                      verseRefs.current[v.verse] = el;
-                    }}
-                    onClick={() => {
-                      if (hasSpotlight) clearSpotlight();
-                      toggleVerse(v.verse);
-                    }}
-                    className={cn(
-                      'group relative px-2 py-1 rounded-xl cursor-pointer transition-opacity duration-200',
-                      hasSpotlight && !isSpotlighted && 'opacity-30',
-                      hasSpotlight && isSpotlighted && 'opacity-100 bg-primary/12 shadow-[0_2px_14px_rgba(249,189,59,0.16)]',
-                      !hasSpotlight && !markerColor && !linkedAnchor && !isSelected && 'hover:bg-surface-low/60'
+                  <React.Fragment key={v.verse}>
+                    {v.heading && (
+                      <p className="px-2 pt-0.5 pb-2 text-[0.86em] italic text-muted-foreground/85 leading-relaxed">
+                        {v.heading}
+                      </p>
                     )}
-                  >
+                    <div
+                      ref={(el) => {
+                        verseRefs.current[v.verse] = el;
+                      }}
+                      onClick={() => {
+                        if (hasSpotlight) clearSpotlight();
+                        toggleVerse(v.verse);
+                      }}
+                      className={cn(
+                        'group relative px-2 py-1 rounded-xl cursor-pointer transition-opacity duration-200',
+                        hasSpotlight && !isSpotlighted && 'opacity-30',
+                        hasSpotlight && isSpotlighted && 'opacity-100 bg-primary/12 shadow-[0_2px_14px_rgba(249,189,59,0.16)]',
+                        !hasSpotlight && !markerColor && !linkedAnchor && !isSelected && 'hover:bg-surface-low/60'
+                      )}
+                    >
                     <sup className="font-sans font-bold text-[0.7em] text-amber-600/90 dark:text-amber-400 mr-1.5 select-none">
                       {v.verse}
                     </sup>
@@ -1227,6 +1235,7 @@ export function BiblePane({
                       </button>
                     )}
                   </div>
+                  </React.Fragment>
                 );
               })}
             </div>
