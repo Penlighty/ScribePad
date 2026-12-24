@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Bell,
   Check,
   Download,
   FolderOpen,
   HardDrive,
+  LayoutGrid,
   Moon,
   Sun,
   Upload,
@@ -17,6 +19,15 @@ import {
   importNotesFromFile,
   requestDeviceStorageAccess,
 } from '@/services/local-device-storage';
+import {
+  requestNotificationPermission,
+  scheduleDailyThoughtReminder,
+  sendTestNotification,
+} from '@/services/notifications';
+import {
+  promptAddHomeScreenWidget,
+  requestDrawOverPermission,
+} from '@/services/device-prompts';
 import { SCRIBERA_URL } from '@/services/daily-thoughts';
 import { BibleIcon } from '@/components/icons/ScribeIcons';
 import { M3Slider } from '@/components/ui/M3Slider';
@@ -29,6 +40,7 @@ interface SettingsPageProps {
   onBack: () => void;
   onUpdate: (patch: Partial<AppSettings>) => void;
   onImportNotes: (notes: SermonNote[]) => void;
+  onReplayOnboarding?: () => void;
 }
 
 export function SettingsPage({
@@ -38,11 +50,14 @@ export function SettingsPage({
   onBack,
   onUpdate,
   onImportNotes,
+  onReplayOnboarding,
 }: SettingsPageProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [nameDraft, setNameDraft] = useState(settings.userName || '');
   const [nameSaved, setNameSaved] = useState(false);
   const [storageMsg, setStorageMsg] = useState<string>('');
+  const [notifMsg, setNotifMsg] = useState<string>('');
+  const [extrasMsg, setExtrasMsg] = useState<string>('');
   const [storageInfo, setStorageInfo] = useState(() => getDeviceStorageInfo());
 
   useEffect(() => {
@@ -259,7 +274,16 @@ export function SettingsPage({
                 <p className="text-xs text-muted-foreground">Draw-over tab for installed Android/iOS app</p>
               </div>
               <button
-                onClick={() => onUpdate({ floatingBubbleEnabled: !settings.floatingBubbleEnabled })}
+                onClick={async () => {
+                  const next = !settings.floatingBubbleEnabled;
+                  onUpdate({ floatingBubbleEnabled: next });
+                  if (next) {
+                    const res = await requestDrawOverPermission();
+                    setExtrasMsg(res.message);
+                  } else {
+                    setExtrasMsg('');
+                  }
+                }}
                 className={cn(
                   'w-11 h-6 rounded-full transition-colors relative shrink-0',
                   settings.floatingBubbleEnabled ? 'bg-secondary dark:bg-primary' : 'bg-border'
@@ -274,6 +298,109 @@ export function SettingsPage({
                 />
               </button>
             </div>
+
+            <div className="p-4 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <LayoutGrid className="w-4 h-4 text-muted-foreground shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold truncate">Home Screen Widget</p>
+                  <p className="text-xs text-muted-foreground">One-tap Quick Note from launcher</p>
+                </div>
+              </div>
+              <button
+                onClick={async () => {
+                  const res = await promptAddHomeScreenWidget();
+                  setExtrasMsg(res.message);
+                }}
+                className="px-3 py-1.5 rounded-full bg-surface-low hover:bg-surface-mid text-[11px] font-bold shrink-0 transition-colors"
+              >
+                Activate
+              </button>
+            </div>
+
+            {extrasMsg && (
+              <p className="px-4 py-2.5 text-xs font-medium text-muted-foreground">{extrasMsg}</p>
+            )}
+          </div>
+        </section>
+
+        {/* Notifications Workflow */}
+        <section className="space-y-2.5">
+          <h2 className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground px-1">
+            Notifications
+          </h2>
+          <div className="rounded-2xl bg-card border border-border/50 divide-y divide-border/50">
+            <div className="p-4 flex items-center justify-between gap-4">
+              <div className="flex items-center gap-3 min-w-0">
+                <Bell className="w-4 h-4 text-muted-foreground shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold">Daily Thought Reminder</p>
+                  <p className="text-xs text-muted-foreground">Gentle daily alert for reflection</p>
+                </div>
+              </div>
+              <button
+                onClick={async () => {
+                  const next = !settings.notificationsEnabled;
+                  if (next) {
+                    const res = await requestNotificationPermission();
+                    setNotifMsg(res.message);
+                    if (res.granted) {
+                      onUpdate({ notificationsEnabled: true });
+                      await scheduleDailyThoughtReminder(settings.notificationTime || '07:00', true);
+                    }
+                  } else {
+                    onUpdate({ notificationsEnabled: false });
+                    await scheduleDailyThoughtReminder(settings.notificationTime || '07:00', false);
+                    setNotifMsg('Daily reminders turned off.');
+                  }
+                }}
+                className={cn(
+                  'w-11 h-6 rounded-full transition-colors relative shrink-0',
+                  settings.notificationsEnabled ? 'bg-secondary dark:bg-primary' : 'bg-border'
+                )}
+                aria-label="Toggle daily thought notifications"
+              >
+                <span
+                  className={cn(
+                    'block w-4 h-4 rounded-full bg-white shadow absolute top-1 transition-transform',
+                    settings.notificationsEnabled ? 'translate-x-6' : 'translate-x-1'
+                  )}
+                />
+              </button>
+            </div>
+
+            <div className="p-4 flex items-center justify-between gap-3">
+              <span className="text-sm font-semibold">Reminder Time</span>
+              <input
+                type="time"
+                value={settings.notificationTime || '07:00'}
+                onChange={async (e) => {
+                  const t = e.target.value;
+                  onUpdate({ notificationTime: t });
+                  if (settings.notificationsEnabled) {
+                    await scheduleDailyThoughtReminder(t, true);
+                  }
+                }}
+                className="px-3 py-1.5 rounded-full bg-surface-low text-xs font-bold outline-none"
+              />
+            </div>
+
+            <div className="p-4 flex items-center justify-between gap-3">
+              <span className="text-xs text-muted-foreground">Verify notifications work</span>
+              <button
+                onClick={async () => {
+                  const res = await sendTestNotification();
+                  setNotifMsg(res.message);
+                }}
+                className="px-3 py-1.5 rounded-full bg-surface-low hover:bg-surface-mid text-[11px] font-bold shrink-0 transition-colors"
+              >
+                Send Test
+              </button>
+            </div>
+
+            {notifMsg && (
+              <p className="px-4 py-2.5 text-xs font-medium text-muted-foreground">{notifMsg}</p>
+            )}
           </div>
         </section>
 
@@ -332,17 +459,27 @@ export function SettingsPage({
           </div>
         </section>
 
-        {/* Quiet Attribution */}
-        <footer className="text-center text-xs text-muted-foreground pt-2">
-          Daily Thoughts powered by{' '}
-          <a
-            href={SCRIBERA_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-bold text-foreground hover:underline underline-offset-4"
-          >
-            Scribera
-          </a>
+        {/* Quiet Attribution + Replay Intro */}
+        <footer className="text-center text-xs text-muted-foreground pt-2 space-y-2">
+          {onReplayOnboarding && (
+            <button
+              onClick={onReplayOnboarding}
+              className="text-xs font-semibold text-foreground/80 hover:text-foreground underline underline-offset-4"
+            >
+              Replay intro tour
+            </button>
+          )}
+          <p>
+            Daily Thoughts powered by{' '}
+            <a
+              href={SCRIBERA_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-bold text-foreground hover:underline underline-offset-4"
+            >
+              Scribera
+            </a>
+          </p>
         </footer>
       </main>
     </div>

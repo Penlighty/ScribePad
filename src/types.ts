@@ -66,6 +66,8 @@ export interface AppSettings {
   defaultVersion: string;       // e.g. "NKJV", "KJV", "ESV", "NLT"
   floatingBubbleEnabled: boolean;
   floatingBubblePosition: { x: number; y: number };
+  notificationsEnabled?: boolean;
+  notificationTime?: string;    // "HH:MM" e.g. "07:00"
   autoDetectRefs: boolean;
   splitRatio: number;           // 0.35 - 0.65 (Bible width ratio)
   widgetStyle: 'quick' | 'recent' | 'verse';

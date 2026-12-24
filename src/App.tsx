@@ -39,6 +39,9 @@ const NotesPage = lazy(() =>
 const SearchResultsPage = lazy(() =>
   import('@/components/SearchResultsPage').then((m) => ({ default: m.SearchResultsPage }))
 );
+const OnboardingModal = lazy(() =>
+  import('@/components/OnboardingModal').then((m) => ({ default: m.OnboardingModal }))
+);
 
 export function App() {
   const [notes, setNotes] = useState<SermonNote[]>(() => loadNotes());
@@ -63,6 +66,13 @@ export function App() {
   } | null>(null);
   const [bibleImmersive, setBibleImmersive] = useState(false);
   const [showQuickNote, setShowQuickNote] = useState(false);
+  const [showOnboarding, setShowOnboarding] = useState<boolean>(() => {
+    try {
+      return !localStorage.getItem('scribepad_onboarding_done_v1');
+    } catch {
+      return false;
+    }
+  });
 
   const handleImmersiveChange = useCallback((immersive: boolean) => {
     setBibleImmersive(immersive);
@@ -595,6 +605,10 @@ export function App() {
                 saveNotes(imported);
                 persistNotesLocally(imported);
               }}
+              onReplayOnboarding={() => {
+                setShowSettings(false);
+                setShowOnboarding(true);
+              }}
             />
           </Suspense>
         </div>
@@ -894,6 +908,27 @@ export function App() {
         onClose={() => setShowQuickNote(false)}
         onSaveAnchorToNote={handleSaveQuickAnchor}
       />
+
+      {/* First-Time Onboarding Tour */}
+      {showOnboarding && (
+        <Suspense fallback={null}>
+          <OnboardingModal
+            open={showOnboarding}
+            notes={notes}
+            notificationTime={settings.notificationTime || '07:00'}
+            onEnableNotifications={(enabled) => updateSettings({ notificationsEnabled: enabled })}
+            onEnableBubble={(enabled) => updateSettings({ floatingBubbleEnabled: enabled })}
+            onComplete={() => {
+              try {
+                localStorage.setItem('scribepad_onboarding_done_v1', '1');
+              } catch {
+                // ignore
+              }
+              setShowOnboarding(false);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

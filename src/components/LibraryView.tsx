@@ -127,6 +127,8 @@ export function LibraryView({
     !getCachedDailyThought(todayISO)
   );
   const [slideIndex, setSlideIndex] = useState(0);
+  const [trackIndex, setTrackIndex] = useState(1);
+  const [disableTrackTransition, setDisableTrackTransition] = useState(false);
   const [carouselOpen, setCarouselOpen] = useState(false);
   const thoughtRef = useRef<DailyThoughtResult | null>(thought);
   thoughtRef.current = thought;
@@ -471,169 +473,213 @@ export function LibraryView({
               <Loader2 className="w-4 h-4 animate-spin" />
               <span>Syncing daily thoughts from Scribera…</span>
             </div>
-          ) : slides.length > 0 ? (
-            <div
-              role="button"
-              tabIndex={0}
-              onTouchStart={(e) => {
-                if (slides.length <= 1) return;
-                const t = e.touches[0];
-                thoughtSwipeStartRef.current = { x: t.clientX, y: t.clientY };
-                thoughtSwipedRef.current = false;
-                thoughtDragAxisRef.current = 'none';
-              }}
-              onTouchMove={(e) => {
-                if (!thoughtSwipeStartRef.current || slides.length <= 1) return;
-                const t = e.touches[0];
-                const dx = t.clientX - thoughtSwipeStartRef.current.x;
-                const dy = t.clientY - thoughtSwipeStartRef.current.y;
+          ) : slides.length > 0 ? (() => {
+            const hasLoop = slides.length > 1;
+            const loopSlides = hasLoop
+              ? [slides[slides.length - 1], ...slides, slides[0]]
+              : slides;
+            const activeTrackIdx = hasLoop ? trackIndex : 0;
+            const activeDotIdx = hasLoop
+              ? ((trackIndex - 1) % slides.length + slides.length) % slides.length
+              : 0;
 
-                if (thoughtDragAxisRef.current === 'none') {
-                  if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
-                  thoughtDragAxisRef.current = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
-                }
+            const goNext = () => {
+              if (!hasLoop) return;
+              setDisableTrackTransition(false);
+              setTrackIndex((t) => Math.min(t + 1, slides.length + 1));
+              setSlideIndex((i) => (i + 1) % slides.length);
+            };
+            const goPrev = () => {
+              if (!hasLoop) return;
+              setDisableTrackTransition(false);
+              setTrackIndex((t) => Math.max(t - 1, 0));
+              setSlideIndex((i) => (i - 1 + slides.length) % slides.length);
+            };
+            const goToDot = (idx: number) => {
+              setDisableTrackTransition(false);
+              setSlideIndex(idx);
+              setTrackIndex(hasLoop ? idx + 1 : 0);
+            };
 
-                if (thoughtDragAxisRef.current !== 'x') return;
-
-                setIsDraggingThought(true);
-                thoughtSwipedRef.current = true;
-
-                // Soft rubber-band resistance when dragging past first or last slide
-                const atStart = slideIndex === 0 && dx > 0;
-                const atEnd = slideIndex === slides.length - 1 && dx < 0;
-                const damped = atStart || atEnd ? dx * 0.28 : dx;
-                setDragOffsetX(damped);
-              }}
-              onTouchEnd={(e) => {
-                if (!thoughtSwipeStartRef.current) return;
-                const t = e.changedTouches[0];
-                const dx = t.clientX - thoughtSwipeStartRef.current.x;
-                const axis = thoughtDragAxisRef.current;
-                thoughtSwipeStartRef.current = null;
-                thoughtDragAxisRef.current = 'none';
-                setIsDraggingThought(false);
-                setDragOffsetX(0);
-
-                if (axis !== 'x' || slides.length <= 1) return;
-
-                const threshold = 48;
-                if (dx <= -threshold && slideIndex < slides.length - 1) {
-                  setSlideIndex((i) => i + 1);
-                } else if (dx >= threshold && slideIndex > 0) {
-                  setSlideIndex((i) => i - 1);
-                }
-              }}
-              onTouchCancel={() => {
-                thoughtSwipeStartRef.current = null;
-                thoughtDragAxisRef.current = 'none';
-                setIsDraggingThought(false);
-                setDragOffsetX(0);
-              }}
-              onClick={() => {
-                if (thoughtSwipedRef.current) {
-                  thoughtSwipedRef.current = false;
-                  return;
-                }
-                setCarouselOpen(true);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  setCarouselOpen(true);
-                }
-              }}
-              className="rounded-[26px] shadow-[0_12px_30px_rgba(40,35,31,0.14)] relative overflow-hidden cursor-pointer touch-pan-y select-none"
-            >
+            return (
               <div
-                className="flex w-full will-change-transform"
-                style={{
-                  transform: `translate3d(calc(-${slideIndex * 100}% + ${dragOffsetX}px), 0, 0)`,
-                  transition: isDraggingThought
-                    ? 'none'
-                    : 'transform 340ms cubic-bezier(0.22, 1, 0.36, 1)',
+                role="button"
+                tabIndex={0}
+                onTouchStart={(e) => {
+                  if (!hasLoop) return;
+                  const t = e.touches[0];
+                  thoughtSwipeStartRef.current = { x: t.clientX, y: t.clientY };
+                  thoughtSwipedRef.current = false;
+                  thoughtDragAxisRef.current = 'none';
                 }}
+                onTouchMove={(e) => {
+                  if (!thoughtSwipeStartRef.current || !hasLoop) return;
+                  const t = e.touches[0];
+                  const dx = t.clientX - thoughtSwipeStartRef.current.x;
+                  const dy = t.clientY - thoughtSwipeStartRef.current.y;
+
+                  if (thoughtDragAxisRef.current === 'none') {
+                    if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+                    thoughtDragAxisRef.current = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
+                  }
+
+                  if (thoughtDragAxisRef.current !== 'x') return;
+
+                  setIsDraggingThought(true);
+                  setDisableTrackTransition(false);
+                  thoughtSwipedRef.current = true;
+                  setDragOffsetX(dx);
+                }}
+                onTouchEnd={(e) => {
+                  if (!thoughtSwipeStartRef.current) return;
+                  const t = e.changedTouches[0];
+                  const dx = t.clientX - thoughtSwipeStartRef.current.x;
+                  const axis = thoughtDragAxisRef.current;
+                  thoughtSwipeStartRef.current = null;
+                  thoughtDragAxisRef.current = 'none';
+                  setIsDraggingThought(false);
+                  setDragOffsetX(0);
+
+                  if (axis !== 'x' || !hasLoop) return;
+
+                  const threshold = 48;
+                  if (dx <= -threshold) {
+                    goNext();
+                  } else if (dx >= threshold) {
+                    goPrev();
+                  }
+                }}
+                onTouchCancel={() => {
+                  thoughtSwipeStartRef.current = null;
+                  thoughtDragAxisRef.current = 'none';
+                  setIsDraggingThought(false);
+                  setDragOffsetX(0);
+                }}
+                onClick={() => {
+                  if (thoughtSwipedRef.current) {
+                    thoughtSwipedRef.current = false;
+                    return;
+                  }
+                  setSlideIndex(activeDotIdx);
+                  setCarouselOpen(true);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setSlideIndex(activeDotIdx);
+                    setCarouselOpen(true);
+                  }
+                }}
+                className="rounded-[26px] shadow-[0_12px_30px_rgba(40,35,31,0.14)] relative overflow-hidden cursor-pointer touch-pan-y select-none"
               >
-                {slides.map((slide, sIdx) => (
-                  <div
-                    key={slide.id}
-                    className="w-full shrink-0 p-5 text-white flex flex-col justify-between min-h-[168px]"
-                    style={{ background: slide.bgGradient }}
-                  >
-                    <div>
-                      <div className="flex items-center justify-between gap-2 mb-2.5">
-                        <span className="px-2.5 py-0.5 rounded-full bg-white/20 backdrop-blur-sm text-[10px] font-extrabold uppercase tracking-wider">
-                          {slide.category}
-                        </span>
+                <div
+                  className="flex w-full will-change-transform"
+                  onTransitionEnd={() => {
+                    if (!hasLoop) return;
+                    if (trackIndex === slides.length + 1) {
+                      setDisableTrackTransition(true);
+                      setTrackIndex(1);
+                      requestAnimationFrame(() => {
+                        requestAnimationFrame(() => setDisableTrackTransition(false));
+                      });
+                    } else if (trackIndex === 0) {
+                      setDisableTrackTransition(true);
+                      setTrackIndex(slides.length);
+                      requestAnimationFrame(() => {
+                        requestAnimationFrame(() => setDisableTrackTransition(false));
+                      });
+                    }
+                  }}
+                  style={{
+                    transform: `translate3d(calc(-${activeTrackIdx * 100}% + ${dragOffsetX}px), 0, 0)`,
+                    transition:
+                      isDraggingThought || disableTrackTransition
+                        ? 'none'
+                        : 'transform 340ms cubic-bezier(0.22, 1, 0.36, 1)',
+                  }}
+                >
+                  {loopSlides.map((slide, lIdx) => (
+                    <div
+                      key={`${slide.id}-${lIdx}`}
+                      className="w-full shrink-0 p-5 text-white flex flex-col justify-between min-h-[168px]"
+                      style={{ background: slide.bgGradient }}
+                    >
+                      <div>
+                        <div className="flex items-center justify-between gap-2 mb-2.5">
+                          <span className="px-2.5 py-0.5 rounded-full bg-white/20 backdrop-blur-sm text-[10px] font-extrabold uppercase tracking-wider">
+                            {slide.category}
+                          </span>
 
-                        {slides.length > 1 && (
-                          <div className="flex items-center gap-1">
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSlideIndex((i) => (i - 1 + slides.length) % slides.length);
-                              }}
-                              className="w-6 h-6 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center transition-colors"
-                              aria-label="Previous thought"
-                            >
-                              <ChevronLeft className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSlideIndex((i) => (i + 1) % slides.length);
-                              }}
-                              className="w-6 h-6 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center transition-colors"
-                              aria-label="Next thought"
-                            >
-                              <ChevronRight className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
+                          {hasLoop && (
+                            <div className="flex items-center gap-1">
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  goPrev();
+                                }}
+                                className="w-6 h-6 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center transition-colors"
+                                aria-label="Previous thought"
+                              >
+                                <ChevronLeft className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  goNext();
+                                }}
+                                className="w-6 h-6 rounded-full bg-white/20 hover:bg-white/30 flex items-center justify-center transition-colors"
+                                aria-label="Next thought"
+                              >
+                                <ChevronRight className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        {slide.title && (
+                          <h3 className="text-base font-extrabold leading-snug mb-1">
+                            {slide.title}
+                          </h3>
                         )}
+                        <p className="text-[13px] leading-relaxed text-white/95 line-clamp-4 font-serif italic">
+                          &ldquo;{slide.text}&rdquo;
+                        </p>
                       </div>
 
-                      {slide.title && (
-                        <h3 className="text-base font-extrabold leading-snug mb-1">
-                          {slide.title}
-                        </h3>
-                      )}
-                      <p className="text-[13px] leading-relaxed text-white/95 line-clamp-4 font-serif italic">
-                        &ldquo;{slide.text}&rdquo;
-                      </p>
-                    </div>
+                      <div className="mt-4 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          {slides.map((dot, idx) => (
+                            <button
+                              key={dot.id}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                goToDot(idx);
+                              }}
+                              className={cn(
+                                'h-1.5 rounded-full transition-all duration-300',
+                                idx === activeDotIdx ? 'w-5 bg-white' : 'w-1.5 bg-white/45 hover:bg-white/70'
+                              )}
+                              aria-label={dot.category}
+                            />
+                          ))}
+                        </div>
 
-                    <div className="mt-4 flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5">
-                        {slides.map((dot, idx) => (
-                          <button
-                            key={dot.id}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSlideIndex(idx);
-                            }}
-                            className={cn(
-                              'h-1.5 rounded-full transition-all duration-300',
-                              idx === sIdx ? 'w-5 bg-white' : 'w-1.5 bg-white/45 hover:bg-white/70'
-                            )}
-                            aria-label={dot.category}
-                          />
-                        ))}
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onCreateNoteFromThought(slide, thought?.date || todayISO);
+                          }}
+                          className="px-3.5 py-1.5 rounded-full bg-white/20 hover:bg-white/30 backdrop-blur-sm text-[11px] font-bold transition-colors"
+                        >
+                          Write note →
+                        </button>
                       </div>
-
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onCreateNoteFromThought(slide, thought?.date || todayISO);
-                        }}
-                        className="px-3.5 py-1.5 rounded-full bg-white/20 hover:bg-white/30 backdrop-blur-sm text-[11px] font-bold transition-colors"
-                      >
-                        Write note →
-                      </button>
                     </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
-            </div>
-          ) : (
+            );
+          })() : (
             <div className="rounded-[26px] bg-card border border-border/50 p-6 text-center space-y-1.5">
               <p className="text-sm font-bold">No Daily Thought loaded</p>
               <p className="text-xs text-muted-foreground">

@@ -3,7 +3,7 @@
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#191c1c"
+    android:background="#3F3328"
     android:orientation="vertical"
     android:padding="16dp"
     android:gravity="center_vertical">
@@ -12,17 +12,17 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:text="SCRIBEPAD"
-        android:textColor="#c1d42f"
+        android:textColor="#FBC341"
         android:textSize="10sp"
         android:textStyle="bold"
-        android:letterSpacing="0.12" />
+        android:letterSpacing="0.14" />
 
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="6dp"
-        android:text="Tap to capture a scripture note"
-        android:textColor="#f9f9f8"
+        android:text="Tap to capture a quick note"
+        android:textColor="#FAF8F4"
         android:textSize="14sp"
         android:textStyle="bold" />
 
