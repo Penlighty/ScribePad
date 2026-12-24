@@ -101,8 +101,43 @@ export function BiblePane({
   onSelectExistingAnchor,
   onImmersiveChange,
 }: BiblePaneProps) {
-  const [bookId, setBookId] = useState<number>(43); // John
-  const [chapter, setChapter] = useState<number>(3);
+  const [bookId, setBookId] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem('scribepad_bible_pos_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed?.bookId === 'number' && parsed.bookId >= 1 && parsed.bookId <= 66) {
+          return parsed.bookId;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return 43; // John
+  });
+  const [chapter, setChapter] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem('scribepad_bible_pos_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed?.chapter === 'number' && parsed.chapter >= 1) {
+          return parsed.chapter;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return 3;
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('scribepad_bible_pos_v1', JSON.stringify({ bookId, chapter }));
+    } catch {
+      // ignore
+    }
+  }, [bookId, chapter]);
+
   const [verses, setVerses] = useState<ChapterVerse[]>([]);
   const [loadedKey, setLoadedKey] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(false);

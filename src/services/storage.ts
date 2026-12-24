@@ -243,6 +243,59 @@ export function saveSettings(settings: AppSettings): void {
   }
 }
 
+const APP_STATE_KEY = 'scribepad_app_state_v1';
+
+export interface PersistedAppState {
+  activeNoteId: string | null;
+  isBibleOpen: boolean;
+  activeVersion: string;
+  showNotesPage: boolean;
+  bibleOnlyMode: boolean;
+  primaryTab: 'note' | 'bible';
+  companionOpen: boolean;
+  bottomSplitRatio: number;
+  splitFlipped: boolean;
+}
+
+export function loadAppState(fallbackVersion: string): PersistedAppState {
+  const defaults: PersistedAppState = {
+    activeNoteId: null,
+    isBibleOpen: true,
+    activeVersion: fallbackVersion || 'NKJV',
+    showNotesPage: false,
+    bibleOnlyMode: false,
+    primaryTab: 'note',
+    companionOpen: false,
+    bottomSplitRatio: 0.48,
+    splitFlipped: false,
+  };
+  try {
+    const raw = localStorage.getItem(APP_STATE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw);
+    return {
+      ...defaults,
+      ...parsed,
+      activeVersion: parsed?.activeVersion === 'NIV' ? 'NKJV' : (parsed?.activeVersion || defaults.activeVersion),
+      primaryTab: parsed?.primaryTab === 'bible' ? 'bible' : 'note',
+      bottomSplitRatio:
+        typeof parsed?.bottomSplitRatio === 'number' && parsed.bottomSplitRatio >= 0.25 && parsed.bottomSplitRatio <= 0.75
+          ? parsed.bottomSplitRatio
+          : defaults.bottomSplitRatio,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+export function saveAppState(state: PersistedAppState): void {
+  try {
+    localStorage.setItem(APP_STATE_KEY, JSON.stringify(state));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function createNewNote(defaultVersion: string = 'NKJV'): SermonNote {
   const now = new Date().toISOString();
   return {

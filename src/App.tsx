@@ -2,8 +2,10 @@ import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 
 import { AppSettings, HighlightColor, ScriptureAnchor, SermonNote } from '@/types';
 import {
   createNewNote,
+  loadAppState,
   loadNotes,
   loadSettings,
+  saveAppState,
   saveNotes,
   saveSettings,
 } from '@/services/storage';
@@ -52,10 +54,16 @@ const BibleVersionsPage = lazy(() =>
 export function App() {
   const [notes, setNotes] = useState<SermonNote[]>(() => loadNotes());
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
+  const initialAppStateRef = useRef(loadAppState(settings.defaultVersion));
 
-  const [activeNoteId, setActiveNoteId] = useState<string | null>(null);
-  const [isBibleOpen, setIsBibleOpen] = useState<boolean>(true);
-  const [activeVersion, setActiveVersion] = useState<string>(settings.defaultVersion);
+  const [activeNoteId, setActiveNoteId] = useState<string | null>(() => {
+    const savedId = initialAppStateRef.current.activeNoteId;
+    return savedId && notes.some((n) => n.id === savedId) ? savedId : null;
+  });
+  const [isBibleOpen, setIsBibleOpen] = useState<boolean>(initialAppStateRef.current.isBibleOpen);
+  const [activeVersion, setActiveVersion] = useState<string>(
+    initialAppStateRef.current.activeVersion || settings.defaultVersion
+  );
   const [jumpTarget, setJumpTarget] = useState<BibleJumpTarget | null>(null);
   const [activeAnchorId, setActiveAnchorId] = useState<string | null>(null);
   const [mobileTab, setMobileTab] = useState<'note' | 'bible'>('note');
@@ -65,9 +73,9 @@ export function App() {
   const [showNoteSettings, setShowNoteSettings] = useState(false);
   const [showVersionsPage, setShowVersionsPage] = useState(false);
   const [settingsFocusProfile, setSettingsFocusProfile] = useState(false);
-  const [showNotesPage, setShowNotesPage] = useState(false);
+  const [showNotesPage, setShowNotesPage] = useState(initialAppStateRef.current.showNotesPage);
   const [searchResultsQuery, setSearchResultsQuery] = useState<string | null>(null);
-  const [bibleOnlyMode, setBibleOnlyMode] = useState(false);
+  const [bibleOnlyMode, setBibleOnlyMode] = useState(initialAppStateRef.current.bibleOnlyMode);
   const [pendingBibleAnchor, setPendingBibleAnchor] = useState<{
     anchor: ScriptureAnchor;
     mode: 'quote' | 'annotate';
@@ -167,6 +175,14 @@ export function App() {
     setActiveNoteId(noteId);
     setActiveVersion(jumpTo?.version || target.defaultVersion || settings.defaultVersion);
     setIsBibleOpen(true);
+    setBibleOnlyMode(false);
+    setShowNotesPage(false);
+    setShowSettings(false);
+    setShowReaderSettings(false);
+    setShowNoteSettings(false);
+    setBibleImmersive(false);
+    setCompanionOpen(false);
+    setSplitFlipped(false);
     if (jumpTo) {
       setJumpTarget({
         bookId: jumpTo.bookId,
@@ -176,9 +192,11 @@ export function App() {
         ts: Date.now(),
       });
       setActiveAnchorId(jumpTo.id);
+      setPrimaryTab('bible');
       setMobileTab('bible');
     } else {
       setActiveAnchorId(null);
+      setPrimaryTab('note');
       setMobileTab('note');
     }
   };
@@ -194,10 +212,43 @@ export function App() {
     }
   };
 
-  const [bottomSplitRatio, setBottomSplitRatio] = useState<number>(0.48);
-  const [primaryTab, setPrimaryTab] = useState<'note' | 'bible'>('note');
-  const [companionOpen, setCompanionOpen] = useState<boolean>(false);
-  const [splitFlipped, setSplitFlipped] = useState<boolean>(false);
+  const [bottomSplitRatio, setBottomSplitRatio] = useState<number>(
+    initialAppStateRef.current.bottomSplitRatio
+  );
+  const [primaryTab, setPrimaryTab] = useState<'note' | 'bible'>(
+    initialAppStateRef.current.primaryTab
+  );
+  const [companionOpen, setCompanionOpen] = useState<boolean>(
+    initialAppStateRef.current.companionOpen
+  );
+  const [splitFlipped, setSplitFlipped] = useState<boolean>(
+    initialAppStateRef.current.splitFlipped
+  );
+
+  // Persist app navigation & split state in localStorage so closing/reopening resumes seamlessly
+  useEffect(() => {
+    saveAppState({
+      activeNoteId,
+      isBibleOpen,
+      activeVersion,
+      showNotesPage,
+      bibleOnlyMode,
+      primaryTab,
+      companionOpen,
+      bottomSplitRatio,
+      splitFlipped,
+    });
+  }, [
+    activeNoteId,
+    isBibleOpen,
+    activeVersion,
+    showNotesPage,
+    bibleOnlyMode,
+    primaryTab,
+    companionOpen,
+    bottomSplitRatio,
+    splitFlipped,
+  ]);
   const [pendingInsert, setPendingInsert] = useState<PendingScriptureInsert | null>(null);
   const swipeStartRef = useRef<{ x: number; y: number } | null>(null);
 
