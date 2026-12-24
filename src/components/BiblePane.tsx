@@ -89,10 +89,12 @@ export function BiblePane({
   const [selectedColor, setSelectedColor] = useState<HighlightColor>('yellow');
   const [expandColors, setExpandColors] = useState<boolean>(false);
   const [copied, setCopied] = useState<boolean>(false);
-  const [flashVerses, setFlashVerses] = useState<number[]>([]);
+  const [spotlightVerses, setSpotlightVerses] = useState<number[]>([]);
+  const [scrollSignal, setScrollSignal] = useState<number>(0);
 
   // Unified compact reference picker state
   const [showBookPicker, setShowBookPicker] = useState(false);
+  const [showPickerSearch, setShowPickerSearch] = useState(false);
   const [pickerStep, setPickerStep] = useState<'book' | 'chapter' | 'verse'>('book');
   const [pickerBookId, setPickerBookId] = useState<number>(43);
   const [pickerChapter, setPickerChapter] = useState<number>(3);
@@ -126,9 +128,14 @@ export function BiblePane({
   const verseRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const pendingScrollVerses = useRef<number[] | null>(null);
+  const spotlightLockUntilRef = useRef<number>(0);
 
   const currentBook = useMemo(() => getBookById(bookId), [bookId]);
   const pickerBook = useMemo(() => getBookById(pickerBookId), [pickerBookId]);
+
+  const clearSpotlight = () => {
+    if (spotlightVerses.length > 0) setSpotlightVerses([]);
+  };
 
   const recordRecentRef = (bkId: number, ch: number) => {
     const label = `${getBookById(bkId).name} ${ch}`;
@@ -152,8 +159,8 @@ export function BiblePane({
     setBookId(jumpTarget.bookId);
     setChapter(jumpTarget.chapter);
     setSelectedVerses([]);
-    setFlashVerses(jumpTarget.verses);
     pendingScrollVerses.current = jumpTarget.verses;
+    setScrollSignal((n) => n + 1);
   }, [jumpTarget]);
 
   // Load chapter whenever book, chapter, or translation changes
@@ -181,22 +188,25 @@ export function BiblePane({
     };
   }, [activeVersion, bookId, chapter, retryCount]);
 
-  // Smoothly scroll to jumped verse once loaded
+  // Smoothly scroll to jumped verse & spotlight it (works for BOTH new and already-loaded chapters)
   useEffect(() => {
     if (isLoading || verses.length === 0 || !pendingScrollVerses.current) return;
-    const first = Math.min(...pendingScrollVerses.current);
     const targetVerses = [...pendingScrollVerses.current];
+    const first = Math.min(...targetVerses);
     pendingScrollVerses.current = null;
 
+    setSpotlightVerses(targetVerses);
+    spotlightLockUntilRef.current = Date.now() + 850;
+
     requestAnimationFrame(() => {
-      const el = verseRefs.current[first];
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
-      setFlashVerses(targetVerses);
-      setTimeout(() => setFlashVerses([]), 1900);
+      requestAnimationFrame(() => {
+        const el = verseRefs.current[first];
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      });
     });
-  }, [isLoading, verses, jumpTarget]);
+  }, [isLoading, verses, scrollSignal]);
 
   // Map verses in the current chapter to existing note anchors
   const verseAnchorMap = useMemo(() => {
@@ -346,10 +356,13 @@ export function BiblePane({
     setChapter(ch);
     recordRecentRef(bkId, ch);
     setShowBookPicker(false);
+    setShowPickerSearch(false);
     setBookFilter('');
     if (targetVerses.length > 0) {
       pendingScrollVerses.current = targetVerses;
+      setScrollSignal((n) => n + 1);
     } else {
+      setSpotlightVerses([]);
       scrollContainerRef.current?.scrollTo({ top: 0 });
     }
   };
@@ -359,6 +372,7 @@ export function BiblePane({
     setBookId(pickerBookId);
     setChapter(ch);
     recordRecentRef(pickerBookId, ch);
+    setSpotlightVerses([]);
     setPickerStep('verse');
     // Load chapter to know exact verse count for the Verse grid
     try {
@@ -384,6 +398,7 @@ export function BiblePane({
                 setPickerChapter(chapter);
                 setPickerVerseCount(verses.length || 30);
                 setPickerStep('book');
+                setShowPickerSearch(false);
                 setBookFilter('');
               }
             }}
@@ -477,72 +492,9 @@ export function BiblePane({
             onClick={() => setShowBookPicker(false)}
           />
           <div className="absolute left-2.5 right-2.5 top-[54px] z-30 max-w-md mx-auto rounded-2xl bg-card border border-border/80 shadow-[0_18px_40px_rgba(40,35,31,0.16)] overflow-hidden flex flex-col max-h-[68%]">
-            {/* Compact Smart Input + Close */}
+            {/* Compact Picker Header: 3-Step Tabs + Search Icon Toggle + Close */}
             <div className="shrink-0 p-2.5 pb-2 space-y-2 border-b border-border/50">
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (smartJumpTarget) {
-                    applyJump(smartJumpTarget.bookId, smartJumpTarget.chapter, smartJumpTarget.verses);
-                  } else if (filteredBooks.length === 1) {
-                    setPickerBookId(filteredBooks[0].id);
-                    setPickerStep('chapter');
-                    setBookFilter('');
-                  } else if (bookFilter.trim()) {
-                    setSearchQuery(bookFilter.trim());
-                    setShowBookPicker(false);
-                    setShowSearch(true);
-                  }
-                }}
-                className="flex items-center gap-1.5"
-              >
-                <div className="relative flex-1">
-                  <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={bookFilter}
-                    onChange={(e) => {
-                      setBookFilter(e.target.value);
-                      if (e.target.value.trim() && pickerStep !== 'book') setPickerStep('book');
-                    }}
-                    placeholder='Type "Rom 8:28" or filter book…'
-                    className="w-full pl-8 pr-7 py-1.5 rounded-full bg-surface-low text-xs outline-none focus:ring-2 focus:ring-primary/50"
-                    autoFocus
-                  />
-                  {bookFilter && (
-                    <button
-                      type="button"
-                      onClick={() => setBookFilter('')}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowBookPicker(false)}
-                  className="p-1.5 rounded-full hover:bg-surface-mid text-muted-foreground shrink-0"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </form>
-
-              {/* Instant Jump Chip when typing a valid reference */}
-              {smartJumpTarget && (
-                <button
-                  onClick={() =>
-                    applyJump(smartJumpTarget.bookId, smartJumpTarget.chapter, smartJumpTarget.verses)
-                  }
-                  className="w-full px-3 py-1.5 rounded-xl btn-honey text-xs font-bold flex items-center justify-between"
-                >
-                  <span>Jump to {smartJumpTarget.label}</span>
-                  <span>→</span>
-                </button>
-              )}
-
-              {/* Compact 3-Step Tabs (Book → Ch → Verse) + OT/NT Filter */}
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center justify-between gap-1.5">
                 <div className="flex items-center gap-1 bg-surface-low p-0.5 rounded-full">
                   <button
                     onClick={() => setPickerStep('book')}
@@ -579,6 +531,96 @@ export function BiblePane({
                   </button>
                 </div>
 
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setShowPickerSearch((v) => !v)}
+                    className={cn(
+                      'p-1.5 rounded-full transition-colors',
+                      showPickerSearch
+                        ? 'bg-primary text-primary-foreground'
+                        : 'bg-surface-low hover:bg-surface-mid text-muted-foreground hover:text-foreground'
+                    )}
+                    title="Search or type a reference"
+                    aria-label="Toggle search bar"
+                  >
+                    <Search className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowBookPicker(false);
+                      setShowPickerSearch(false);
+                    }}
+                    className="p-1.5 rounded-full hover:bg-surface-mid text-muted-foreground"
+                    title="Close picker"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Optional Search / Smart Jump Input — ONLY shown when user taps Search icon */}
+              {showPickerSearch && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (smartJumpTarget) {
+                      applyJump(smartJumpTarget.bookId, smartJumpTarget.chapter, smartJumpTarget.verses);
+                    } else if (filteredBooks.length === 1) {
+                      setPickerBookId(filteredBooks[0].id);
+                      setPickerStep('chapter');
+                      setBookFilter('');
+                    } else if (bookFilter.trim()) {
+                      setSearchQuery(bookFilter.trim());
+                      setShowBookPicker(false);
+                      setShowPickerSearch(false);
+                      setShowSearch(true);
+                    }
+                  }}
+                  className="flex items-center gap-1.5"
+                >
+                  <div className="relative flex-1">
+                    <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={bookFilter}
+                      onChange={(e) => {
+                        setBookFilter(e.target.value);
+                        if (e.target.value.trim() && pickerStep !== 'book') setPickerStep('book');
+                      }}
+                      placeholder='Type "Rom 8:28" or filter book…'
+                      className="w-full pl-8 pr-7 py-1.5 rounded-full bg-surface-low text-xs outline-none focus:ring-2 focus:ring-primary/50"
+                      autoFocus
+                    />
+                    {bookFilter && (
+                      <button
+                        type="button"
+                        onClick={() => setBookFilter('')}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                </form>
+              )}
+
+              {/* Instant Jump Chip when typing a valid reference */}
+              {showPickerSearch && smartJumpTarget && (
+                <button
+                  onClick={() =>
+                    applyJump(smartJumpTarget.bookId, smartJumpTarget.chapter, smartJumpTarget.verses)
+                  }
+                  className="w-full px-3 py-1.5 rounded-xl btn-honey text-xs font-bold flex items-center justify-between"
+                >
+                  <span>Jump to {smartJumpTarget.label}</span>
+                  <span>→</span>
+                </button>
+              )}
+
+              {/* Contextual Secondary Row: OT/NT Filter or Open Shortcut */}
+              <div className="flex items-center justify-between gap-2">
                 {pickerStep === 'book' ? (
                   <div className="flex items-center gap-0.5 bg-surface-low p-0.5 rounded-full">
                     {(['ALL', 'OT', 'NT'] as const).map((t) => (
@@ -596,37 +638,31 @@ export function BiblePane({
                       </button>
                     ))}
                   </div>
-                ) : pickerStep === 'chapter' ? (
-                  <button
-                    onClick={() => applyJump(pickerBookId, pickerChapter)}
-                    className="text-[10px] font-bold text-secondary dark:text-primary hover:underline px-1.5"
-                  >
-                    Open {pickerBook.abbr} {pickerChapter}
-                  </button>
                 ) : (
                   <button
                     onClick={() => applyJump(pickerBookId, pickerChapter)}
-                    className="text-[10px] font-bold text-secondary dark:text-primary hover:underline px-1.5"
+                    className="text-[10px] font-bold text-secondary dark:text-primary hover:underline px-1"
                   >
-                    Top of Ch {pickerChapter}
+                    {pickerStep === 'chapter'
+                      ? `Open ${pickerBook.abbr} ${pickerChapter}`
+                      : `Top of Ch ${pickerChapter}`}
                   </button>
                 )}
-              </div>
 
-              {/* Compact Recent / Quick Chips (only on Book step without active filter) */}
-              {pickerStep === 'book' && !bookFilter && recentRefs.length > 0 && (
-                <div className="flex items-center gap-1.5 overflow-x-auto hide-scrollbar">
-                  {recentRefs.map((r) => (
-                    <button
-                      key={`${r.bookId}-${r.chapter}`}
-                      onClick={() => applyJump(r.bookId, r.chapter)}
-                      className="shrink-0 px-2.5 py-0.5 rounded-full bg-surface-low hover:bg-surface-mid text-[10px] font-semibold text-foreground/80 transition-colors"
-                    >
-                      {r.label}
-                    </button>
-                  ))}
-                </div>
-              )}
+                {pickerStep === 'book' && !bookFilter && recentRefs.length > 0 && (
+                  <div className="flex items-center gap-1 overflow-x-auto hide-scrollbar">
+                    {recentRefs.slice(0, 4).map((r) => (
+                      <button
+                        key={`${r.bookId}-${r.chapter}`}
+                        onClick={() => applyJump(r.bookId, r.chapter)}
+                        className="shrink-0 px-2 py-0.5 rounded-full bg-surface-low hover:bg-surface-mid text-[10px] font-semibold text-foreground/80 transition-colors"
+                      >
+                        {r.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Compact Scrollable Picker Grid */}
@@ -736,13 +772,11 @@ export function BiblePane({
                 return (
                   <button
                     key={r.pk}
-                    onClick={() => {
-                      setBookId(r.book);
-                      setChapter(r.chapter);
-                      pendingScrollVerses.current = [r.verse];
-                      setShowSearch(false);
-                      setSearchResults([]);
-                    }}
+                      onClick={() => {
+                        applyJump(r.book, r.chapter, [r.verse]);
+                        setShowSearch(false);
+                        setSearchResults([]);
+                      }}
                     className="w-full text-left p-2.5 rounded-xl hover:bg-surface-low transition-colors"
                   >
                     <p className="text-xs font-bold text-secondary dark:text-primary">
@@ -769,8 +803,26 @@ export function BiblePane({
         </span>
       </div>
 
-      {/* Chapter Reading Area */}
-      <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-5 py-6 pb-28">
+      {/* Chapter Reading Area — clears verse spotlight smoothly when user scrolls */}
+      <div
+        ref={scrollContainerRef}
+        onWheel={() => {
+          if (spotlightVerses.length > 0 && Date.now() > spotlightLockUntilRef.current - 550) {
+            clearSpotlight();
+          }
+        }}
+        onTouchMove={() => {
+          if (spotlightVerses.length > 0 && Date.now() > spotlightLockUntilRef.current - 550) {
+            clearSpotlight();
+          }
+        }}
+        onScroll={() => {
+          if (spotlightVerses.length > 0 && Date.now() > spotlightLockUntilRef.current) {
+            clearSpotlight();
+          }
+        }}
+        className="flex-1 overflow-y-auto px-5 py-6 pb-28"
+      >
         <div className="max-w-xl mx-auto">
           <div className="mb-6">
             <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-muted-foreground">
@@ -805,7 +857,8 @@ export function BiblePane({
               {verses.map((v) => {
                 const isSelected = selectedVerses.includes(v.verse);
                 const linkedAnchor = verseAnchorMap.get(v.verse);
-                const isFlashing = flashVerses.includes(v.verse);
+                const hasSpotlight = spotlightVerses.length > 0;
+                const isSpotlighted = spotlightVerses.includes(v.verse);
                 const colorMeta = linkedAnchor ? HIGHLIGHT_COLORS[linkedAnchor.color] : null;
 
                 return (
@@ -814,11 +867,15 @@ export function BiblePane({
                     ref={(el) => {
                       verseRefs.current[v.verse] = el;
                     }}
-                    onClick={() => toggleVerse(v.verse)}
+                    onClick={() => {
+                      if (hasSpotlight) clearSpotlight();
+                      toggleVerse(v.verse);
+                    }}
                     className={cn(
-                      'group relative px-1.5 py-0.5 rounded-lg cursor-pointer transition-colors font-serif',
-                      isFlashing && 'verse-flash',
-                      !linkedAnchor && !isSelected && 'hover:bg-surface-low/60'
+                      'group relative px-2 py-1 rounded-xl cursor-pointer transition-all duration-300 font-serif',
+                      hasSpotlight && !isSpotlighted && 'opacity-30',
+                      hasSpotlight && isSpotlighted && 'opacity-100 bg-primary/12 shadow-[0_2px_14px_rgba(249,189,59,0.16)]',
+                      !hasSpotlight && !linkedAnchor && !isSelected && 'hover:bg-surface-low/60'
                     )}
                   >
                     <sup className="font-sans font-bold text-[0.7em] text-amber-600/90 dark:text-amber-400 mr-1.5 select-none">
