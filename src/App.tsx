@@ -203,6 +203,100 @@ export function App() {
       : true
   );
 
+  // Native Android back button / gesture handler: pop in-app overlays & pages before exiting on Home
+  useEffect(() => {
+    const handleBack = (): boolean => {
+      // Allow nested overlays (e.g. carousels/sheets) to intercept first
+      const ev = new CustomEvent('scribepad-back', { cancelable: true });
+      if (!window.dispatchEvent(ev)) {
+        return true;
+      }
+
+      if (showQuickNote) {
+        setShowQuickNote(false);
+        return true;
+      }
+      if (showOnboarding) {
+        try {
+          localStorage.setItem('scribepad_onboarding_done_v1', '1');
+        } catch {
+          // ignore
+        }
+        setShowOnboarding(false);
+        return true;
+      }
+      if (showVersionsPage) {
+        setShowVersionsPage(false);
+        return true;
+      }
+      if (searchResultsQuery !== null) {
+        setSearchResultsQuery(null);
+        return true;
+      }
+      if (showReaderSettings) {
+        setShowReaderSettings(false);
+        return true;
+      }
+      if (showSettings) {
+        setShowSettings(false);
+        setSettingsFocusProfile(false);
+        return true;
+      }
+      if (pendingBibleAnchor) {
+        setPendingBibleAnchor(null);
+        setShowNotesPage(false);
+        setBibleOnlyMode(true);
+        return true;
+      }
+      if (activeNoteId) {
+        if (!isSideBySide && companionOpen) {
+          setCompanionOpen(false);
+          setBibleImmersive(false);
+          return true;
+        }
+        if (!isSideBySide && primaryTab === 'bible') {
+          setPrimaryTab('note');
+          setBibleImmersive(false);
+          return true;
+        }
+        setActiveNoteId(null);
+        setBibleOnlyMode(false);
+        setShowNotesPage(true);
+        setBibleImmersive(false);
+        return true;
+      }
+      if (bibleOnlyMode) {
+        setBibleOnlyMode(false);
+        setBibleImmersive(false);
+        return true;
+      }
+      if (showNotesPage) {
+        setShowNotesPage(false);
+        return true;
+      }
+      return false;
+    };
+
+    (window as unknown as { __scribepadHandleBack?: () => boolean }).__scribepadHandleBack = handleBack;
+    return () => {
+      delete (window as unknown as { __scribepadHandleBack?: () => boolean }).__scribepadHandleBack;
+    };
+  }, [
+    showQuickNote,
+    showOnboarding,
+    showVersionsPage,
+    searchResultsQuery,
+    showReaderSettings,
+    showSettings,
+    pendingBibleAnchor,
+    activeNoteId,
+    isSideBySide,
+    companionOpen,
+    primaryTab,
+    bibleOnlyMode,
+    showNotesPage,
+  ]);
+
   const handleCreateAnchorFromBible = (payload: {
     reference: string;
     bookId: number;
