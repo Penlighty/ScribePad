@@ -985,6 +985,24 @@ export function App() {
               mode={dictionaryTarget.mode || 'global'}
               hasActiveNote={Boolean(activeNote)}
               onBack={() => setDictionaryTarget(null)}
+              onOpenVerse={({ bookId, chapter, verse }) => {
+                const ver = dictionaryTarget.version || activeVersion;
+                setJumpTarget({
+                  bookId,
+                  chapter,
+                  verses: [verse],
+                  version: ver,
+                  ts: Date.now(),
+                });
+                setIsBibleOpen(true);
+                if (activeNote) {
+                  setPrimaryTab('bible');
+                  setCompanionOpen(false);
+                } else {
+                  setBibleOnlyMode(true);
+                }
+                setDictionaryTarget(null);
+              }}
               onInsertDefinition={({ topic, source, text }) => {
                 if (!activeNote) return;
                 const safeTopic = topic.replace(/</g, '&lt;').replace(/>/g, '&gt;');

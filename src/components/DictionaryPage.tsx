@@ -4,14 +4,20 @@ import {
   BookOpen,
   Check,
   ChevronDown,
+  Clock,
   Download,
+  GitFork,
   Loader2,
+  MapPin,
   Search,
   Trash2,
   X,
 } from 'lucide-react';
 import { getBookById } from '@/services/bible';
 import { BibleReferencePicker } from '@/components/BibleReferencePicker';
+import { BibleMapsTab } from '@/components/BibleMapsTab';
+import { BibleTimelineTab } from '@/components/BibleTimelineTab';
+import { CrossReferencesTab } from '@/components/CrossReferencesTab';
 import {
   DICTIONARIES,
   type DictionaryEntry,
@@ -25,7 +31,18 @@ import {
   removeDictionary,
   type StrongsWordToken,
 } from '@/services/dictionary';
+import {
+  type DownloadedStudyMeta,
+  downloadStudyPack,
+  formatPackSize,
+  getDownloadedStudyMeta,
+  removeStudyPack,
+  STUDY_PACKS,
+  type StudyPackId,
+} from '@/services/study-data';
 import { cn } from '@/lib/utils';
+
+type GlobalStudyTab = 'study' | 'maps' | 'timeline' | 'crossrefs';
 
 export interface DictionaryVerseTarget {
   bookId: number;
@@ -41,6 +58,7 @@ interface DictionaryPageProps {
   mode?: 'global' | 'verse';
   hasActiveNote?: boolean;
   onBack: () => void;
+  onOpenVerse?: (target: { bookId: number; chapter: number; verse: number }) => void;
   onInsertDefinition?: (payload: { topic: string; source: string; text: string }) => void;
 }
 
@@ -49,9 +67,11 @@ export function DictionaryPage({
   mode = 'global',
   hasActiveNote = false,
   onBack,
+  onOpenVerse,
   onInsertDefinition,
 }: DictionaryPageProps) {
   const isGlobal = mode === 'global';
+  const [activeTab, setActiveTab] = useState<GlobalStudyTab>('study');
   const [activeDict, setActiveDict] = useState<DictionaryId>('BDBT');
   const [query, setQuery] = useState('');
   const [activeTerm, setActiveTerm] = useState('');
@@ -61,7 +81,7 @@ export function DictionaryPage({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  // Selected verse for Strong's word chips (editable via app's stepped reference picker in global mode)
+  // Selected verse for Strong's word chips & Cross-References (editable via app's stepped reference picker in global mode)
   const [selectedBookId, setSelectedBookId] = useState<number>(initialVerse?.bookId || 43);
   const [selectedChapter, setSelectedChapter] = useState<number>(initialVerse?.chapter || 3);
   const [selectedVerseNum, setSelectedVerseNum] = useState<number>(initialVerse?.verse || 16);
@@ -72,13 +92,18 @@ export function DictionaryPage({
   const [tokensLoading, setTokensLoading] = useState(false);
   const [selectedStrongs, setSelectedStrongs] = useState<string>('');
 
-  // Offline download manager state
+  // Offline download manager state (dictionaries + study packs)
   const [showDownloads, setShowDownloads] = useState(false);
   const [downloadedMeta, setDownloadedMeta] = useState<Partial<Record<DictionaryId, DownloadedDictMeta>>>(
     () => getDownloadedDictionariesMeta()
   );
   const [busyDictId, setBusyDictId] = useState<DictionaryId | null>(null);
   const [downloadPct, setDownloadPct] = useState(0);
+  const [studyMeta, setStudyMeta] = useState<Partial<Record<StudyPackId, DownloadedStudyMeta>>>(
+    () => getDownloadedStudyMeta()
+  );
+  const [busyStudyId, setBusyStudyId] = useState<StudyPackId | null>(null);
+  const [studyDlPct, setStudyDlPct] = useState(0);
   const [dlMessage, setDlMessage] = useState('');
 
   const activeBook = getBookById(selectedBookId);
@@ -182,6 +207,30 @@ export function DictionaryPage({
     setDlMessage(`Removed offline ${id}.`);
   };
 
+  const handleDownloadStudyPack = async (id: StudyPackId) => {
+    const info = STUDY_PACKS.find((p) => p.id === id);
+    setBusyStudyId(id);
+    setStudyDlPct(0);
+    setDlMessage(`Downloading ${info?.shortLabel || id}…`);
+    try {
+      const meta = await downloadStudyPack(id, (pct) => setStudyDlPct(pct));
+      setStudyMeta((prev) => ({ ...prev, [id]: meta }));
+      setDlMessage(`${info?.shortLabel || id} ready offline (${formatPackSize(meta.sizeBytes)}).`);
+    } catch (err: any) {
+      setDlMessage(err?.message || `Failed to download ${info?.shortLabel || id}.`);
+    } finally {
+      setBusyStudyId(null);
+      setStudyDlPct(0);
+    }
+  };
+
+  const handleRemoveStudyPack = async (id: StudyPackId) => {
+    const info = STUDY_PACKS.find((p) => p.id === id);
+    await removeStudyPack(id);
+    setStudyMeta(getDownloadedStudyMeta());
+    setDlMessage(`Removed offline ${info?.shortLabel || id}.`);
+  };
+
   const currentDictInfo = DICTIONARIES.find((d) => d.id === activeDict) || DICTIONARIES[0];
 
   return (
@@ -199,7 +248,7 @@ export function DictionaryPage({
           </button>
           <h1 className="text-sm font-extrabold tracking-tight truncate">
             {isGlobal
-              ? 'Word Study & Dictionary'
+              ? 'Global Study'
               : `${activeBook.name} ${selectedChapter}:${selectedVerseNum}`}
           </h1>
           <button
@@ -216,6 +265,36 @@ export function DictionaryPage({
             <span>Offline</span>
           </button>
         </div>
+        {isGlobal && (
+          <div className="max-w-xl mx-auto px-4 pb-2.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            {(
+              [
+                { id: 'study', label: 'Study', Icon: BookOpen },
+                { id: 'maps', label: 'Maps', Icon: MapPin },
+                { id: 'timeline', label: 'Timeline', Icon: Clock },
+                { id: 'crossrefs', label: 'Cross-Refs', Icon: GitFork },
+              ] as const
+            ).map(({ id, label, Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => {
+                  setActiveTab(id);
+                  setShowVersePicker(false);
+                }}
+                className={cn(
+                  'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold whitespace-nowrap transition-colors shrink-0',
+                  activeTab === id
+                    ? 'bg-foreground text-background'
+                    : 'bg-surface-low text-foreground hover:bg-surface-mid'
+                )}
+              >
+                <Icon className="w-3.5 h-3.5" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
+        )}
       </header>
 
       <main className="w-full max-w-xl mx-auto px-4 py-4 pb-16 space-y-4 flex-1">
@@ -294,12 +373,144 @@ export function DictionaryPage({
                 </div>
               );
             })}
+            <div className="px-4 py-2 bg-surface-low/50">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                Maps, Timeline &amp; Cross-References
+              </p>
+            </div>
+            {STUDY_PACKS.map((p) => {
+              const meta = studyMeta[p.id];
+              const isBusy = busyStudyId === p.id;
+              return (
+                <div key={p.id} className="px-4 py-3 space-y-2">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold truncate">{p.name}</p>
+                      <p className="text-[11px] text-muted-foreground truncate">
+                        {meta
+                          ? `Downloaded · ${meta.itemCount.toLocaleString()} items · ${formatPackSize(meta.sizeBytes)}`
+                          : `~${formatPackSize(p.expectedBytes)} · ${p.description}`}
+                      </p>
+                    </div>
+                    {isBusy ? (
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-muted-foreground shrink-0 tabular-nums">
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        {studyDlPct}%
+                      </span>
+                    ) : meta ? (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                          <Check className="w-3 h-3" />
+                          Ready
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleRemoveStudyPack(p.id)}
+                          className="w-7 h-7 rounded-full bg-surface-low hover:bg-destructive/15 text-muted-foreground hover:text-destructive flex items-center justify-center transition-colors"
+                          title={`Delete ${p.shortLabel}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={busyStudyId !== null}
+                        onClick={() => void handleDownloadStudyPack(p.id)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full btn-honey text-[11px] font-bold shrink-0 disabled:opacity-50"
+                      >
+                        <Download className="w-3 h-3" />
+                        Get
+                      </button>
+                    )}
+                  </div>
+                  {isBusy && (
+                    <div className="w-full h-1.5 rounded-full bg-surface-low overflow-hidden">
+                      <div
+                        className="h-full bg-primary transition-all duration-150"
+                        style={{ width: `${Math.max(4, studyDlPct)}%` }}
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })}
             {dlMessage && (
               <p className="px-4 py-2.5 text-[11px] font-medium text-muted-foreground">{dlMessage}</p>
             )}
           </section>
         )}
 
+        {/* Maps / Timeline / Cross-References Tabs (global study mode) */}
+        {isGlobal && activeTab === 'maps' && (
+          <BibleMapsTab
+            hasActiveNote={hasActiveNote}
+            isFullDownloaded={Boolean(studyMeta.places)}
+            isDownloading={busyStudyId === 'places'}
+            downloadPct={studyDlPct}
+            onDownloadFull={() => void handleDownloadStudyPack('places')}
+            onInsertPlace={(place) => {
+              if (!onInsertDefinition) return;
+              onInsertDefinition({
+                topic: place.name,
+                source: 'Atlas',
+                text: [place.comment, place.summary].filter(Boolean).join(' — '),
+              });
+            }}
+          />
+        )}
+
+        {isGlobal && activeTab === 'timeline' && (
+          <BibleTimelineTab
+            isFullDownloaded={Boolean(studyMeta.timeline)}
+            isDownloading={busyStudyId === 'timeline'}
+            downloadPct={studyDlPct}
+            onDownloadFull={() => void handleDownloadStudyPack('timeline')}
+            onOpenVerse={onOpenVerse}
+          />
+        )}
+
+        {isGlobal && activeTab === 'crossrefs' && (
+          <>
+            <CrossReferencesTab
+              bookId={selectedBookId}
+              chapter={selectedChapter}
+              verse={selectedVerseNum}
+              isDownloaded={Boolean(studyMeta.crossrefs)}
+              isDownloading={busyStudyId === 'crossrefs'}
+              downloadPct={studyDlPct}
+              hasActiveNote={hasActiveNote}
+              onDownload={() => void handleDownloadStudyPack('crossrefs')}
+              onOpenPicker={() => setShowVersePicker(true)}
+              onOpenVerse={onOpenVerse}
+              onInsertCrossRef={(refText) => {
+                if (!onInsertDefinition) return;
+                onInsertDefinition({
+                  topic: `${activeBook.name} ${selectedChapter}:${selectedVerseNum} → ${refText}`,
+                  source: 'Cross-Ref',
+                  text: `Cross-reference to ${refText}`,
+                });
+              }}
+            />
+            {showVersePicker && (
+              <BibleReferencePicker
+                bookId={selectedBookId}
+                chapter={selectedChapter}
+                verse={selectedVerseNum}
+                onSelect={(bId, ch, vNum) => {
+                  setSelectedBookId(bId);
+                  setSelectedChapter(ch);
+                  setSelectedVerseNum(vNum);
+                  setShowVersePicker(false);
+                }}
+                onClose={() => setShowVersePicker(false)}
+              />
+            )}
+          </>
+        )}
+
+        {(!isGlobal || activeTab === 'study') && (
+          <>
         {/* Search Input (global study mode only — pinned at top for quick lookups) */}
         {isGlobal && (
           <form
@@ -543,6 +754,8 @@ export function DictionaryPage({
               Tap a word above or search a Strong’s number (like <strong>G25</strong> or <strong>H157</strong>), word, or Bible topic.
             </p>
           </div>
+        )}
+          </>
         )}
       </main>
     </div>
