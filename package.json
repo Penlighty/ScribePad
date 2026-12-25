@@ -17,6 +17,7 @@
     "clsx": "^2.1.1",
     "dompurify": "^3.2.4",
     "lucide-react": "^0.462.0",
+    "openseadragon": "^6.1.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "tailwind-merge": "^2.5.4",
@@ -25,6 +26,7 @@
   "devDependencies": {
     "@capacitor/cli": "^8.7.2",
     "@types/dompurify": "^3.0.5",
+    "@types/openseadragon": "^5.0.2",
     "@types/react": "^18.3.3",
     "@types/react-dom": "^18.3.0",
     "@types/uuid": "^10.0.0",
