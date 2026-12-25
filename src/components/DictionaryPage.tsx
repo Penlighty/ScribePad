@@ -9,6 +9,7 @@ import {
   GitFork,
   Loader2,
   MapPin,
+  ScrollText,
   Search,
   Trash2,
   X,
@@ -18,6 +19,7 @@ import { BibleReferencePicker } from '@/components/BibleReferencePicker';
 import { BibleMapsTab } from '@/components/BibleMapsTab';
 import { BibleTimelineTab } from '@/components/BibleTimelineTab';
 import { CrossReferencesTab } from '@/components/CrossReferencesTab';
+import { AdamsChartTab } from '@/components/AdamsChartTab';
 import {
   DICTIONARIES,
   type DictionaryEntry,
@@ -42,7 +44,7 @@ import {
 } from '@/services/study-data';
 import { cn } from '@/lib/utils';
 
-type GlobalStudyTab = 'study' | 'maps' | 'timeline' | 'crossrefs';
+type GlobalStudyTab = 'study' | 'maps' | 'timeline' | 'crossrefs' | 'adams';
 
 export interface DictionaryVerseTarget {
   bookId: number;
@@ -273,6 +275,7 @@ export function DictionaryPage({
                 { id: 'maps', label: 'Maps', Icon: MapPin },
                 { id: 'timeline', label: 'Timeline', Icon: Clock },
                 { id: 'crossrefs', label: 'Cross-Refs', Icon: GitFork },
+                { id: 'adams', label: 'Adams Chart', Icon: ScrollText },
               ] as const
             ).map(({ id, label, Icon }) => (
               <button
@@ -508,6 +511,8 @@ export function DictionaryPage({
             )}
           </>
         )}
+
+        {isGlobal && activeTab === 'adams' && <AdamsChartTab />}
 
         {(!isGlobal || activeTab === 'study') && (
           <>
