@@ -1,27 +1,33 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
+  BookOpen,
+  ChevronDown,
+  ChevronUp,
   Loader2,
   Maximize2,
   X,
 } from 'lucide-react';
-import { getBookById } from '@/services/bible';
+import { BIBLE_BOOKS, fetchChapter, getBookById } from '@/services/bible';
 import {
+  type BookVerseConnection,
   buildChapterArcData,
   type ChapterArcDataset,
   type ChapterArcEdge,
+  lookupBookVerseConnections,
 } from '@/services/study-data';
 import { cn } from '@/lib/utils';
 
 interface BibleArcDiagramProps {
   bookId: number;
   chapter: number;
+  version?: string;
+  onOpenVerse?: (target: { bookId: number; chapter: number; verse: number }) => void;
   onJumpToBook?: (bookId: number) => void;
 }
 
-type FocusMode = 'all' | 'book' | 'chapter';
+type FocusMode = 'book' | 'chapter' | 'all';
 
-/** Maps canonical distance (0..1) to a vibrant spectrum hue. */
 function arcHue(distanceFrac: number): number {
   const clamped = Math.max(0, Math.min(1, distanceFrac));
   return Math.round(235 - clamped * 235);
@@ -35,17 +41,28 @@ const PAD_X = 20;
 export function BibleArcDiagram({
   bookId,
   chapter,
-  onJumpToBook,
+  version = 'NKJV',
+  onOpenVerse,
 }: BibleArcDiagramProps) {
   const [dataset, setDataset] = useState<ChapterArcDataset | null>(null);
   const [loading, setLoading] = useState(true);
   const [focusMode, setFocusMode] = useState<FocusMode>('book');
   const [selectedBookId, setSelectedBookId] = useState<number>(bookId);
+  const [targetBookFilter, setTargetBookFilter] = useState<number | null>(null);
   const [selectedEdge, setSelectedEdge] = useState<ChapterArcEdge | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
 
+  // Verse-to-verse connections for the selected book
+  const [verseLinks, setVerseLinks] = useState<BookVerseConnection[]>([]);
+  const [linksLoading, setLinksLoading] = useState(false);
+  const [expandedLinkId, setExpandedLinkId] = useState<string | null>(null);
+  const [pairQuotes, setPairQuotes] = useState<Record<string, { from: string; to: string }>>({});
+  const [pairBusy, setPairBusy] = useState<Record<string, boolean>>({});
+  const chapterCacheRef = useRef<Map<string, Record<number, string>>>(new Map());
+
   useEffect(() => {
     setSelectedBookId(bookId);
+    setTargetBookFilter(null);
   }, [bookId]);
 
   useEffect(() => {
@@ -62,6 +79,71 @@ export function BibleArcDiagram({
       cancelled = true;
     };
   }, []);
+
+  // Load exact verse-to-verse links for the selected book (optionally filtered to targetBookFilter)
+  useEffect(() => {
+    let cancelled = false;
+    setLinksLoading(true);
+    setExpandedLinkId(null);
+    lookupBookVerseConnections(selectedBookId, targetBookFilter, 50)
+      .then((list) => {
+        if (!cancelled) setVerseLinks(list);
+      })
+      .finally(() => {
+        if (!cancelled) setLinksLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedBookId, targetBookFilter]);
+
+  const getVerseText = useCallback(
+    async (bId: number, ch: number, vStart: number, vEnd?: number): Promise<string> => {
+      const chKey = `${version}_${bId}_${ch}`;
+      let verseMap = chapterCacheRef.current.get(chKey);
+      if (!verseMap) {
+        const list = await fetchChapter(version, bId, ch);
+        verseMap = {};
+        for (const v of list) {
+          verseMap[v.verse] = v.text.replace(/\s+/g, ' ').trim();
+        }
+        chapterCacheRef.current.set(chKey, verseMap);
+      }
+      const end = vEnd && vEnd >= vStart ? Math.min(vEnd, vStart + 3) : vStart;
+      const parts: string[] = [];
+      for (let vn = vStart; vn <= end; vn++) {
+        if (verseMap[vn]) parts.push(end > vStart ? `${vn} ${verseMap[vn]}` : verseMap[vn]);
+      }
+      return parts.join(' ').trim() || 'Verse text unavailable offline.';
+    },
+    [version]
+  );
+
+  const toggleLinkExpand = async (conn: BookVerseConnection) => {
+    if (expandedLinkId === conn.id) {
+      setExpandedLinkId(null);
+      return;
+    }
+    setExpandedLinkId(conn.id);
+    if (pairQuotes[conn.id]) return;
+    setPairBusy((p) => ({ ...p, [conn.id]: true }));
+    try {
+      const [fromTxt, toTxt] = await Promise.all([
+        getVerseText(conn.fromBookId, conn.fromChapter, conn.fromVerse),
+        conn.toBookId && conn.toChapter && conn.toVerse
+          ? getVerseText(conn.toBookId, conn.toChapter, conn.toVerse, conn.toEndVerse)
+          : Promise.resolve('Verse text unavailable.'),
+      ]);
+      setPairQuotes((p) => ({ ...p, [conn.id]: { from: fromTxt, to: toTxt } }));
+    } catch {
+      setPairQuotes((p) => ({
+        ...p,
+        [conn.id]: { from: 'Could not load quote.', to: 'Could not load quote.' },
+      }));
+    } finally {
+      setPairBusy((p) => ({ ...p, [conn.id]: false }));
+    }
+  };
 
   const activeBook = getBookById(selectedBookId);
 
@@ -86,21 +168,24 @@ export function BibleArcDiagram({
     return dataset.chapterIndexByKey[`${bookId}:${chapter}`] ?? -1;
   }, [dataset, bookId, chapter]);
 
-  /**
-   * Select a crisp, capped set of the strongest arcs (<= 110 vector paths)
-   * so rendering & touch interaction stay buttery-smooth 60fps on every phone.
-   */
   const plottedArcs = useMemo(() => {
     if (!dataset || dataset.edges.length === 0) return [];
     let filtered: ChapterArcEdge[];
     if (focusMode === 'all') {
       filtered = dataset.edges.slice();
     } else if (focusMode === 'book' && activeBookRange) {
-      filtered = dataset.edges.filter(
-        (e) =>
-          (e.from >= activeBookRange.startIdx && e.from < activeBookRange.endIdx) ||
-          (e.to >= activeBookRange.startIdx && e.to < activeBookRange.endIdx)
-      );
+      filtered = dataset.edges.filter((e) => {
+        const hitFrom = e.from >= activeBookRange.startIdx && e.from < activeBookRange.endIdx;
+        const hitTo = e.to >= activeBookRange.startIdx && e.to < activeBookRange.endIdx;
+        if (!hitFrom && !hitTo) return false;
+        if (targetBookFilter !== null) {
+          const otherIdx = hitFrom ? e.to : e.from;
+          const otherRange = dataset.bookRanges.find((r) => r.id === targetBookFilter);
+          if (!otherRange) return false;
+          return otherIdx >= otherRange.startIdx && otherIdx < otherRange.endIdx;
+        }
+        return true;
+      });
     } else if (focusMode === 'chapter' && activeChapterIdx >= 0) {
       filtered = dataset.edges.filter(
         (e) => e.from === activeChapterIdx || e.to === activeChapterIdx
@@ -110,37 +195,32 @@ export function BibleArcDiagram({
     }
     filtered.sort((a, b) => b.count - a.count || b.maxVotes - a.maxVotes);
     return filtered.slice(0, focusMode === 'all' ? 120 : 90);
-  }, [dataset, focusMode, activeBookRange, activeChapterIdx]);
-
-  const totalMatching = useMemo(() => {
-    if (!dataset) return 0;
-    if (focusMode === 'all') return dataset.totalVerseRefs;
-    return plottedArcs.reduce((sum, e) => sum + e.count, 0);
-  }, [dataset, focusMode, plottedArcs]);
+  }, [dataset, focusMode, activeBookRange, activeChapterIdx, targetBookFilter]);
 
   const maxEdgeCount = useMemo(
     () => Math.max(1, ...plottedArcs.map((e) => e.count)),
     [plottedArcs]
   );
 
-  // Top connected books for quick interactive chips below the chart
+  // Connected books summary chips (for selectedBookId)
   const connectedBooks = useMemo(() => {
-    if (!dataset || plottedArcs.length === 0 || focusMode === 'all') return [];
+    if (!dataset || !activeBookRange) return [];
     const counts = new Map<number, { id: number; name: string; count: number }>();
-    for (const e of plottedArcs) {
-      const a = chapterToBookMap[e.from];
-      const b = chapterToBookMap[e.to];
-      if (!a || !b) continue;
-      const other = a.id === selectedBookId ? b : a;
-      if (other.id === selectedBookId) continue;
+    for (const e of dataset.edges) {
+      const hitFrom = e.from >= activeBookRange.startIdx && e.from < activeBookRange.endIdx;
+      const hitTo = e.to >= activeBookRange.startIdx && e.to < activeBookRange.endIdx;
+      if (!hitFrom && !hitTo) continue;
+      const otherIdx = hitFrom ? e.to : e.from;
+      const other = chapterToBookMap[otherIdx];
+      if (!other || other.id === selectedBookId) continue;
       const prev = counts.get(other.id);
       if (prev) prev.count += e.count;
       else counts.set(other.id, { id: other.id, name: other.name, count: e.count });
     }
     return Array.from(counts.values())
       .sort((a, b) => b.count - a.count)
-      .slice(0, 8);
-  }, [dataset, plottedArcs, focusMode, chapterToBookMap, selectedBookId]);
+      .slice(0, 10);
+  }, [dataset, activeBookRange, chapterToBookMap, selectedBookId]);
 
   const renderSvg = (isFs: boolean) => {
     if (!dataset) return null;
@@ -171,7 +251,6 @@ export function BibleArcDiagram({
       >
         <rect width={SVG_W} height={SVG_H} fill="#161513" />
 
-        {/* Subtle arcs (capped for instant 60fps mobile rendering) */}
         <g>
           {plottedArcs.map((e, idx) => {
             const x1 = xOf(e.from);
@@ -183,7 +262,7 @@ export function BibleArcDiagram({
               selectedEdge && selectedEdge.from === e.from && selectedEdge.to === e.to;
             const strength = e.count / maxEdgeCount;
             const strokeW = isSel ? 3.2 : 0.8 + strength * 2.2;
-            const opacity = isSel ? 1 : selectedEdge ? 0.2 : 0.32 + strength * 0.52;
+            const opacity = isSel ? 1 : selectedEdge ? 0.2 : 0.35 + strength * 0.5;
             const d = `M ${x1.toFixed(1)} ${BASELINE_Y} A ${r.toFixed(1)} ${r.toFixed(1)} 0 0 1 ${x2.toFixed(1)} ${BASELINE_Y}`;
             return (
               <path
@@ -201,7 +280,6 @@ export function BibleArcDiagram({
           })}
         </g>
 
-        {/* OT | NT Divider */}
         <line
           x1={otNtX}
           y1={BASELINE_Y - 4}
@@ -212,25 +290,34 @@ export function BibleArcDiagram({
           strokeDasharray="3 3"
         />
 
-        {/* Interactive Book Bars along the bottom */}
         <g>
           {dataset.bookRanges.map((b, i) => {
             const x1 = xOf(b.startIdx);
             const x2 = xOf(b.endIdx - 1) + plotW / total;
             const w = Math.max(2, x2 - x1 - 0.6);
             const isActive = b.id === selectedBookId && focusMode !== 'all';
+            const isTarget = targetBookFilter !== null && b.id === targetBookFilter;
             return (
               <rect
                 key={b.id}
                 x={x1}
                 y={BASELINE_Y + 4}
                 width={w}
-                height={isActive ? 22 : 16}
+                height={isActive || isTarget ? 22 : 16}
                 rx={1.5}
-                fill={isActive ? '#f9bd3b' : i % 2 === 0 ? '#d8d3cb' : '#57534e'}
+                fill={
+                  isActive
+                    ? '#f9bd3b'
+                    : isTarget
+                      ? '#38bdf8'
+                      : i % 2 === 0
+                        ? '#d8d3cb'
+                        : '#57534e'
+                }
                 className="cursor-pointer transition-colors duration-150"
                 onClick={() => {
                   setSelectedBookId(b.id);
+                  setTargetBookFilter(null);
                   setFocusMode('book');
                   setSelectedEdge(null);
                 }}
@@ -241,7 +328,6 @@ export function BibleArcDiagram({
           })}
         </g>
 
-        {/* Active Chapter Tick */}
         {focusMode === 'chapter' && activeChapterIdx >= 0 && (
           <rect
             x={xOf(activeChapterIdx) - 2}
@@ -253,7 +339,6 @@ export function BibleArcDiagram({
           />
         )}
 
-        {/* Landmark Labels */}
         <g fill="rgba(255,255,255,0.62)" fontSize={11} fontWeight={600} textAnchor="middle">
           {landmarks.map((lm) => {
             const r = dataset.bookRanges.find((b) => b.id === lm.id);
@@ -267,6 +352,7 @@ export function BibleArcDiagram({
                 className="cursor-pointer hover:fill-[#f9bd3b]"
                 onClick={() => {
                   setSelectedBookId(lm.id);
+                  setTargetBookFilter(null);
                   setFocusMode('book');
                   setSelectedEdge(null);
                 }}
@@ -277,7 +363,6 @@ export function BibleArcDiagram({
           })}
         </g>
 
-        {/* OT / NT captions */}
         <text x={PAD_X} y={SVG_H - 10} fill="rgba(255,255,255,0.38)" fontSize={10} fontWeight={700}>
           OLD TESTAMENT
         </text>
@@ -306,17 +391,50 @@ export function BibleArcDiagram({
 
   const selFrom = selectedEdge ? chapterToBookMap[selectedEdge.from] : null;
   const selTo = selectedEdge ? chapterToBookMap[selectedEdge.to] : null;
+  const otBooks = BIBLE_BOOKS.filter((b) => b.id <= 39);
+  const ntBooks = BIBLE_BOOKS.filter((b) => b.id >= 40);
 
   return (
     <div className="space-y-3">
-      {/* Focus Controls */}
+      {/* Book Selector + Focus Pills */}
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-1.5">
+        <div className="relative inline-flex items-center">
+          <select
+            value={selectedBookId}
+            onChange={(e) => {
+              const id = Number(e.target.value);
+              setSelectedBookId(id);
+              setTargetBookFilter(null);
+              setFocusMode('book');
+              setSelectedEdge(null);
+            }}
+            aria-label="Select book for arc view"
+            className="appearance-none pl-3.5 pr-8 py-1.5 rounded-full bg-card border border-border/70 text-xs font-extrabold tracking-tight text-foreground outline-none focus:ring-2 focus:ring-secondary/40 cursor-pointer"
+          >
+            <optgroup label="Old Testament">
+              {otBooks.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="New Testament">
+              {ntBooks.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </optgroup>
+          </select>
+          <ChevronDown className="w-3.5 h-3.5 text-muted-foreground pointer-events-none absolute right-2.5" />
+        </div>
+
+        <div className="flex items-center gap-1">
           {(
             [
-              { id: 'book', label: activeBook.name },
+              { id: 'book', label: 'Book' },
               { id: 'chapter', label: `Ch ${chapter}` },
-              { id: 'all', label: 'Top Canon' },
+              { id: 'all', label: 'All Canon' },
             ] as const
           ).map((m) => (
             <button
@@ -324,10 +442,11 @@ export function BibleArcDiagram({
               type="button"
               onClick={() => {
                 setFocusMode(m.id);
+                setTargetBookFilter(null);
                 setSelectedEdge(null);
               }}
               className={cn(
-                'px-3 py-1 rounded-full text-[11px] font-bold transition-colors whitespace-nowrap',
+                'px-2.5 py-1 rounded-full text-[11px] font-bold transition-colors whitespace-nowrap',
                 focusMode === m.id
                   ? 'bg-secondary text-secondary-foreground'
                   : 'bg-surface-low text-foreground hover:bg-surface-mid'
@@ -337,12 +456,9 @@ export function BibleArcDiagram({
             </button>
           ))}
         </div>
-        <span className="text-[10px] font-semibold text-muted-foreground">
-          {plottedArcs.length} top arcs · {totalMatching.toLocaleString()} links
-        </span>
       </div>
 
-      {/* Smooth Vector SVG Chart */}
+      {/* Smooth Vector SVG Arc Chart */}
       <section className="relative rounded-2xl overflow-hidden border border-border/60 bg-[#161513]">
         {renderSvg(false)}
         <button
@@ -369,8 +485,7 @@ export function BibleArcDiagram({
               </span>
             </div>
             <p className="text-[11px] text-muted-foreground">
-              {selectedEdge.count} cross-reference{selectedEdge.count === 1 ? '' : 's'} · peak{' '}
-              {selectedEdge.maxVotes} votes
+              {selectedEdge.count} verse connection{selectedEdge.count === 1 ? '' : 's'}
             </p>
           </div>
           <button
@@ -384,41 +499,156 @@ export function BibleArcDiagram({
         </div>
       )}
 
-      {/* Interactive Connected Book Chips (tap to filter quoted verse list!) */}
+      {/* Filter by Connected Book */}
       {connectedBooks.length > 0 && (
         <section className="rounded-2xl bg-card border border-border/60 p-3 space-y-2">
-          <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-            Tap a book bar above or chip below to see quoted links
-          </p>
-          <div className="flex flex-wrap gap-1.5">
-            {connectedBooks.map((cb) => (
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+              {activeBook.name} connects most with
+            </p>
+            {targetBookFilter !== null && (
               <button
-                key={cb.id}
                 type="button"
-                onClick={() => {
-                  if (onJumpToBook) {
-                    onJumpToBook(cb.id);
-                  } else {
-                    setSelectedBookId(cb.id);
-                    setFocusMode('book');
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface-low hover:bg-secondary/15 text-[11px] font-bold transition-colors"
+                onClick={() => setTargetBookFilter(null)}
+                className="text-[10px] font-bold text-secondary hover:underline"
               >
-                <span>{cb.name}</span>
-                <span className="text-[10px] text-muted-foreground">{cb.count}</span>
+                All books
               </button>
-            ))}
+            )}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {connectedBooks.map((cb) => {
+              const active = targetBookFilter === cb.id;
+              return (
+                <button
+                  key={cb.id}
+                  type="button"
+                  onClick={() => setTargetBookFilter(active ? null : cb.id)}
+                  className={cn(
+                    'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold transition-colors',
+                    active
+                      ? 'bg-secondary text-secondary-foreground'
+                      : 'bg-surface-low hover:bg-secondary/15 text-foreground'
+                  )}
+                >
+                  <span>{cb.name}</span>
+                  <span
+                    className={cn(
+                      'text-[10px]',
+                      active ? 'text-secondary-foreground/80' : 'text-muted-foreground'
+                    )}
+                  >
+                    {cb.count}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </section>
       )}
+
+      {/* Exact Verse-to-Verse Connections inside Selected Book */}
+      <section className="rounded-2xl bg-card border border-border/60 divide-y divide-border/50 overflow-hidden">
+        <div className="px-4 py-2.5 flex items-center justify-between gap-2">
+          <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+            {targetBookFilter
+              ? `${activeBook.name} ↔ ${getBookById(targetBookFilter).name} Verses`
+              : `${activeBook.name} Verse Connections`}
+          </p>
+          <span className="text-[10px] text-muted-foreground">Tap to quote both</span>
+        </div>
+
+        {linksLoading ? (
+          <div className="px-4 py-8 flex items-center justify-center gap-2 text-xs text-muted-foreground">
+            <Loader2 className="w-4 h-4 animate-spin" />
+            <span>Loading connected verses…</span>
+          </div>
+        ) : verseLinks.length === 0 ? (
+          <p className="px-4 py-6 text-center text-xs text-muted-foreground">
+            No verse connections found for this selection.
+          </p>
+        ) : (
+          verseLinks.map((conn) => {
+            const isOpen = expandedLinkId === conn.id;
+            const pq = pairQuotes[conn.id];
+            const busy = Boolean(pairBusy[conn.id]);
+            return (
+              <div key={conn.id} className="px-4 py-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void toggleLinkExpand(conn)}
+                    className="flex-1 min-w-0 flex items-center gap-1.5 text-left group"
+                  >
+                    <span className="text-xs font-extrabold truncate group-hover:text-secondary transition-colors">
+                      {conn.fromDisplay}
+                    </span>
+                    <ArrowRight className="w-3 h-3 text-muted-foreground shrink-0" />
+                    <span className="text-xs font-bold text-foreground/85 truncate group-hover:text-secondary transition-colors">
+                      {conn.toDisplay}
+                    </span>
+                    {isOpen ? (
+                      <ChevronUp className="w-3.5 h-3.5 text-muted-foreground shrink-0 ml-auto" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5 text-muted-foreground shrink-0 ml-auto" />
+                    )}
+                  </button>
+
+                  {onOpenVerse && conn.toBookId && conn.toChapter && conn.toVerse && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenVerse({
+                          bookId: conn.toBookId!,
+                          chapter: conn.toChapter!,
+                          verse: conn.toVerse!,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-low text-[10px] font-bold hover:bg-surface-mid shrink-0"
+                    >
+                      <BookOpen className="w-3 h-3" />
+                      <span>Read</span>
+                    </button>
+                  )}
+                </div>
+
+                {isOpen && (
+                  <div className="space-y-1.5 rounded-xl bg-surface-low/70 p-3">
+                    {busy && !pq ? (
+                      <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                        <span>Loading verses ({version})…</span>
+                      </div>
+                    ) : pq ? (
+                      <>
+                        <div className="space-y-0.5">
+                          <p className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">
+                            {conn.fromDisplay}
+                          </p>
+                          <p className="text-xs leading-relaxed text-foreground/90">“{pq.from}”</p>
+                        </div>
+                        <div className="pt-1.5 border-t border-border/50 space-y-0.5">
+                          <p className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">
+                            {conn.toDisplay}
+                          </p>
+                          <p className="text-xs leading-relaxed text-foreground/90">“{pq.to}”</p>
+                        </div>
+                      </>
+                    ) : null}
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
+      </section>
 
       {/* Fullscreen Lightbox */}
       {fullscreen && (
         <div className="fixed inset-0 z-50 bg-[#161513] flex flex-col">
           <div className="px-4 h-12 flex items-center justify-between text-white border-b border-white/15 shrink-0">
             <span className="text-xs font-bold truncate">
-              Interactive Arc Chart · {focusMode === 'all' ? 'Top Canon' : activeBook.name}
+              Interactive Arc Chart · {focusMode === 'all' ? 'All Canon' : activeBook.name}
             </span>
             <button
               type="button"

@@ -899,3 +899,81 @@ export async function buildChapterArcData(): Promise<ChapterArcDataset> {
   return { ...arcDatasetCache, needsDownload: false };
 }
 
+export interface BookVerseConnection {
+  id: string;
+  fromRef: string;
+  fromDisplay: string;
+  fromBookId: number;
+  fromChapter: number;
+  fromVerse: number;
+  toRef: string;
+  toDisplay: string;
+  toBookId?: number;
+  toChapter?: number;
+  toVerse?: number;
+  toEndVerse?: number;
+  votes: number;
+}
+
+const bookVerseConnCache = new Map<string, BookVerseConnection[]>();
+
+/**
+ * Returns exact verse-to-verse cross-references originating in `bookId`
+ * (optionally filtered to a target `targetBookId`), sorted by strongest relevance.
+ */
+export async function lookupBookVerseConnections(
+  bookId: number,
+  targetBookId?: number | null,
+  limit = 60
+): Promise<BookVerseConnection[]> {
+  if (!crossRefCache) {
+    const stored = await idbGet<Record<string, string[]>>('crossrefs');
+    if (stored) {
+      crossRefCache = stored;
+    } else {
+      return [];
+    }
+  }
+  const osis = BOOK_ID_TO_OSIS[bookId];
+  if (!osis) return [];
+  const cacheKey = `${bookId}:${targetBookId ?? 'all'}:${limit}`;
+  const cached = bookVerseConnCache.get(cacheKey);
+  if (cached) return cached;
+
+  const prefix = `${osis}.`;
+  const results: BookVerseConnection[] = [];
+  for (const [fromKey, targets] of Object.entries(crossRefCache)) {
+    if (!fromKey.startsWith(prefix)) continue;
+    const fromParsed = formatOsisRef(fromKey);
+    if (!fromParsed.bookId || !fromParsed.chapter || !fromParsed.verse) continue;
+    for (let i = 0; i < targets.length; i++) {
+      const entry = targets[i];
+      const pipe = entry.indexOf('|');
+      const toRaw = pipe >= 0 ? entry.slice(0, pipe) : entry;
+      const votes = pipe >= 0 ? Number(entry.slice(pipe + 1)) || 0 : 0;
+      const toParsed = formatOsisRef(toRaw);
+      if (targetBookId && toParsed.bookId !== targetBookId) continue;
+      results.push({
+        id: `${fromKey}->${toRaw}`,
+        fromRef: fromKey,
+        fromDisplay: fromParsed.displayRef,
+        fromBookId: fromParsed.bookId,
+        fromChapter: fromParsed.chapter,
+        fromVerse: fromParsed.verse,
+        toRef: toRaw,
+        toDisplay: toParsed.displayRef,
+        toBookId: toParsed.bookId,
+        toChapter: toParsed.chapter,
+        toVerse: toParsed.verse,
+        toEndVerse: toParsed.endVerse,
+        votes,
+      });
+    }
+  }
+  results.sort((a, b) => b.votes - a.votes);
+  const sliced = results.slice(0, limit);
+  bookVerseConnCache.set(cacheKey, sliced);
+  return sliced;
+}
+
+
