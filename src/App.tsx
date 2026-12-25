@@ -108,6 +108,7 @@ export function App() {
     verse: number;
     text: string;
     version: string;
+    mode?: 'global' | 'verse';
   } | null>(null);
   const [verseNotesTarget, setVerseNotesTarget] = useState<VerseAnnotationPayload | null>(null);
   const [settingsFocusProfile, setSettingsFocusProfile] = useState(false);
@@ -981,6 +982,7 @@ export function App() {
           <Suspense fallback={pageFallback}>
             <DictionaryPage
               initialVerse={dictionaryTarget}
+              mode={dictionaryTarget.mode || 'global'}
               hasActiveNote={Boolean(activeNote)}
               onBack={() => setDictionaryTarget(null)}
               onInsertDefinition={({ topic, source, text }) => {

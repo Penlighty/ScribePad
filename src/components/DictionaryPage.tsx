@@ -3,12 +3,14 @@ import {
   ArrowLeft,
   BookOpen,
   Check,
+  ChevronDown,
   Download,
   Loader2,
   Search,
   Trash2,
   X,
 } from 'lucide-react';
+import { BIBLE_BOOKS, fetchChapter, getBookById } from '@/services/bible';
 import {
   DICTIONARIES,
   type DictionaryEntry,
@@ -35,6 +37,7 @@ export interface DictionaryVerseTarget {
 
 interface DictionaryPageProps {
   initialVerse?: DictionaryVerseTarget | null;
+  mode?: 'global' | 'verse';
   hasActiveNote?: boolean;
   onBack: () => void;
   onInsertDefinition?: (payload: { topic: string; source: string; text: string }) => void;
@@ -42,10 +45,12 @@ interface DictionaryPageProps {
 
 export function DictionaryPage({
   initialVerse,
+  mode = 'global',
   hasActiveNote = false,
   onBack,
   onInsertDefinition,
 }: DictionaryPageProps) {
+  const isGlobal = mode === 'global';
   const [activeDict, setActiveDict] = useState<DictionaryId>('BDBT');
   const [query, setQuery] = useState('');
   const [activeTerm, setActiveTerm] = useState('');
@@ -54,6 +59,13 @@ export function DictionaryPage({
   const [needsDownload, setNeedsDownload] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+
+  // Selected verse for Strong's word chips (editable via selector in global mode)
+  const [selectedBookId, setSelectedBookId] = useState<number>(initialVerse?.bookId || 43);
+  const [selectedChapter, setSelectedChapter] = useState<number>(initialVerse?.chapter || 3);
+  const [selectedVerseNum, setSelectedVerseNum] = useState<number>(initialVerse?.verse || 16);
+  const [chapterVerseCount, setChapterVerseCount] = useState<number>(36);
+  const [showVersePicker, setShowVersePicker] = useState(false);
 
   // Verse Strong's word tokens
   const [tokens, setTokens] = useState<StrongsWordToken[]>([]);
@@ -69,37 +81,59 @@ export function DictionaryPage({
   const [downloadPct, setDownloadPct] = useState(0);
   const [dlMessage, setDlMessage] = useState('');
 
+  const activeBook = getBookById(selectedBookId);
+
+  // Sync verse count when book/chapter changes in global selector
+  useEffect(() => {
+    if (!isGlobal) return;
+    let cancelled = false;
+    fetchChapter('KJV', selectedBookId, selectedChapter)
+      .then((list) => {
+        if (cancelled) return;
+        const count = Math.max(1, list.length);
+        setChapterVerseCount(count);
+        if (selectedVerseNum > count) setSelectedVerseNum(1);
+      })
+      .catch(() => {
+        if (!cancelled) setChapterVerseCount(50);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isGlobal, selectedBookId, selectedChapter]);
+
   // Register Android back button
   useEffect(() => {
     const onBackEvt = (e: Event) => {
       e.preventDefault();
       if (showDownloads) {
         setShowDownloads(false);
+      } else if (showVersePicker) {
+        setShowVersePicker(false);
       } else {
         onBack();
       }
     };
     window.addEventListener('scribepad-back', onBackEvt);
     return () => window.removeEventListener('scribepad-back', onBackEvt);
-  }, [showDownloads, onBack]);
+  }, [showDownloads, showVersePicker, onBack]);
 
-  // Fetch Strong's word chips when opened from a specific Bible verse
+  // Fetch Strong's word chips for the selected verse
   useEffect(() => {
-    if (!initialVerse) {
-      setTokens([]);
-      return;
-    }
     let cancelled = false;
     setTokensLoading(true);
-    fetchVerseStrongsTokens(initialVerse.bookId, initialVerse.chapter, initialVerse.verse)
+    fetchVerseStrongsTokens(selectedBookId, selectedChapter, selectedVerseNum)
       .then((list) => {
         if (cancelled) return;
         setTokens(list);
         const firstStrong = list.find((t) => t.strongs)?.strongs;
         if (firstStrong) {
           setSelectedStrongs(firstStrong);
-          setQuery(firstStrong);
-          void runLookup(activeDict, firstStrong);
+          // Only auto-populate search box in verse mode or initial load before user searches
+          if (!isGlobal || !activeTerm) {
+            setQuery(isGlobal ? '' : firstStrong);
+            void runLookup(activeDict, firstStrong);
+          }
         }
       })
       .finally(() => {
@@ -109,7 +143,7 @@ export function DictionaryPage({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialVerse?.bookId, initialVerse?.chapter, initialVerse?.verse]);
+  }, [selectedBookId, selectedChapter, selectedVerseNum]);
 
   const runLookup = async (dictId: DictionaryId, term: string) => {
     const clean = term.trim();
@@ -183,7 +217,9 @@ export function DictionaryPage({
             <span>Back</span>
           </button>
           <h1 className="text-sm font-extrabold tracking-tight truncate">
-            Word Study & Dictionary
+            {isGlobal
+              ? 'Word Study & Dictionary'
+              : `${activeBook.name} ${selectedChapter}:${selectedVerseNum}`}
           </h1>
           <button
             type="button"
@@ -283,101 +319,176 @@ export function DictionaryPage({
           </section>
         )}
 
-        {/* Search Input (pinned at top for quick lookups) */}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void runLookup(activeDict, query);
-          }}
-          className="flex items-center gap-2"
-        >
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-muted-foreground absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Word, Strong’s (G25, H157), or topic…"
-              className="w-full pl-9 pr-8 py-2.5 rounded-2xl bg-card border border-border/60 text-sm outline-none focus:ring-2 focus:ring-primary/50"
-            />
-            {query && (
+        {/* Search Input (global study mode only — pinned at top for quick lookups) */}
+        {isGlobal && (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void runLookup(activeDict, query);
+            }}
+            className="flex items-center gap-2"
+          >
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-muted-foreground absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Word, Strong’s (G25, H157), or topic…"
+                className="w-full pl-9 pr-8 py-2.5 rounded-2xl bg-card border border-border/60 text-sm outline-none focus:ring-2 focus:ring-primary/50"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery('');
+                    setActiveTerm('');
+                    setEntries([]);
+                    setError('');
+                  }}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                  aria-label="Clear search"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            <button
+              type="submit"
+              className="w-11 h-11 rounded-2xl btn-honey flex items-center justify-center shrink-0 transition-transform active:scale-95"
+              aria-label="Search dictionary"
+            >
+              <Search className="w-4 h-4" />
+            </button>
+          </form>
+        )}
+
+        {/* Interactive Strong's Word-by-Word Chips (+ Verse Selector in global mode) */}
+        <section className="rounded-2xl bg-card border border-border/60 p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            {isGlobal ? (
               <button
                 type="button"
-                onClick={() => {
-                  setQuery('');
-                  setActiveTerm('');
-                  setEntries([]);
-                  setError('');
-                }}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                aria-label="Clear search"
+                onClick={() => setShowVersePicker((v) => !v)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-low hover:bg-surface-mid text-xs font-extrabold tracking-tight transition-colors"
               >
-                <X className="w-3.5 h-3.5" />
+                <span>
+                  {activeBook.name} {selectedChapter}:{selectedVerseNum}
+                </span>
+                <ChevronDown
+                  className={cn(
+                    'w-3.5 h-3.5 text-muted-foreground transition-transform',
+                    showVersePicker && 'rotate-180'
+                  )}
+                />
               </button>
-            )}
-          </div>
-          <button
-            type="submit"
-            className="w-11 h-11 rounded-2xl btn-honey flex items-center justify-center shrink-0 transition-transform active:scale-95"
-            aria-label="Search dictionary"
-          >
-            <Search className="w-4 h-4" />
-          </button>
-        </form>
-
-        {/* Interactive Strong's Word-by-Word Chips (when opened from a Bible verse) */}
-        {initialVerse && (
-          <section className="rounded-2xl bg-card border border-border/60 p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-extrabold tracking-tight">
-                {initialVerse.bookName} {initialVerse.chapter}:{initialVerse.verse}
-              </span>
-              <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-surface-low text-muted-foreground">
-                KJV Strong’s Tags
-              </span>
-            </div>
-
-            {tokensLoading ? (
-              <div className="flex items-center gap-2 text-xs text-muted-foreground py-2">
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Loading Strong’s word tags…</span>
-              </div>
-            ) : tokens.length > 0 ? (
-              <div className="flex flex-wrap gap-1.5">
-                {tokens.map((tok, i) =>
-                  tok.strongs ? (
-                    <button
-                      key={`${tok.strongs}-${i}`}
-                      type="button"
-                      onClick={() => {
-                        setSelectedStrongs(tok.strongs!);
-                        setQuery(tok.strongs!);
-                        void runLookup(activeDict, tok.strongs!);
-                      }}
-                      className={cn(
-                        'inline-flex items-baseline gap-1 px-2.5 py-1 rounded-xl text-xs font-semibold transition-colors border',
-                        selectedStrongs === tok.strongs
-                          ? 'btn-honey border-transparent shadow-sm'
-                          : 'bg-surface-low hover:bg-surface-mid border-border/40 text-foreground'
-                      )}
-                    >
-                      <span>{tok.word}</span>
-                      <span className="text-[9px] font-bold opacity-75">{tok.strongs}</span>
-                    </button>
-                  ) : (
-                    <span key={`w-${i}`} className="px-1 py-1 text-xs text-muted-foreground">
-                      {tok.word}
-                    </span>
-                  )
-                )}
-              </div>
             ) : (
-              <p className="text-xs text-muted-foreground italic leading-relaxed">
-                “{initialVerse.text}” — search any word or Strong’s code above.
-              </p>
+              <span className="text-xs font-extrabold tracking-tight">
+                {activeBook.name} {selectedChapter}:{selectedVerseNum}
+              </span>
             )}
-          </section>
-        )}
+            <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-surface-low text-muted-foreground">
+              KJV Strong’s Tags
+            </span>
+          </div>
+
+          {/* Compact Book / Chapter / Verse Selector (Global Study) */}
+          {isGlobal && showVersePicker && (
+            <div className="grid grid-cols-12 gap-2 pt-1 pb-1.5 border-b border-border/40">
+              <select
+                value={selectedBookId}
+                onChange={(e) => {
+                  const nextBook = Number(e.target.value);
+                  setSelectedBookId(nextBook);
+                  setSelectedChapter(1);
+                  setSelectedVerseNum(1);
+                  setActiveTerm('');
+                }}
+                className="col-span-6 px-2.5 py-2 rounded-xl bg-surface-low border border-border/50 text-xs font-semibold outline-none focus:ring-2 focus:ring-primary/50"
+                aria-label="Select Bible book"
+              >
+                {BIBLE_BOOKS.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={selectedChapter}
+                onChange={(e) => {
+                  setSelectedChapter(Number(e.target.value));
+                  setSelectedVerseNum(1);
+                  setActiveTerm('');
+                }}
+                className="col-span-3 px-2 py-2 rounded-xl bg-surface-low border border-border/50 text-xs font-semibold outline-none focus:ring-2 focus:ring-primary/50"
+                aria-label="Select chapter"
+              >
+                {Array.from({ length: activeBook.chapters }, (_, i) => i + 1).map((ch) => (
+                  <option key={ch} value={ch}>
+                    Ch {ch}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={selectedVerseNum}
+                onChange={(e) => {
+                  setSelectedVerseNum(Number(e.target.value));
+                  setActiveTerm('');
+                  setShowVersePicker(false);
+                }}
+                className="col-span-3 px-2 py-2 rounded-xl bg-surface-low border border-border/50 text-xs font-semibold outline-none focus:ring-2 focus:ring-primary/50"
+                aria-label="Select verse"
+              >
+                {Array.from({ length: chapterVerseCount }, (_, i) => i + 1).map((v) => (
+                  <option key={v} value={v}>
+                    v.{v}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {tokensLoading ? (
+            <div className="flex items-center gap-2 text-xs text-muted-foreground py-2">
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <span>Loading Strong’s word tags…</span>
+            </div>
+          ) : tokens.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5">
+              {tokens.map((tok, i) =>
+                tok.strongs ? (
+                  <button
+                    key={`${tok.strongs}-${i}`}
+                    type="button"
+                    onClick={() => {
+                      setSelectedStrongs(tok.strongs!);
+                      if (isGlobal) setQuery(tok.strongs!);
+                      void runLookup(activeDict, tok.strongs!);
+                    }}
+                    className={cn(
+                      'inline-flex items-baseline gap-1 px-2.5 py-1 rounded-xl text-xs font-semibold transition-colors border',
+                      selectedStrongs === tok.strongs
+                        ? 'btn-honey border-transparent shadow-sm'
+                        : 'bg-surface-low hover:bg-surface-mid border-border/40 text-foreground'
+                    )}
+                  >
+                    <span>{tok.word}</span>
+                    <span className="text-[9px] font-bold opacity-75">{tok.strongs}</span>
+                  </button>
+                ) : (
+                  <span key={`w-${i}`} className="px-1 py-1 text-xs text-muted-foreground">
+                    {tok.word}
+                  </span>
+                )
+              )}
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground italic leading-relaxed">
+              {initialVerse?.text ? `“${initialVerse.text}”` : 'No Strong’s tags available for this verse.'}
+              {isGlobal ? ' — search any word or Strong’s code above.' : ''}
+            </p>
+          )}
+        </section>
 
         {/* Dictionary Tabs */}
         <div className="flex items-center gap-2 overflow-x-auto hide-scrollbar pb-0.5">

@@ -113,6 +113,7 @@ interface BiblePaneProps {
     verse: number;
     text: string;
     version: string;
+    mode?: 'global' | 'verse';
   }) => void;
   onImmersiveChange?: (immersive: boolean) => void;
   onClose?: () => void;
@@ -701,18 +702,26 @@ export function BiblePane({
           >
             Aa
           </button>
-          {onToggleNoteSplit && (
+          {onOpenDictionary && (
             <button
-              onClick={onToggleNoteSplit}
-              className={cn(
-                'p-2 rounded-full transition-colors ml-0.5',
-                isNoteSplitOpen
-                  ? 'bg-secondary text-secondary-foreground'
-                  : 'hover:bg-surface-mid text-muted-foreground'
-              )}
-              title={isNoteSplitOpen ? 'Close note split' : 'Open note below'}
+              onClick={() => {
+                const topV = getTopVisibleVerse() || 1;
+                const verseObj = verses.find((item) => item.verse === topV);
+                onOpenDictionary({
+                  bookId,
+                  bookName: currentBook.name,
+                  chapter,
+                  verse: topV,
+                  text: verseObj?.text || '',
+                  version: activeVersion.toUpperCase(),
+                  mode: 'global',
+                });
+              }}
+              className="p-2 rounded-full transition-colors ml-0.5 hover:bg-surface-mid text-muted-foreground hover:text-foreground"
+              title="Global Word Study & Bible Dictionary"
+              aria-label="Open global word study and Bible dictionary"
             >
-              <NoteIcon className="w-[19px] h-[19px]" />
+              <BookA className="w-[19px] h-[19px]" />
             </button>
           )}
         </div>
@@ -1446,6 +1455,7 @@ export function BiblePane({
                       verse: firstV,
                       text: verseObj?.text || '',
                       version: activeVersion.toUpperCase(),
+                      mode: 'verse',
                     });
                   }}
                   className="shrink-0 min-w-[64px] px-3 py-2 rounded-2xl bg-surface-low hover:bg-surface-mid flex flex-col items-center justify-center gap-1 transition-colors active:scale-95"
