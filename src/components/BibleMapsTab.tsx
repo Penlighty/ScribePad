@@ -17,10 +17,24 @@ import {
   PAUL_JOURNEYS,
   STUDY_PACKS,
 } from '@/services/study-data';
+import {
+  MAP_LAND_PATHS as LAND_PATHS,
+  MAP_MAX_LAT,
+  MAP_MAX_LON,
+  MAP_MIN_LAT,
+  MAP_MIN_LON,
+  MAP_RIVER_PATHS as RIVER_PATHS,
+  MAP_SVG_H as SVG_H,
+  MAP_SVG_W as SVG_W,
+  PLACE_TYPE_COLOR as TYPE_COLOR,
+  projectLatLon as project,
+  toMapPolyline as toPolyline,
+} from '@/data/map-geometry';
 import { cn } from '@/lib/utils';
 
 interface BibleMapsTabProps {
   hasActiveNote?: boolean;
+  initialPlaceName?: string | null;
   isFullDownloaded: boolean;
   isDownloading: boolean;
   downloadPct: number;
@@ -28,86 +42,10 @@ interface BibleMapsTabProps {
   onInsertPlace?: (place: BiblicalPlace) => void;
 }
 
-// Equirectangular bounding box covering Rome -> Babylon / Susa and Egypt -> Macedonia
-const MAP_MIN_LON = 11.0;
-const MAP_MAX_LON = 50.0;
-const MAP_MIN_LAT = 26.5;
-const MAP_MAX_LAT = 43.0;
-const SVG_W = 800;
-const SVG_H = 420;
-
-function project(lat: number, lon: number): [number, number] {
-  const x = ((lon - MAP_MIN_LON) / (MAP_MAX_LON - MAP_MIN_LON)) * SVG_W;
-  const y = ((MAP_MAX_LAT - lat) / (MAP_MAX_LAT - MAP_MIN_LAT)) * SVG_H;
-  return [x, y];
-}
-
-function toPolyline(coords: [number, number][]): string {
-  return coords.map(([lat, lon]) => project(lat, lon).join(',')).join(' ');
-}
-
-// Stylized offline SVG coastlines of the Biblical World (no tile server needed)
-const LAND_PATHS: { id: string; d: string }[] = [
-  // Italy + Balkans + Greece + Asia Minor + Levant + Egypt + Mesopotamia
-  {
-    id: 'italy',
-    d: 'M 0,0 L 85,0 L 100,45 L 125,85 L 108,110 L 88,92 L 60,55 L 35,35 L 0,22 Z',
-  },
-  {
-    id: 'sicily',
-    d: 'M 65,135 L 92,130 L 84,158 L 62,150 Z',
-  },
-  {
-    id: 'greece',
-    d: 'M 145,0 L 310,0 L 320,42 L 295,62 L 272,72 L 250,115 L 238,142 L 222,126 L 235,98 L 210,88 L 195,55 L 175,32 Z',
-  },
-  {
-    id: 'anatolia',
-    d: 'M 332,35 L 440,28 L 520,25 L 625,28 L 635,105 L 555,148 L 495,165 L 435,162 L 385,152 L 340,145 L 326,95 Z',
-  },
-  {
-    id: 'cyprus',
-    d: 'M 432,195 L 468,186 L 478,196 L 448,208 L 428,204 Z',
-  },
-  {
-    id: 'crete',
-    d: 'M 252,194 L 308,198 L 304,209 L 250,206 Z',
-  },
-  {
-    id: 'levant_arabia_mesopotamia',
-    d: 'M 515,160 L 635,105 L 800,0 L 800,420 L 475,420 L 485,350 L 502,305 L 492,265 L 505,215 Z',
-  },
-  {
-    id: 'sinai',
-    d: 'M 442,315 L 495,305 L 478,370 L 456,375 L 440,340 Z',
-  },
-  {
-    id: 'egypt_north_africa',
-    d: 'M 0,195 L 40,208 L 115,238 L 210,275 L 305,292 L 390,305 L 438,312 L 452,375 L 468,420 L 0,420 Z',
-  },
-];
-
-// Major rivers (Nile, Jordan, Euphrates, Tigris)
-const RIVER_PATHS: { id: string; points: [number, number][] }[] = [
-  { id: 'nile', points: [[26.5, 32.5], [29.0, 31.2], [30.1, 31.2], [31.2, 30.1]] },
-  { id: 'nile2', points: [[30.1, 31.2], [31.5, 31.8]] },
-  { id: 'jordan', points: [[33.4, 35.65], [32.82, 35.58], [32.2, 35.55], [31.56, 35.47]] },
-  { id: 'euphrates', points: [[38.5, 38.8], [36.8, 38.1], [35.2, 40.3], [33.4, 43.2], [31.0, 46.1], [29.9, 48.5]] },
-  { id: 'tigris', points: [[37.9, 40.2], [36.36, 43.15], [34.2, 43.8], [32.5, 45.6], [30.5, 47.8], [29.9, 48.5]] },
-];
-
 type PlaceTypeFilter = 'All' | 'City' | 'Water' | 'Mountain' | 'Region' | 'Island';
 
-const TYPE_COLOR: Record<string, string> = {
-  City: '#b55656',
-  Water: '#3b82f6',
-  Mountain: '#7c6a46',
-  Region: '#7a8f52',
-  Island: '#5a7f78',
-};
-
 export function BibleMapsTab({
-  hasActiveNote = false,
+  initialPlaceName = null,
   isFullDownloaded,
   isDownloading,
   downloadPct,
@@ -131,16 +69,24 @@ export function BibleMapsTab({
     loadPlaces().then(({ places: list }) => {
       if (cancelled) return;
       setPlaces(list);
-      if (!selectedPlace && list.length > 0) {
-        const jerusalem = list.find((p) => p.name.toLowerCase() === 'jerusalem') || list[0];
-        setSelectedPlace(jerusalem);
+      if (list.length > 0) {
+        const targetMatch = initialPlaceName
+          ? list.find((p) => p.name.toLowerCase() === initialPlaceName.toLowerCase()) ||
+            list.find((p) => p.name.toLowerCase().includes(initialPlaceName.toLowerCase()))
+          : null;
+        if (targetMatch) {
+          focusPlace(targetMatch);
+        } else if (!selectedPlace) {
+          const jerusalem = list.find((p) => p.name.toLowerCase() === 'jerusalem') || list[0];
+          setSelectedPlace(jerusalem);
+        }
       }
     });
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isFullDownloaded]);
+  }, [isFullDownloaded, initialPlaceName]);
 
   const placesPack = STUDY_PACKS.find((p) => p.id === 'places')!;
 
@@ -357,50 +303,73 @@ export function BibleMapsTab({
               ))}
 
               {/* Place Pins */}
-              {mapPins.map((p) => {
-                const [x, y] = project(p.lat, p.lon);
-                const isSelected = selectedPlace?.id === p.id;
-                const fill = TYPE_COLOR[p.type] || '#b55656';
-                const r = (isSelected ? 6.5 : 3.8) / Math.sqrt(zoom);
-                return (
-                  <g
-                    key={p.id}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setSelectedPlace(p);
-                    }}
-                    className="cursor-pointer"
-                  >
-                    {isSelected && (
-                      <circle cx={x} cy={y} r={r * 1.9} fill={fill} opacity={0.22} />
-                    )}
-                    <circle
-                      cx={x}
-                      cy={y}
-                      r={r}
-                      fill={fill}
-                      stroke="#ffffff"
-                      strokeWidth={1.2 / Math.sqrt(zoom)}
-                    />
-                    {(isSelected || p.verseCount >= 55 || zoom >= 2.2) && (
-                      <text
-                        x={x + r + 2.5 / Math.sqrt(zoom)}
-                        y={y + 3 / Math.sqrt(zoom)}
-                        className="fill-[#2f2923] dark:fill-[#f0eae1]"
-                        style={{
-                          fontSize: (isSelected ? 10 : 7.5) / Math.sqrt(zoom),
-                          fontWeight: isSelected ? 800 : 600,
-                          paintOrder: 'stroke',
-                          stroke: 'rgba(255,255,255,0.65)',
-                          strokeWidth: 2 / Math.sqrt(zoom),
-                        }}
-                      >
-                        {p.name}
-                      </text>
-                    )}
-                  </g>
-                );
-              })}
+              {(() => {
+                const ordered = selectedPlace
+                  ? [selectedPlace, ...mapPins.filter((p) => p.id !== selectedPlace.id)]
+                  : mapPins;
+                const labeledIds = new Set<string>();
+                const placedCoords: [number, number][] = [];
+                const minDx = 54 / zoom;
+                const minDy = 15 / zoom;
+                for (const p of ordered) {
+                  const candidate = selectedPlace?.id === p.id || p.verseCount >= 55 || zoom >= 2.2;
+                  if (!candidate) continue;
+                  const [px, py] = project(p.lat, p.lon);
+                  const overlaps = placedCoords.some(
+                    ([ox, oy]) => Math.abs(ox - px) < minDx && Math.abs(oy - py) < minDy
+                  );
+                  if (!overlaps || selectedPlace?.id === p.id) {
+                    labeledIds.add(p.id);
+                    placedCoords.push([px, py]);
+                  }
+                }
+
+                return mapPins.map((p) => {
+                  const [x, y] = project(p.lat, p.lon);
+                  const isSelected = selectedPlace?.id === p.id;
+                  const showLabel = labeledIds.has(p.id);
+                  const fill = TYPE_COLOR[p.type] || '#b55656';
+                  const r = (isSelected ? 6.5 : 3.8) / Math.sqrt(zoom);
+                  return (
+                    <g
+                      key={p.id}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedPlace(p);
+                      }}
+                      className="cursor-pointer"
+                    >
+                      {isSelected && (
+                        <circle cx={x} cy={y} r={r * 1.9} fill={fill} opacity={0.22} />
+                      )}
+                      <circle
+                        cx={x}
+                        cy={y}
+                        r={r}
+                        fill={fill}
+                        stroke="#ffffff"
+                        strokeWidth={1.2 / Math.sqrt(zoom)}
+                      />
+                      {showLabel && (
+                        <text
+                          x={x + r + 2.5 / Math.sqrt(zoom)}
+                          y={y + 3 / Math.sqrt(zoom)}
+                          className="fill-[#2f2923] dark:fill-[#f0eae1]"
+                          style={{
+                            fontSize: (isSelected ? 10 : 7.5) / Math.sqrt(zoom),
+                            fontWeight: isSelected ? 800 : 600,
+                            paintOrder: 'stroke',
+                            stroke: 'rgba(255,255,255,0.65)',
+                            strokeWidth: 2 / Math.sqrt(zoom),
+                          }}
+                        >
+                          {p.name}
+                        </text>
+                      )}
+                    </g>
+                  );
+                });
+              })()}
             </g>
           </svg>
         </div>
@@ -515,13 +484,13 @@ export function BibleMapsTab({
                 {` · ${selectedPlace.lat.toFixed(2)}°N, ${selectedPlace.lon.toFixed(2)}°E`}
               </p>
             </div>
-            {hasActiveNote && onInsertPlace && (
+            {onInsertPlace && (
               <button
                 type="button"
                 onClick={() => onInsertPlace(selectedPlace)}
-                className="px-2.5 py-1 rounded-full bg-secondary text-secondary-foreground text-[11px] font-bold shrink-0"
+                className="px-2.5 py-1 rounded-full bg-surface-low hover:bg-primary/25 text-[11px] font-bold shrink-0 transition-colors"
               >
-                Insert
+                + Note
               </button>
             )}
           </div>

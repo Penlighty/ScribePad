@@ -4,6 +4,7 @@ import {
   BookOpen,
   ChevronDown,
   ChevronUp,
+  Download,
   Loader2,
   Maximize2,
   X,
@@ -22,8 +23,12 @@ interface BibleArcDiagramProps {
   bookId: number;
   chapter: number;
   version?: string;
+  isFullDownloaded?: boolean;
+  isDownloading?: boolean;
+  downloadPct?: number;
+  onDownloadFull?: () => void;
   onOpenVerse?: (target: { bookId: number; chapter: number; verse: number }) => void;
-  onJumpToBook?: (bookId: number) => void;
+  onInsertConnection?: (conn: BookVerseConnection, quotes?: { from: string; to: string }) => void;
 }
 
 type FocusMode = 'book' | 'chapter' | 'all';
@@ -42,7 +47,12 @@ export function BibleArcDiagram({
   bookId,
   chapter,
   version = 'NKJV',
+  isFullDownloaded = false,
+  isDownloading = false,
+  downloadPct = 0,
+  onDownloadFull,
   onOpenVerse,
+  onInsertConnection,
 }: BibleArcDiagramProps) {
   const [dataset, setDataset] = useState<ChapterArcDataset | null>(null);
   const [loading, setLoading] = useState(true);
@@ -68,7 +78,7 @@ export function BibleArcDiagram({
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    buildChapterArcData()
+    buildChapterArcData(selectedBookId)
       .then((data) => {
         if (!cancelled) setDataset(data);
       })
@@ -78,7 +88,7 @@ export function BibleArcDiagram({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [selectedBookId, isFullDownloaded]);
 
   // Load exact verse-to-verse links for the selected book (optionally filtered to targetBookFilter)
   useEffect(() => {
@@ -95,7 +105,7 @@ export function BibleArcDiagram({
     return () => {
       cancelled = true;
     };
-  }, [selectedBookId, targetBookFilter]);
+  }, [selectedBookId, targetBookFilter, isFullDownloaded]);
 
   const getVerseText = useCallback(
     async (bId: number, ch: number, vStart: number, vEnd?: number): Promise<string> => {
@@ -165,8 +175,9 @@ export function BibleArcDiagram({
 
   const activeChapterIdx = useMemo(() => {
     if (!dataset) return -1;
-    return dataset.chapterIndexByKey[`${bookId}:${chapter}`] ?? -1;
-  }, [dataset, bookId, chapter]);
+    const ch = selectedBookId === bookId ? chapter : 1;
+    return dataset.chapterIndexByKey[`${selectedBookId}:${ch}`] ?? -1;
+  }, [dataset, selectedBookId, bookId, chapter]);
 
   const plottedArcs = useMemo(() => {
     if (!dataset || dataset.edges.length === 0) return [];
@@ -233,11 +244,9 @@ export function BibleArcDiagram({
 
     const landmarks = [
       { id: 1, label: 'Gen' },
-      { id: 2, label: 'Exod' },
       { id: 19, label: 'Ps' },
       { id: 23, label: 'Isa' },
       { id: 40, label: 'Matt' },
-      { id: 44, label: 'Acts' },
       { id: 45, label: 'Rom' },
       { id: 66, label: 'Rev' },
     ];
@@ -247,7 +256,7 @@ export function BibleArcDiagram({
         viewBox={`0 0 ${SVG_W} ${SVG_H}`}
         className={cn('w-full block select-none', isFs ? 'max-w-4xl h-auto' : 'h-auto')}
         role="img"
-        aria-label="Interactive Bible cross-reference arc chart"
+        aria-label="Interactive Bible connection arc map"
       >
         <rect width={SVG_W} height={SVG_H} fill="#161513" />
 
@@ -384,7 +393,29 @@ export function BibleArcDiagram({
     return (
       <div className="rounded-2xl bg-[#161513] border border-border/60 px-4 py-12 flex flex-col items-center justify-center gap-2 text-white/75">
         <Loader2 className="w-6 h-6 animate-spin text-[#f9bd3b]" />
-        <p className="text-xs font-semibold">Building interactive arc chart…</p>
+        <p className="text-xs font-semibold">Building interactive Connection Map…</p>
+      </div>
+    );
+  }
+
+  if (dataset?.needsDownload) {
+    return (
+      <div className="rounded-2xl bg-card border border-border/60 p-6 text-center space-y-3">
+        <p className="text-sm font-bold">Offline Connection Map</p>
+        <p className="text-xs text-muted-foreground max-w-xs mx-auto leading-relaxed">
+          Connect online to view any book’s connection map live, or download the full Related Verses offline pack in Library.
+        </p>
+        {onDownloadFull && (
+          <button
+            type="button"
+            disabled={isDownloading}
+            onClick={onDownloadFull}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full btn-honey text-xs font-bold disabled:opacity-60"
+          >
+            {isDownloading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+            <span>{isDownloading ? `${downloadPct}%` : 'Download Offline Pack (7.9 MB)'}</span>
+          </button>
+        )}
       </div>
     );
   }
@@ -393,6 +424,7 @@ export function BibleArcDiagram({
   const selTo = selectedEdge ? chapterToBookMap[selectedEdge.to] : null;
   const otBooks = BIBLE_BOOKS.filter((b) => b.id <= 39);
   const ntBooks = BIBLE_BOOKS.filter((b) => b.id >= 40);
+  const shownCh = selectedBookId === bookId ? chapter : 1;
 
   return (
     <div className="space-y-3">
@@ -405,10 +437,10 @@ export function BibleArcDiagram({
               const id = Number(e.target.value);
               setSelectedBookId(id);
               setTargetBookFilter(null);
-              setFocusMode('book');
+              if (focusMode === 'all') setFocusMode('book');
               setSelectedEdge(null);
             }}
-            aria-label="Select book for arc view"
+            aria-label="Select book for connection map"
             className="appearance-none pl-3.5 pr-8 py-1.5 rounded-full bg-card border border-border/70 text-xs font-extrabold tracking-tight text-foreground outline-none focus:ring-2 focus:ring-secondary/40 cursor-pointer"
           >
             <optgroup label="Old Testament">
@@ -433,7 +465,7 @@ export function BibleArcDiagram({
           {(
             [
               { id: 'book', label: 'Book' },
-              { id: 'chapter', label: `Ch ${chapter}` },
+              { id: 'chapter', label: `Ch ${shownCh}` },
               { id: 'all', label: 'All Canon' },
             ] as const
           ).map((m) => (
@@ -458,6 +490,26 @@ export function BibleArcDiagram({
         </div>
       </div>
 
+      {/* Gentle prompt if user picks All Canon before downloading full 7.9 MB dataset */}
+      {focusMode === 'all' && dataset?.isBookOnlyOnline && (
+        <div className="rounded-2xl bg-card border border-border/60 px-3.5 py-2.5 flex items-center justify-between gap-2">
+          <p className="text-[11px] text-muted-foreground">
+            Currently showing <strong className="text-foreground">{activeBook.name}</strong> links. Download full index for all 66 books at once.
+          </p>
+          {onDownloadFull && (
+            <button
+              type="button"
+              disabled={isDownloading}
+              onClick={onDownloadFull}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full btn-honey text-[10px] font-bold shrink-0"
+            >
+              <Download className="w-3 h-3" />
+              <span>{isDownloading ? `${downloadPct}%` : 'Get All'}</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Smooth Vector SVG Arc Chart */}
       <section className="relative rounded-2xl overflow-hidden border border-border/60 bg-[#161513]">
         {renderSvg(false)}
@@ -465,7 +517,7 @@ export function BibleArcDiagram({
           type="button"
           onClick={() => setFullscreen(true)}
           className="absolute top-2.5 right-2.5 w-7 h-7 rounded-full bg-black/60 hover:bg-black/85 border border-white/20 text-white flex items-center justify-center backdrop-blur"
-          aria-label="Open arc chart fullscreen"
+          aria-label="Open connection map fullscreen"
         >
           <Maximize2 className="w-3.5 h-3.5" />
         </button>
@@ -578,13 +630,13 @@ export function BibleArcDiagram({
                   <button
                     type="button"
                     onClick={() => void toggleLinkExpand(conn)}
-                    className="flex-1 min-w-0 flex items-center gap-1.5 text-left group"
+                    className="flex-1 min-w-0 flex items-center flex-wrap gap-x-1.5 gap-y-0.5 text-left group"
                   >
-                    <span className="text-xs font-extrabold truncate group-hover:text-secondary transition-colors">
+                    <span className="text-xs font-extrabold group-hover:text-secondary transition-colors">
                       {conn.fromDisplay}
                     </span>
                     <ArrowRight className="w-3 h-3 text-muted-foreground shrink-0" />
-                    <span className="text-xs font-bold text-foreground/85 truncate group-hover:text-secondary transition-colors">
+                    <span className="text-xs font-bold text-foreground/85 group-hover:text-secondary transition-colors">
                       {conn.toDisplay}
                     </span>
                     {isOpen ? (
@@ -594,22 +646,33 @@ export function BibleArcDiagram({
                     )}
                   </button>
 
-                  {onOpenVerse && conn.toBookId && conn.toChapter && conn.toVerse && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onOpenVerse({
-                          bookId: conn.toBookId!,
-                          chapter: conn.toChapter!,
-                          verse: conn.toVerse!,
-                        })
-                      }
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-low text-[10px] font-bold hover:bg-surface-mid shrink-0"
-                    >
-                      <BookOpen className="w-3 h-3" />
-                      <span>Read</span>
-                    </button>
-                  )}
+                  <div className="flex items-center gap-1 shrink-0">
+                    {onInsertConnection && (
+                      <button
+                        type="button"
+                        onClick={() => onInsertConnection(conn, pq)}
+                        className="px-2 py-1 rounded-full bg-surface-low hover:bg-primary/25 text-[10px] font-bold transition-colors"
+                      >
+                        + Note
+                      </button>
+                    )}
+                    {onOpenVerse && conn.toBookId && conn.toChapter && conn.toVerse && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenVerse({
+                            bookId: conn.toBookId!,
+                            chapter: conn.toChapter!,
+                            verse: conn.toVerse!,
+                          })
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-low text-[10px] font-bold hover:bg-surface-mid shrink-0"
+                      >
+                        <BookOpen className="w-3 h-3" />
+                        <span>Read</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 {isOpen && (
@@ -648,7 +711,7 @@ export function BibleArcDiagram({
         <div className="fixed inset-0 z-50 bg-[#161513] flex flex-col">
           <div className="px-4 h-12 flex items-center justify-between text-white border-b border-white/15 shrink-0">
             <span className="text-xs font-bold truncate">
-              Interactive Arc Chart · {focusMode === 'all' ? 'All Canon' : activeBook.name}
+              Connection Map · {focusMode === 'all' ? 'All Canon' : activeBook.name}
             </span>
             <button
               type="button"

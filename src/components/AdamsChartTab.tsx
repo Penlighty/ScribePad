@@ -284,12 +284,12 @@ export function AdamsChartTab() {
       <section className="rounded-2xl bg-card border border-border/60 px-3.5 py-2.5 flex items-center justify-between gap-3">
         <div className="min-w-0">
           <p className="text-xs font-extrabold tracking-tight truncate">
-            Adams’ Synchronological Chart (1878)
+            Bible History Chart (Adams, 1871)
           </p>
           <p className="text-[11px] text-muted-foreground truncate">
             {meta
               ? `HD offline ready · 40 quadrants (2,800px/panel) · ${formatPackSize(meta.sizeBytes)}`
-              : `IIIF 697 MP deep-zoom · Offline 2×2 HD (~${formatPackSize(ADAMS_ESTIMATED_OFFLINE_BYTES)})`}
+              : `Deep-zoom historical panorama · Offline 2×2 HD (~${formatPackSize(ADAMS_ESTIMATED_OFFLINE_BYTES)})`}
           </p>
         </div>
         {downloading ? (

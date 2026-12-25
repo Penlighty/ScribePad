@@ -23,6 +23,7 @@ export interface DictionaryInfo {
   downloadUrl: string;
   expectedBytes: number;
   supportsLiveLookup: boolean;
+  isLexicon: boolean;
 }
 
 export interface DictionaryEntry {
@@ -47,40 +48,44 @@ export interface StrongsWordToken {
 export const DICTIONARIES: DictionaryInfo[] = [
   {
     id: 'BDBT',
-    shortLabel: 'BDBT',
-    name: "BDB / Thayer's Lexicon",
-    description: "Brown-Driver-Briggs Hebrew & Thayer's Greek definitions",
+    shortLabel: 'Hebrew & Greek',
+    name: 'Hebrew & Greek Lexicon',
+    description: "Brown-Driver-Briggs Hebrew & Thayer's Greek word meanings",
     downloadUrl: 'https://bolls.life/static/dictionaries/BDBT.json',
     expectedBytes: 10493427,
     supportsLiveLookup: true,
+    isLexicon: true,
   },
   {
     id: 'SECE',
     shortLabel: "Strong's",
-    name: "Strong's Exhaustive Concordance",
-    description: 'Enhanced Strong’s numbers, transliteration & glosses',
+    name: "Strong's Word Index",
+    description: 'Strong’s numbers, pronunciation & root meanings',
     downloadUrl: 'https://bolls.life/static/dictionaries/SECE.json',
     expectedBytes: 15093617,
     supportsLiveLookup: true,
+    isLexicon: true,
   },
   {
     id: 'SCGES',
-    shortLabel: 'Gesenius',
-    name: "Gesenius' Hebrew Lexicon",
-    description: 'Deep Old Testament Hebrew & Aramaic word studies',
+    shortLabel: 'OT Hebrew',
+    name: 'Gesenius Hebrew Lexicon',
+    description: 'In-depth Old Testament Hebrew & Aramaic word studies',
     downloadUrl: 'https://bolls.life/static/dictionaries/SCGES.json',
     expectedBytes: 26966596,
     supportsLiveLookup: true,
+    isLexicon: true,
   },
   {
     id: 'EASTON',
-    shortLabel: "Easton's",
+    shortLabel: 'Bible Dictionary',
     name: "Easton's Bible Dictionary (1897)",
     description: 'People, places, customs, feasts & theological topics',
     downloadUrl:
       'https://raw.githubusercontent.com/robertrouse/theographic-bible-metadata/master/json/easton.json',
     expectedBytes: 6223301,
     supportsLiveLookup: false,
+    isLexicon: false,
   },
 ];
 

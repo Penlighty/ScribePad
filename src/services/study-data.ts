@@ -1,19 +1,21 @@
 /**
- * Free Bible Maps, Timeline & Cross-References Service for ScribePad
+ * Bible Study Data Service for ScribePad
  *
- * Zero APK bloat: ships with a tiny curated starter set of iconic places,
- * major chronological events, and Paul's journey routes so Maps & Timeline
- * work immediately offline. Full datasets can be downloaded on demand into
- * IndexedDB (and mirrored to Documents/ScribePad/study/ on Android):
+ * Zero APK bloat: ships with curated starter sets (Places, People, Timeline, Book Intros)
+ * AND online-first per-book Related Verses (~10-95 KB per book, cached automatically).
+ * Full offline datasets download on demand into IndexedDB & Documents/ScribePad/study/:
  *
+ * - crossrefs: OpenBible.info TSK Cross-References (CC-BY, ~7.9 MB, 340k links)
  * - places:    Theographic Bible Metadata places.json (1,296 places, ~2.6 MB)
  * - timeline:  Theographic Bible Metadata events.json (501 events, ~1.9 MB)
- * - crossrefs: OpenBible.info TSK Cross-References (CC-BY, ~7.9 MB)
+ * - people:    Theographic Bible Metadata people.json (3,068 people, ~4.8 MB)
+ * - chapters:  Theographic Chapter Context Index (~1.8 MB) — links exact Places, People & Events per chapter
  */
 
 import { BIBLE_BOOKS } from '@/services/bible';
+import { getBookIntro } from '@/data/book-intros';
 
-export type StudyPackId = 'places' | 'timeline' | 'crossrefs';
+export type StudyPackId = 'places' | 'timeline' | 'crossrefs' | 'people' | 'chapters';
 
 export interface StudyPackInfo {
   id: StudyPackId;
@@ -41,6 +43,18 @@ export interface BiblicalPlace {
   comment: string;
   summary: string;
   verseCount: number;
+  verseIds?: string[];
+}
+
+export interface BiblicalPerson {
+  id: string;
+  name: string;
+  gender?: string;
+  birthYear?: string;
+  deathYear?: string;
+  summary: string;
+  verseCount: number;
+  verseIds?: string[];
 }
 
 export type BiblicalEraId =
@@ -73,6 +87,7 @@ export interface BiblicalEvent {
   bookId?: number;
   chapter?: number;
   verse?: number;
+  verseIds?: string[];
 }
 
 export interface CrossRefItem {
@@ -85,36 +100,68 @@ export interface CrossRefItem {
   endVerse?: number;
 }
 
+export interface RecentStudyItem {
+  id: string;
+  kind: 'passage' | 'word' | 'topic' | 'place' | 'person';
+  label: string;
+  sublabel?: string;
+  bookId?: number;
+  chapter?: number;
+  verse?: number;
+  query?: string;
+  ts: number;
+}
+
 export const STUDY_PACKS: StudyPackInfo[] = [
+  {
+    id: 'crossrefs',
+    shortLabel: 'Related Verses',
+    name: 'Related Verses Index (Full 340k)',
+    description: 'Complete offline verse-to-verse connections & whole-Bible arc map',
+    downloadUrl:
+      'https://raw.githubusercontent.com/scrollmapper/bible_databases/master/sources/extras/cross_references.txt',
+    expectedBytes: 8293834,
+    filename: 'cross_references.txt',
+  },
   {
     id: 'places',
     shortLabel: 'Places',
-    name: 'Biblical Atlas Places (1,296)',
-    description: 'Cities, rivers, mountains & regions with Easton notes',
+    name: 'Bible Atlas Places (1,296)',
+    description: 'Cities, rivers, mountains & regions with map coordinates and notes',
     downloadUrl:
       'https://raw.githubusercontent.com/robertrouse/theographic-bible-metadata/master/json/places.json',
     expectedBytes: 2750970,
     filename: 'places.json',
   },
   {
+    id: 'people',
+    shortLabel: 'People',
+    name: 'Bible People Directory (3,068)',
+    description: 'Biographies, dates & verse occurrences for biblical figures',
+    downloadUrl:
+      'https://raw.githubusercontent.com/robertrouse/theographic-bible-metadata/master/json/people.json',
+    expectedBytes: 5064521,
+    filename: 'people.json',
+  },
+  {
     id: 'timeline',
     shortLabel: 'Timeline',
-    name: 'Biblical Chronology Events (501)',
-    description: 'Dated events from Creation to the Early Church',
+    name: 'Bible Timeline Events (501)',
+    description: 'Dated milestones from Creation to the Early Church',
     downloadUrl:
       'https://raw.githubusercontent.com/robertrouse/theographic-bible-metadata/master/json/events.json',
     expectedBytes: 1960098,
     filename: 'events.json',
   },
   {
-    id: 'crossrefs',
-    shortLabel: 'Cross-Refs',
-    name: 'TSK Cross-References (OpenBible)',
-    description: '340,000+ community-ranked Scripture cross-references',
+    id: 'chapters',
+    shortLabel: 'Chapter Links',
+    name: 'Chapter Context Index (1,189 chapters)',
+    description: 'Auto-links Places, People & Events for every chapter you study',
     downloadUrl:
-      'https://raw.githubusercontent.com/scrollmapper/bible_databases/master/sources/extras/cross_references.txt',
-    expectedBytes: 8293834,
-    filename: 'cross_references.txt',
+      'https://raw.githubusercontent.com/robertrouse/theographic-bible-metadata/master/json/chapters.json',
+    expectedBytes: 1889242,
+    filename: 'chapters.json',
   },
 ];
 
@@ -196,12 +243,14 @@ export const BIBLICAL_ERAS: BiblicalEra[] = [
 // Curated starter places (renders immediately offline before full pack download)
 export const STARTER_PLACES: BiblicalPlace[] = [
   { id: 'jerusalem', name: 'Jerusalem', type: 'City', lat: 31.778, lon: 35.235, comment: 'Capital of Judah & Israel; site of the Temple and crucifixion.', summary: 'The central holy city of Scripture, built on Mount Zion and Mount Moriah.', verseCount: 811 },
+  { id: 'judea', name: 'Judea', type: 'Region', lat: 31.6, lon: 35.1, comment: 'Southern hill region around Jerusalem and Bethlehem.', summary: 'Historical heartland of the tribe of Judah and setting of much of Jesus’ ministry.', verseCount: 62 },
   { id: 'bethlehem', name: 'Bethlehem', type: 'City', lat: 31.705, lon: 35.202, comment: 'City of David; birthplace of Jesus.', summary: 'A Judean hill town south of Jerusalem, foretold in Micah 5:2.', verseCount: 51 },
   { id: 'nazareth', name: 'Nazareth', type: 'City', lat: 32.699, lon: 35.303, comment: 'Childhood home of Jesus in Galilee.', summary: 'A small hillside village in Lower Galilee where Jesus grew up.', verseCount: 29 },
   { id: 'capernaum', name: 'Capernaum', type: 'City', lat: 32.881, lon: 35.575, comment: 'Hub of Jesus’ Galilean ministry.', summary: 'Fishing town on the northern shore of the Sea of Galilee.', verseCount: 16 },
   { id: 'galilee', name: 'Sea of Galilee', type: 'Water', lat: 32.823, lon: 35.583, comment: 'Also called Lake Gennesaret or Tiberias.', summary: 'Freshwater lake fed by the Jordan River where many miracles took place.', verseCount: 70 },
   { id: 'dead_sea', name: 'Dead Sea', type: 'Water', lat: 31.559, lon: 35.473, comment: 'The Salt Sea of the Old Testament.', summary: 'Lowest body of water on Earth, bordering Judah and Moab.', verseCount: 16 },
   { id: 'jordan', name: 'Jordan River', type: 'Water', lat: 32.25, lon: 35.55, comment: 'Flows from Hermon to the Dead Sea.', summary: 'Site of Israel’s crossing into Canaan and Jesus’ baptism.', verseCount: 185 },
+  { id: 'aenon', name: 'Aenon', type: 'City', lat: 32.39, lon: 35.5, comment: 'Springs near Salim where John baptized (John 3:23).', summary: 'Located in the Jordan Valley north of Judea where springs provided abundant water.', verseCount: 1 },
   { id: 'jericho', name: 'Jericho', type: 'City', lat: 31.871, lon: 35.444, comment: 'Ancient oasis city near the Jordan.', summary: 'First city taken by Joshua; healed blind Bartimaeus here.', verseCount: 64 },
   { id: 'hebron', name: 'Hebron', type: 'City', lat: 31.529, lon: 35.103, comment: 'Burial place of the Patriarchs.', summary: 'First capital of King David in the hill country of Judah.', verseCount: 73 },
   { id: 'beersheba', name: 'Beersheba', type: 'City', lat: 31.245, lon: 34.841, comment: 'Southern boundary of Israel.', summary: 'Well of the oath dug by Abraham and confirmed by Isaac.', verseCount: 34 },
@@ -213,7 +262,7 @@ export const STARTER_PLACES: BiblicalPlace[] = [
   { id: 'sidon', name: 'Sidon', type: 'City', lat: 33.561, lon: 35.375, comment: 'Ancient Phoenician coastal city.', summary: 'Northern neighbor of Tyre visited by Jesus and Paul.', verseCount: 38 },
   { id: 'damascus', name: 'Damascus', type: 'City', lat: 33.513, lon: 36.276, comment: 'Capital of Aram / Syria.', summary: 'On the road to Damascus, Saul of Tarsus encountered the risen Christ.', verseCount: 59 },
   { id: 'sinai', name: 'Mount Sinai', type: 'Mountain', lat: 28.539, lon: 33.975, comment: 'Also called Horeb.', summary: 'Mountain where God gave Moses the Ten Commandments and the Law.', verseCount: 37 },
-  { id: 'memphis', name: 'Memphis / Nile Delta', type: 'City', lat: 29.845, lon: 31.251, comment: 'Ancient capital of Lower Egypt.', summary: 'Region of Israel’s sojourn and the Exodus under Moses.', verseCount: 14 },
+  { id: 'memphis', name: 'Egypt', type: 'Region', lat: 29.845, lon: 31.251, comment: 'Land of the Nile Delta and Pharaohs.', summary: 'Region of Israel’s sojourn under Joseph and deliverance in the Exodus under Moses.', verseCount: 611 },
   { id: 'alexandria', name: 'Alexandria', type: 'City', lat: 31.2, lon: 29.918, comment: 'Major Egyptian port city.', summary: 'Home of the Septuagint translation and Apollos (Acts 18:24).', verseCount: 4 },
   { id: 'petra', name: 'Edom / Mount Seir', type: 'Region', lat: 30.328, lon: 35.444, comment: 'Highland region south of the Dead Sea.', summary: 'Homeland of Esau’s descendants along the King’s Highway.', verseCount: 95 },
   { id: 'ur', name: 'Ur of the Chaldeans', type: 'City', lat: 30.962, lon: 46.103, comment: 'Southern Mesopotamia.', summary: 'Ancient Sumerian city from which Abraham departed for Canaan.', verseCount: 4 },
@@ -234,6 +283,43 @@ export const STARTER_PLACES: BiblicalPlace[] = [
   { id: 'rome', name: 'Rome', type: 'City', lat: 41.902, lon: 12.496, comment: 'Capital of the Roman Empire.', summary: 'Destination of Paul’s final recorded ministry and the Book of Romans.', verseCount: 9 },
   { id: 'crete', name: 'Crete', type: 'Island', lat: 35.24, lon: 24.809, comment: 'Large Mediterranean island.', summary: 'Where Titus was left to appoint elders in every town.', verseCount: 5 },
   { id: 'cyprus', name: 'Cyprus (Salamis/Paphos)', type: 'Island', lat: 35.126, lon: 33.429, comment: 'Home island of Barnabas.', summary: 'First stop on Paul and Barnabas’s first missionary journey.', verseCount: 9 },
+  { id: 'canaan', name: 'Canaan', type: 'Region', lat: 32.0, lon: 35.1, comment: 'The Promised Land between Jordan and the sea.', summary: 'Land promised to Abraham and inherited by Israel’s twelve tribes.', verseCount: 96 },
+  { id: 'israel', name: 'Israel', type: 'Region', lat: 32.3, lon: 35.2, comment: 'Covenant people and northern/united kingdom.', summary: 'Name given to Jacob at Peniel and to the twelve-tribe nation.', verseCount: 2565 },
+  { id: 'judah', name: 'Judah', type: 'Region', lat: 31.5, lon: 35.15, comment: 'Royal tribe and Southern Kingdom.', summary: 'Tribe of King David and Jesus the Messiah.', verseCount: 816 },
+];
+
+export const STARTER_PEOPLE: BiblicalPerson[] = [
+  { id: 'jesus', name: 'Jesus', gender: 'Male', birthYear: '4 BC', deathYear: '30 AD', summary: 'Son of God, promised Messiah, crucified and risen Savior of the world.', verseCount: 983 },
+  { id: 'moses', name: 'Moses', gender: 'Male', birthYear: '1526 BC', deathYear: '1406 BC', summary: 'Prophet and deliverer who led Israel out of Egypt and received the Law at Mount Sinai.', verseCount: 847 },
+  { id: 'david', name: 'David', gender: 'Male', birthYear: '1040 BC', deathYear: '970 BC', summary: 'Shepherd, psalmist, and Israel’s greatest king with whom God made an everlasting covenant.', verseCount: 1085 },
+  { id: 'abraham', name: 'Abraham', gender: 'Male', birthYear: '1996 BC', deathYear: '1821 BC', summary: 'Patriarch of faith called from Ur; promised descendants as numerous as the stars.', verseCount: 250 },
+  { id: 'paul', name: 'Paul', gender: 'Male', birthYear: '5 AD', deathYear: '67 AD', summary: 'Apostle to the Gentiles (formerly Saul of Tarsus) who planted churches across the Roman world.', verseCount: 229 },
+  { id: 'peter', name: 'Peter', gender: 'Male', summary: 'Galilean fisherman called by Jesus; bold spokesman of the apostles at Pentecost.', verseCount: 162 },
+  { id: 'john_baptist', name: 'John the Baptist', gender: 'Male', summary: 'Wilderness prophet who prepared the way for Christ and baptized Him in the Jordan (John 1–3).', verseCount: 89 },
+  { id: 'nicodemus', name: 'Nicodemus', gender: 'Male', summary: 'Pharisee and Jewish council member who visited Jesus by night to learn of new birth (John 3).', verseCount: 5 },
+  { id: 'aaron', name: 'Aaron', gender: 'Male', birthYear: '1573 BC', deathYear: '1451 BC', summary: 'Elder brother of Moses and first High Priest of Israel.', verseCount: 350 },
+  { id: 'joshua', name: 'Joshua', gender: 'Male', summary: 'Moses’ successor who faithfully led Israel across the Jordan into Canaan.', verseCount: 218 },
+  { id: 'samuel', name: 'Samuel', gender: 'Male', summary: 'Last judge and prophet who anointed both Saul and David as kings.', verseCount: 140 },
+  { id: 'saul', name: 'Saul', gender: 'Male', summary: 'Israel’s first king from the tribe of Benjamin.', verseCount: 398 },
+  { id: 'solomon', name: 'Solomon', gender: 'Male', summary: 'David’s son, builder of the first Temple in Jerusalem, renowned for wisdom and proverbs.', verseCount: 300 },
+  { id: 'elijah', name: 'Elijah', gender: 'Male', summary: 'Tishbite prophet who confronted Baal on Mount Carmel and departed in a whirlwind.', verseCount: 100 },
+  { id: 'elisha', name: 'Elisha', gender: 'Male', summary: 'Successor of Elijah whose prophetic ministry was marked by compassion and miracles.', verseCount: 58 },
+  { id: 'isaiah', name: 'Isaiah', gender: 'Male', summary: '8th-century BC prophet in Jerusalem who foretold the virgin birth and Suffering Servant.', verseCount: 54 },
+  { id: 'jeremiah', name: 'Jeremiah', gender: 'Male', summary: 'The weeping prophet who warned Judah of exile and foretold the New Covenant.', verseCount: 147 },
+  { id: 'daniel', name: 'Daniel', gender: 'Male', summary: 'Exiled Hebrew statesman in Babylon who interpreted dreams and remained faithful in the lions’ den.', verseCount: 83 },
+  { id: 'jonah', name: 'Jonah', gender: 'Male', summary: 'Prophet sent to preach repentance to Nineveh.', verseCount: 20 },
+  { id: 'mary_jesus', name: 'Mary', gender: 'Female', summary: 'Mother of Jesus, praised for trusting God’s word: "Let it be to me according to your word."', verseCount: 54 },
+  { id: 'joseph_ot', name: 'Joseph', gender: 'Male', summary: 'Son of Jacob sold into Egypt who rose to save nations from famine through God’s providence.', verseCount: 245 },
+  { id: 'jacob', name: 'Jacob', gender: 'Male', summary: 'Son of Isaac, renamed Israel; father of the twelve tribes.', verseCount: 377 },
+  { id: 'sarah', name: 'Sarah', gender: 'Female', summary: 'Wife of Abraham and mother of Isaac, honored for faith in God’s promise.', verseCount: 59 },
+  { id: 'ruth', name: 'Ruth', gender: 'Female', summary: 'Moabite widow whose loyalty to Naomi placed her in King David’s and Jesus’ lineage.', verseCount: 12 },
+  { id: 'esther', name: 'Esther', gender: 'Female', summary: 'Jewish queen of Persia who risked her life to save her people.', verseCount: 56 },
+  { id: 'nehemiah', name: 'Nehemiah', gender: 'Male', summary: 'Cupbearer to Artaxerxes who led the rebuilding of Jerusalem’s walls.', verseCount: 9 },
+  { id: 'john_apostle', name: 'John', gender: 'Male', summary: 'Beloved disciple, brother of James; author of the Gospel of John, 1–3 John, and Revelation.', verseCount: 135 },
+  { id: 'luke', name: 'Luke', gender: 'Male', summary: 'Beloved physician and companion of Paul; author of the Gospel of Luke and Acts.', verseCount: 3 },
+  { id: 'barnabas', name: 'Barnabas', gender: 'Male', summary: '"Son of Encouragement," Cypriot Levite who vouched for Paul and joined his first mission.', verseCount: 29 },
+  { id: 'timothy', name: 'Timothy', gender: 'Male', summary: 'Young pastor from Lystra mentored by Paul as his "true child in the faith."', verseCount: 24 },
+  { id: 'stephen', name: 'Stephen', gender: 'Male', summary: 'Full of faith and the Holy Spirit; the first Christian martyr (Acts 6–7).', verseCount: 7 },
 ];
 
 export interface MapRoute {
@@ -331,7 +417,8 @@ export const STARTER_EVENTS: BiblicalEvent[] = [
   { id: 'e19', title: 'Second Temple completed', year: -516, yearLabel: '516 BC', duration: '', era: 'return', bookId: 15, chapter: 6, verse: 15 },
   { id: 'e20', title: 'Nehemiah rebuilds Jerusalem wall', year: -445, yearLabel: '445 BC', duration: '52D', era: 'return', bookId: 16, chapter: 6, verse: 15 },
   { id: 'e21', title: 'Birth of Jesus in Bethlehem', year: -4, yearLabel: '4 BC', duration: '', era: 'gospels', bookId: 42, chapter: 2, verse: 7 },
-  { id: 'e22', title: 'Baptism & Temptation of Jesus', year: 27, yearLabel: '27 AD', duration: '', era: 'gospels', bookId: 40, chapter: 3, verse: 16 },
+  { id: 'e22', title: 'Baptism & Ministry of Jesus Begins', year: 27, yearLabel: '27 AD', duration: '', era: 'gospels', bookId: 40, chapter: 3, verse: 16 },
+  { id: 'e22b', title: 'Jesus Teaches Nicodemus by Night', year: 27, yearLabel: '27 AD', duration: '', era: 'gospels', bookId: 43, chapter: 3, verse: 1 },
   { id: 'e23', title: 'Crucifixion & Resurrection', year: 30, yearLabel: '30 AD', duration: '3D', era: 'gospels', bookId: 43, chapter: 19, verse: 30 },
   { id: 'e24', title: 'Day of Pentecost', year: 30, yearLabel: '30 AD', duration: '', era: 'church', bookId: 44, chapter: 2, verse: 4 },
   { id: 'e25', title: 'Conversion of Saul (Paul)', year: 34, yearLabel: '34 AD', duration: '', era: 'church', bookId: 44, chapter: 9, verse: 4 },
@@ -362,6 +449,25 @@ const BOOK_NAME_BY_ID: Record<number, string> = Object.fromEntries(
   BIBLE_BOOKS.map((b) => [b.id, b.name])
 );
 
+// Canonical 66 per-book IDs for lightweight online TSK cross-references
+const ONLINE_XREF_BOOK_IDS: string[] = [
+  'gn', 'ex', 'lv', 'nm', 'dt', 'js', 'jz', 'rt', '1sm', '2sm', '1rs', '2rs',
+  '1cr', '2cr', 'ed', 'ne', 'et', 'juf3', 'sl', 'pv', 'ec', 'ct', 'is', 'jr',
+  'lm', 'ez', 'dn', 'os', 'jl', 'am', 'ob', 'jn', 'mq', 'na', 'hc', 'sf',
+  'ag', 'zc', 'ml', 'mt', 'mc', 'lc', 'jo', 'atos', 'rm', '1co', '2co', 'gl',
+  'ef', 'fp', 'cl', '1ts', '2ts', '1tm', '2tm', 'tt', 'fm', 'hb', 'tg', '1pe',
+  '2pe', '1jo', '2jo', '3jo', 'jd', 'ap',
+];
+
+const ONLINE_CODE_TO_BOOK_ID: Record<string, number> = (() => {
+  const map: Record<string, number> = {};
+  ONLINE_XREF_BOOK_IDS.forEach((slug, i) => {
+    map[slug] = i + 1;
+  });
+  map['jó'] = 18;
+  return map;
+})();
+
 export function toOsisKey(bookId: number, chapter: number, verse: number): string {
   const osis = BOOK_ID_TO_OSIS[bookId] || 'John';
   return `${osis}.${chapter}.${verse}`;
@@ -374,7 +480,6 @@ export function formatOsisRef(osisRef: string): {
   verse?: number;
   endVerse?: number;
 } {
-  // Examples: "Prov.8.22-Prov.8.30", "John.3.16"
   const [startPart, endPart] = osisRef.split('-');
   const m1 = startPart.match(/^([1-3]?[A-Za-z]+)\.(\d+)\.(\d+)$/);
   if (!m1) return { displayRef: osisRef.replace(/\./g, ' ') };
@@ -412,6 +517,30 @@ export function formatOsisRef(osisRef: string): {
   };
 }
 
+function formatOnlineTskRef(raw: string): {
+  toRef: string;
+  displayRef: string;
+  bookId?: number;
+  chapter?: number;
+  verse?: number;
+  endVerse?: number;
+} {
+  const parts = raw.split('.');
+  if (parts.length < 3) return { toRef: raw, displayRef: raw };
+  const slug = parts[0].toLowerCase();
+  const bookId = ONLINE_CODE_TO_BOOK_ID[slug];
+  const chapter = Number(parts[1]);
+  const [vStr, endStr] = parts[2].split('-');
+  const verse = Number(vStr);
+  const endVerse = endStr ? Number(endStr) : undefined;
+  const bookName = bookId ? BOOK_NAME_BY_ID[bookId] : parts[0];
+  const displayRef =
+    endVerse && endVerse > verse
+      ? `${bookName} ${chapter}:${verse}–${endVerse}`
+      : `${bookName} ${chapter}:${verse}`;
+  return { toRef: raw, displayRef, bookId, chapter, verse, endVerse };
+}
+
 function classifyEra(year: number): BiblicalEraId {
   if (year < -1450) return 'creation';
   if (year < -1374) return 'exodus';
@@ -446,6 +575,8 @@ function stripMarkdownLinks(text: string): string {
 const DB_NAME = 'scribepad_study_v1';
 const STORE_NAME = 'packs';
 const META_KEY = 'scribepad_study_meta_v1';
+const RECENT_KEY = 'scribepad_study_recent_v1';
+const PROMPT_DISMISSED_KEY = 'scribepad_study_prompt_dismissed_v1';
 const DEVICE_DIR = 'ScribePad/study';
 
 function getCapFS(): any | null {
@@ -535,13 +666,59 @@ function saveMeta(meta: Partial<Record<StudyPackId, DownloadedStudyMeta>>) {
 
 export function formatPackSize(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 MB';
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-// Memory caches so switching tabs is instantaneous
+export function isStudyPromptDismissed(): boolean {
+  try {
+    return localStorage.getItem(PROMPT_DISMISSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function dismissStudyPrompt(): void {
+  try {
+    localStorage.setItem(PROMPT_DISMISSED_KEY, '1');
+  } catch {
+    // ignore
+  }
+}
+
+export function getRecentStudyItems(): RecentStudyItem[] {
+  try {
+    const raw = localStorage.getItem(RECENT_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.slice(0, 8) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function recordRecentStudyItem(item: Omit<RecentStudyItem, 'ts'>): RecentStudyItem[] {
+  const prev = getRecentStudyItems().filter((r) => r.id !== item.id);
+  const next: RecentStudyItem[] = [{ ...item, ts: Date.now() }, ...prev].slice(0, 8);
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+  } catch {
+    // ignore
+  }
+  return next;
+}
+
+interface ChapterIndexEntry {
+  verses: string[];
+  writer?: string;
+}
+
+// Memory caches so switching views is instantaneous
 let placesCache: BiblicalPlace[] | null = null;
+let peopleCache: BiblicalPerson[] | null = null;
 let timelineCache: BiblicalEvent[] | null = null;
 let crossRefCache: Record<string, string[]> | null = null;
+let chaptersCache: Record<string, ChapterIndexEntry> | null = null;
+const onlineBookXrefCache = new Map<number, Record<string, string[]>>();
 
 export async function downloadStudyPack(
   id: StudyPackId,
@@ -600,12 +777,39 @@ export async function downloadStudyPack(
         comment: f.comment || '',
         summary: stripMarkdownLinks(rawDict).slice(0, 420),
         verseCount: Number(f.verseCount) || 0,
+        verseIds: Array.isArray(f.verses) ? f.verses : undefined,
       });
     }
     places.sort((a, b) => b.verseCount - a.verseCount || a.name.localeCompare(b.name));
     itemCount = places.length;
     payloadToStore = places;
     placesCache = places;
+  } else if (id === 'people') {
+    const raw = JSON.parse(text) as any[];
+    const people: BiblicalPerson[] = [];
+    for (const row of raw) {
+      const f = row?.fields;
+      if (!f || !f.displayTitle) continue;
+      const rawDict = typeof f.dictText === 'string'
+        ? f.dictText
+        : Array.isArray(f.dictText)
+          ? f.dictText[0] || ''
+          : f.dictionaryText || '';
+      people.push({
+        id: row.id || f.personLookup || f.displayTitle,
+        name: String(f.displayTitle || f.name).trim(),
+        gender: typeof f.gender === 'string' ? f.gender : undefined,
+        birthYear: f.birthYear ? formatYear(Number(f.birthYear)) : undefined,
+        deathYear: f.deathYear ? formatYear(Number(f.deathYear)) : undefined,
+        summary: stripMarkdownLinks(String(rawDict)).slice(0, 440),
+        verseCount: Number(f.verseCount) || 0,
+        verseIds: Array.isArray(f.verses) ? f.verses : undefined,
+      });
+    }
+    people.sort((a, b) => b.verseCount - a.verseCount || a.name.localeCompare(b.name));
+    itemCount = people.length;
+    payloadToStore = people;
+    peopleCache = people;
   } else if (id === 'timeline') {
     const raw = JSON.parse(text) as any[];
     const events: BiblicalEvent[] = [];
@@ -623,12 +827,30 @@ export async function downloadStudyPack(
         duration: typeof f.duration === 'string' ? f.duration : '',
         era: classifyEra(year),
         ...vs,
+        verseIds: Array.isArray(f.verses) ? f.verses : undefined,
       });
     }
     events.sort((a, b) => a.year - b.year);
     itemCount = events.length;
     payloadToStore = events;
     timelineCache = events;
+  } else if (id === 'chapters') {
+    const raw = JSON.parse(text) as any[];
+    const index: Record<string, ChapterIndexEntry> = {};
+    for (const row of raw) {
+      const f = row?.fields;
+      if (!f?.osisRef || !Array.isArray(f.verses)) continue;
+      const writerSlug = Array.isArray(f.writerLookup) && f.writerLookup[0]
+        ? String(f.writerLookup[0]).replace(/_\d+$/, '').replace(/_/g, ' ')
+        : undefined;
+      index[String(f.osisRef)] = {
+        verses: f.verses,
+        writer: writerSlug ? writerSlug.replace(/\b\w/g, (c) => c.toUpperCase()) : undefined,
+      };
+      itemCount++;
+    }
+    payloadToStore = index;
+    chaptersCache = index;
   } else {
     // crossrefs TSV: "From\tTo\tVotes"
     const lines = text.split(/\r?\n/);
@@ -642,7 +864,7 @@ export async function downloadStudyPack(
       const from = parts[0];
       const to = parts[1];
       const votes = Number(parts[2]) || 0;
-      if (votes < 0) continue; // skip negative-vote noise
+      if (votes < 0) continue;
       if (!map[from]) map[from] = [];
       map[from].push(`${to}|${votes}`);
       count++;
@@ -650,6 +872,8 @@ export async function downloadStudyPack(
     itemCount = count;
     payloadToStore = map;
     crossRefCache = map;
+    arcDatasetCache = null;
+    bookVerseConnCache.clear();
   }
 
   await idbSet(id, payloadToStore);
@@ -679,15 +903,21 @@ export async function downloadStudyPack(
   const allMeta = getDownloadedStudyMeta();
   allMeta[id] = meta;
   saveMeta(allMeta);
-  if (onProgress) onProgress(100);
+  onProgress?.(100);
   return meta;
 }
 
 export async function removeStudyPack(id: StudyPackId): Promise<void> {
   await idbDelete(id);
   if (id === 'places') placesCache = null;
+  if (id === 'people') peopleCache = null;
   if (id === 'timeline') timelineCache = null;
-  if (id === 'crossrefs') crossRefCache = null;
+  if (id === 'chapters') chaptersCache = null;
+  if (id === 'crossrefs') {
+    crossRefCache = null;
+    arcDatasetCache = null;
+    bookVerseConnCache.clear();
+  }
   const info = STUDY_PACKS.find((p) => p.id === id);
   const fs = getCapFS();
   if (fs && info) {
@@ -712,6 +942,37 @@ export async function loadPlaces(): Promise<{ places: BiblicalPlace[]; isFullPac
   return { places: STARTER_PLACES, isFullPack: false };
 }
 
+export async function loadPeople(): Promise<{ people: BiblicalPerson[]; isFullPack: boolean }> {
+  if (peopleCache) return { people: peopleCache, isFullPack: true };
+  const stored = await idbGet<BiblicalPerson[]>('people');
+  if (stored && stored.length > 0) {
+    peopleCache = stored;
+    return { people: stored, isFullPack: true };
+  }
+  return { people: STARTER_PEOPLE, isFullPack: false };
+}
+
+export async function searchPeople(
+  rawQuery: string
+): Promise<{ people: BiblicalPerson[]; isFullPack: boolean }> {
+  const { people, isFullPack } = await loadPeople();
+  const q = rawQuery.trim().toLowerCase();
+  if (!q) return { people: people.slice(0, 15), isFullPack };
+  const exact: BiblicalPerson[] = [];
+  const prefix: BiblicalPerson[] = [];
+  const contains: BiblicalPerson[] = [];
+  for (const p of people) {
+    const n = p.name.toLowerCase();
+    if (n === q) exact.push(p);
+    else if (n.startsWith(q) && prefix.length < 10) prefix.push(p);
+    else if ((n.includes(q) || p.summary.toLowerCase().includes(q)) && contains.length < 8) {
+      contains.push(p);
+    }
+    if (exact.length >= 4 && prefix.length >= 10) break;
+  }
+  return { people: [...exact, ...prefix, ...contains].slice(0, 12), isFullPack };
+}
+
 export async function loadTimeline(): Promise<{ events: BiblicalEvent[]; isFullPack: boolean }> {
   if (timelineCache) return { events: timelineCache, isFullPack: true };
   const stored = await idbGet<BiblicalEvent[]>('timeline');
@@ -722,44 +983,216 @@ export async function loadTimeline(): Promise<{ events: BiblicalEvent[]; isFullP
   return { events: STARTER_EVENTS, isFullPack: false };
 }
 
+async function loadChapterIndex(): Promise<Record<string, ChapterIndexEntry> | null> {
+  if (chaptersCache) return chaptersCache;
+  const stored = await idbGet<Record<string, ChapterIndexEntry>>('chapters');
+  if (stored) {
+    chaptersCache = stored;
+    return stored;
+  }
+  return null;
+}
+
+/**
+ * Fetches lightweight per-book TSK JSON online (~10-95 KB) and caches it in memory & IndexedDB
+ * so Related Verses work seamlessly right away without a mandatory 7.9 MB download.
+ */
+async function fetchOnlineBookXrefs(bookId: number): Promise<Record<string, string[]> | null> {
+  if (onlineBookXrefCache.has(bookId)) {
+    return onlineBookXrefCache.get(bookId)!;
+  }
+  const cacheKey = `online_xref_book_${bookId}`;
+  const stored = await idbGet<Record<string, string[]>>(cacheKey);
+  if (stored) {
+    onlineBookXrefCache.set(bookId, stored);
+    return stored;
+  }
+  const slug = ONLINE_XREF_BOOK_IDS[bookId - 1];
+  if (!slug) return null;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return null;
+
+  const url = `https://raw.githubusercontent.com/thiagobodruk/open-bible/main/public/xrefs/${slug}.json`;
+  const resp = await fetch(url);
+  if (!resp.ok) return null;
+  const parsed = (await resp.json()) as Record<string, string[]>;
+  if (parsed && typeof parsed === 'object') {
+    onlineBookXrefCache.set(bookId, parsed);
+    void idbSet(cacheKey, parsed).catch(() => {});
+    return parsed;
+  }
+  return null;
+}
+
 export async function lookupCrossReferences(
   bookId: number,
   chapter: number,
   verse: number
-): Promise<{ items: CrossRefItem[]; needsDownload: boolean }> {
+): Promise<{ items: CrossRefItem[]; needsDownload: boolean; fromOnline?: boolean }> {
   if (!crossRefCache) {
     const stored = await idbGet<Record<string, string[]>>('crossrefs');
     if (stored) {
       crossRefCache = stored;
-    } else {
-      return { items: [], needsDownload: true };
     }
   }
-  const key = toOsisKey(bookId, chapter, verse);
-  const raw = crossRefCache[key] || [];
-  const items: CrossRefItem[] = raw
-    .map((entry) => {
-      const [toRef, vStr] = entry.split('|');
-      const votes = Number(vStr) || 0;
-      const parsed = formatOsisRef(toRef);
-      return {
-        toRef,
-        displayRef: parsed.displayRef,
-        votes,
-        bookId: parsed.bookId,
-        chapter: parsed.chapter,
-        verse: parsed.verse,
-        endVerse: parsed.endVerse,
-      };
-    })
-    .sort((a, b) => b.votes - a.votes);
-  return { items, needsDownload: false };
+
+  // 1. Offline complete 340k index (sorted by relevance)
+  if (crossRefCache) {
+    const key = toOsisKey(bookId, chapter, verse);
+    const raw = crossRefCache[key] || [];
+    const items: CrossRefItem[] = raw
+      .map((entry) => {
+        const [toRef, vStr] = entry.split('|');
+        const votes = Number(vStr) || 0;
+        const parsed = formatOsisRef(toRef);
+        return {
+          toRef,
+          displayRef: parsed.displayRef,
+          votes,
+          bookId: parsed.bookId,
+          chapter: parsed.chapter,
+          verse: parsed.verse,
+          endVerse: parsed.endVerse,
+        };
+      })
+      .sort((a, b) => b.votes - a.votes);
+    return { items, needsDownload: false, fromOnline: false };
+  }
+
+  // 2. Online-first per-book TSK JSON (~10-95 KB)
+  try {
+    const bookMap = await fetchOnlineBookXrefs(bookId);
+    if (bookMap) {
+      const list = bookMap[`${chapter}.${verse}`] || [];
+      const items: CrossRefItem[] = list.map((raw, idx) => {
+        const parsed = formatOnlineTskRef(raw);
+        return {
+          toRef: parsed.toRef,
+          displayRef: parsed.displayRef,
+          votes: Math.max(1, list.length - idx),
+          bookId: parsed.bookId,
+          chapter: parsed.chapter,
+          verse: parsed.verse,
+          endVerse: parsed.endVerse,
+        };
+      });
+      return { items, needsDownload: false, fromOnline: true };
+    }
+  } catch {
+    // offline or transient failure
+  }
+
+  return { items: [], needsDownload: true };
+}
+
+export interface ChapterContextSummary {
+  places: BiblicalPlace[];
+  people: BiblicalPerson[];
+  events: BiblicalEvent[];
+  era: BiblicalEra;
+  writer?: string;
+  exactMatched: boolean;
+}
+
+const AMBIGUOUS_PLACE_NAMES = new Set(['Ai', 'On', 'Dan', 'No', 'Ur', 'Sin', 'Eden', 'Uz', 'Ham', 'Shur', 'Ash', 'Gad', 'Asher', 'Judah', 'Israel']);
+const AMBIGUOUS_PERSON_NAMES = new Set(['Dan', 'On', 'Gad', 'Asher', 'Judah', 'Israel', 'Ruth', 'Grace', 'Faith', 'Mark', 'John', 'Luke', 'Paul', 'Peter', 'James', 'Mary']);
+
+/**
+ * Finds Places, People, Events & Era associated with the current passage.
+ * Uses exact Chapter Context Index verse IDs when downloaded, or fast word-boundary scanning
+ * against the loaded chapter verses when online/starter-only.
+ */
+export async function getChapterContext(params: {
+  bookId: number;
+  chapter: number;
+  verse: number;
+  chapterText: string;
+}): Promise<ChapterContextSummary> {
+  const { bookId, chapter, chapterText } = params;
+  const [{ places }, { people }, { events }, chapterIdx] = await Promise.all([
+    loadPlaces(),
+    loadPeople(),
+    loadTimeline(),
+    loadChapterIndex(),
+  ]);
+
+  const intro = getBookIntro(bookId);
+  const osisBook = BOOK_ID_TO_OSIS[bookId] || '';
+  const chEntry = chapterIdx ? chapterIdx[`${osisBook}.${chapter}`] : undefined;
+  const verseSet = chEntry?.verses ? new Set(chEntry.verses) : null;
+
+  let matchedPlaces: BiblicalPlace[] = [];
+  let matchedPeople: BiblicalPerson[] = [];
+  let matchedEvents: BiblicalEvent[] = [];
+
+  if (verseSet) {
+    matchedPlaces = places
+      .filter((p) => p.verseIds?.some((id) => verseSet.has(id)))
+      .slice(0, 14);
+    matchedPeople = people
+      .filter((p) => p.verseIds?.some((id) => verseSet.has(id)))
+      .slice(0, 16);
+    matchedEvents = events.filter(
+      (ev) =>
+        ev.verseIds?.some((id) => verseSet.has(id)) ||
+        (ev.bookId === bookId && ev.chapter === chapter)
+    );
+  }
+
+  // Fallback text scan (used when Chapters index isn't downloaded yet, OR when starter sets lack verseIds)
+  if (!verseSet && chapterText.trim()) {
+    const cleanText = chapterText;
+    const matchName = (name: string, strictSet: Set<string>): boolean => {
+      const base = name.split('(')[0].split('/')[0].trim();
+      if (base.length < 3) return false;
+      const escaped = base.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      // Always match exact word boundary with uppercase start
+      const re = new RegExp(`\\b${escaped}\\b`, strictSet.has(base) ? '' : 'i');
+      if (strictSet.has(base)) {
+        const capRe = new RegExp(`\\b${escaped}\\b`);
+        return capRe.test(cleanText);
+      }
+      return re.test(cleanText);
+    };
+
+    if (matchedPlaces.length === 0) {
+      matchedPlaces = places
+        .filter((p) => matchName(p.name, AMBIGUOUS_PLACE_NAMES))
+        .slice(0, 10);
+    }
+    if (matchedPeople.length === 0) {
+      matchedPeople = people
+        .filter((p) => matchName(p.name, AMBIGUOUS_PERSON_NAMES))
+        .slice(0, 12);
+    }
+  }
+
+  // Add Gospel/Epistle book-author context gracefully when writer is implied or text has zero hits
+  if (matchedEvents.length === 0) {
+    matchedEvents = events.filter((ev) => ev.bookId === bookId && ev.chapter === chapter);
+  }
+  if (matchedEvents.length === 0) {
+    matchedEvents = events
+      .filter((ev) => ev.bookId === bookId || ev.era === intro.era)
+      .slice(0, 4);
+  }
+
+  const primaryEra =
+    BIBLICAL_ERAS.find((e) => e.id === (matchedEvents[0]?.era || intro.era)) || BIBLICAL_ERAS[0];
+
+  return {
+    places: matchedPlaces,
+    people: matchedPeople,
+    events: matchedEvents.slice(0, 6),
+    era: primaryEra,
+    writer: chEntry?.writer || intro.author,
+    exactMatched: Boolean(verseSet),
+  };
 }
 
 export interface ChapterArcEdge {
   from: number; // 0..1188 chapter index
   to: number; // 0..1188 chapter index
-  count: number; // verse cross-refs between these two chapters
+  count: number;
   maxVotes: number;
 }
 
@@ -778,6 +1211,7 @@ export interface ChapterArcDataset {
   edges: ChapterArcEdge[];
   totalVerseRefs: number;
   needsDownload: boolean;
+  isBookOnlyOnline?: boolean;
 }
 
 let arcDatasetCache: {
@@ -812,10 +1246,11 @@ function buildBookRanges() {
 }
 
 /**
- * Aggregates the downloaded OpenBible.info TSK cross-references (~340k links)
- * into chapter-to-chapter arc edges for the interactive BibleViz-style Rainbow Arc Diagram.
+ * Aggregates cross-references into chapter-to-chapter arc edges for the interactive
+ * Connection Map. Uses the offline 340k index when installed, or falls back seamlessly
+ * to the lightweight online book TSK file for `focusBookId`!
  */
-export async function buildChapterArcData(): Promise<ChapterArcDataset> {
+export async function buildChapterArcData(focusBookId?: number): Promise<ChapterArcDataset> {
   if (arcDatasetCache) {
     return { ...arcDatasetCache, needsDownload: false };
   }
@@ -823,20 +1258,70 @@ export async function buildChapterArcData(): Promise<ChapterArcDataset> {
     const stored = await idbGet<Record<string, string[]>>('crossrefs');
     if (stored) {
       crossRefCache = stored;
-    } else {
-      const { totalChapters, bookRanges, chapterIndexByKey } = buildBookRanges();
-      return {
-        totalChapters,
-        bookRanges,
-        chapterIndexByKey,
-        edges: [],
-        totalVerseRefs: 0,
-        needsDownload: true,
-      };
     }
   }
 
   const { totalChapters, bookRanges, bookStartIdx, chapterIndexByKey } = buildBookRanges();
+
+  if (!crossRefCache) {
+    if (focusBookId) {
+      try {
+        const bookMap = await fetchOnlineBookXrefs(focusBookId);
+        if (bookMap) {
+          const edgeMap = new Map<number, { count: number; maxVotes: number }>();
+          let totalVerseRefs = 0;
+          const start = bookStartIdx[focusBookId] ?? 0;
+          for (const [chV, targets] of Object.entries(bookMap)) {
+            const ch = Number(chV.split('.')[0]);
+            if (!ch) continue;
+            const fromIdx = start + ch - 1;
+            for (let i = 0; i < targets.length; i++) {
+              const p = targets[i].split('.');
+              const tBookId = ONLINE_CODE_TO_BOOK_ID[p[0]?.toLowerCase() || ''];
+              const tCh = Number(p[1]);
+              if (!tBookId || !tCh) continue;
+              const toIdx = (bookStartIdx[tBookId] ?? -1) + tCh - 1;
+              if (toIdx < 0 || toIdx >= totalChapters || toIdx === fromIdx) continue;
+              totalVerseRefs++;
+              const a = fromIdx < toIdx ? fromIdx : toIdx;
+              const b = fromIdx < toIdx ? toIdx : fromIdx;
+              const packed = a * 2048 + b;
+              const prev = edgeMap.get(packed);
+              if (prev) prev.count += 1;
+              else edgeMap.set(packed, { count: 1, maxVotes: 1 });
+            }
+          }
+          const edges: ChapterArcEdge[] = [];
+          for (const [packed, stat] of edgeMap.entries()) {
+            const from = Math.floor(packed / 2048);
+            const to = packed - from * 2048;
+            edges.push({ from, to, count: stat.count, maxVotes: stat.maxVotes });
+          }
+          edges.sort((a, b) => a.count - b.count);
+          return {
+            totalChapters,
+            bookRanges,
+            chapterIndexByKey,
+            edges,
+            totalVerseRefs,
+            needsDownload: false,
+            isBookOnlyOnline: true,
+          };
+        }
+      } catch {
+        // fall through
+      }
+    }
+    return {
+      totalChapters,
+      bookRanges,
+      chapterIndexByKey,
+      edges: [],
+      totalVerseRefs: 0,
+      needsDownload: true,
+    };
+  }
+
   const edgeMap = new Map<number, { count: number; maxVotes: number }>();
   let totalVerseRefs = 0;
 
@@ -886,7 +1371,6 @@ export async function buildChapterArcData(): Promise<ChapterArcDataset> {
     const to = packed - from * 2048;
     edges.push({ from, to, count: stat.count, maxVotes: stat.maxVotes });
   }
-  // Sort weakest first so strongest/widest highlights layer cleanly on top
   edges.sort((a, b) => a.count - b.count);
 
   arcDatasetCache = {
@@ -919,7 +1403,8 @@ const bookVerseConnCache = new Map<string, BookVerseConnection[]>();
 
 /**
  * Returns exact verse-to-verse cross-references originating in `bookId`
- * (optionally filtered to a target `targetBookId`), sorted by strongest relevance.
+ * (optionally filtered to a target `targetBookId`), sorted by relevance.
+ * Works offline (if 340k pack downloaded) or online via per-book JSON!
  */
 export async function lookupBookVerseConnections(
   bookId: number,
@@ -930,16 +1415,56 @@ export async function lookupBookVerseConnections(
     const stored = await idbGet<Record<string, string[]>>('crossrefs');
     if (stored) {
       crossRefCache = stored;
-    } else {
-      return [];
     }
   }
-  const osis = BOOK_ID_TO_OSIS[bookId];
-  if (!osis) return [];
-  const cacheKey = `${bookId}:${targetBookId ?? 'all'}:${limit}`;
+
+  const cacheKey = `${bookId}:${targetBookId ?? 'all'}:${limit}:${crossRefCache ? 'off' : 'on'}`;
   const cached = bookVerseConnCache.get(cacheKey);
   if (cached) return cached;
 
+  if (!crossRefCache) {
+    try {
+      const bookMap = await fetchOnlineBookXrefs(bookId);
+      if (!bookMap) return [];
+      const bookName = BOOK_NAME_BY_ID[bookId] || 'Book';
+      const results: BookVerseConnection[] = [];
+      for (const [chV, targets] of Object.entries(bookMap)) {
+        const [chStr, vStr] = chV.split('.');
+        const ch = Number(chStr);
+        const v = Number(vStr);
+        if (!ch || !v) continue;
+        for (let i = 0; i < targets.length; i++) {
+          const parsed = formatOnlineTskRef(targets[i]);
+          if (targetBookId && parsed.bookId !== targetBookId) continue;
+          results.push({
+            id: `${bookId}.${ch}.${v}->${targets[i]}`,
+            fromRef: `${bookId}.${ch}.${v}`,
+            fromDisplay: `${bookName} ${ch}:${v}`,
+            fromBookId: bookId,
+            fromChapter: ch,
+            fromVerse: v,
+            toRef: parsed.toRef,
+            toDisplay: parsed.displayRef,
+            toBookId: parsed.bookId,
+            toChapter: parsed.chapter,
+            toVerse: parsed.verse,
+            toEndVerse: parsed.endVerse,
+            votes: Math.max(1, targets.length - i),
+          });
+          if (results.length >= limit * 2) break;
+        }
+        if (results.length >= limit * 2) break;
+      }
+      const sliced = results.slice(0, limit);
+      bookVerseConnCache.set(cacheKey, sliced);
+      return sliced;
+    } catch {
+      return [];
+    }
+  }
+
+  const osis = BOOK_ID_TO_OSIS[bookId];
+  if (!osis) return [];
   const prefix = `${osis}.`;
   const results: BookVerseConnection[] = [];
   for (const [fromKey, targets] of Object.entries(crossRefCache)) {
@@ -975,5 +1500,3 @@ export async function lookupBookVerseConnections(
   bookVerseConnCache.set(cacheKey, sliced);
   return sliced;
 }
-
-

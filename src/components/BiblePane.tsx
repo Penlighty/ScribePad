@@ -174,14 +174,6 @@ export function BiblePane({
     return 3;
   });
 
-  useEffect(() => {
-    try {
-      localStorage.setItem('scribepad_bible_pos_v1', JSON.stringify({ bookId, chapter }));
-    } catch {
-      // ignore
-    }
-  }, [bookId, chapter]);
-
   const [verses, setVerses] = useState<ChapterVerse[]>([]);
   const [loadedKey, setLoadedKey] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -199,6 +191,23 @@ export function BiblePane({
   const [copied, setCopied] = useState<boolean>(false);
   const [spotlightVerses, setSpotlightVerses] = useState<number[]>([]);
   const [scrollSignal, setScrollSignal] = useState<number>(0);
+
+  useEffect(() => {
+    try {
+      const currentV =
+        selectedVerses.length > 0
+          ? Math.min(...selectedVerses)
+          : spotlightVerses.length > 0
+            ? Math.min(...spotlightVerses)
+            : 1;
+      localStorage.setItem(
+        'scribepad_bible_pos_v1',
+        JSON.stringify({ bookId, chapter, verse: currentV })
+      );
+    } catch {
+      // ignore
+    }
+  }, [bookId, chapter, selectedVerses, spotlightVerses]);
 
   // Unified compact reference picker state
   const [showBookPicker, setShowBookPicker] = useState(false);
@@ -718,8 +727,8 @@ export function BiblePane({
                 });
               }}
               className="p-2 rounded-full transition-colors ml-0.5 hover:bg-surface-mid text-muted-foreground hover:text-foreground"
-              title="Global Word Study & Bible Dictionary"
-              aria-label="Open global word study and Bible dictionary"
+              title="Study Hub (Words, Related Verses, Maps & More)"
+              aria-label="Open Study Hub"
             >
               <BookA className="w-[19px] h-[19px]" />
             </button>

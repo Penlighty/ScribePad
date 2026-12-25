@@ -1,0 +1,992 @@
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  ArrowUpRight,
+  BookOpen,
+  ChevronDown,
+  Clock,
+  GitFork,
+  Languages,
+  Loader2,
+  MapPin,
+  Users,
+} from 'lucide-react';
+import { fetchChapter, getBookById } from '@/services/bible';
+import { getBookIntro } from '@/data/book-intros';
+import {
+  DICTIONARIES,
+  type DictionaryEntry,
+  type DictionaryId,
+  type DownloadedDictMeta,
+  fetchVerseStrongsTokens,
+  lookupDictionary,
+  type StrongsWordToken,
+} from '@/services/dictionary';
+import {
+  type BiblicalEraId,
+  type BiblicalEvent,
+  type BiblicalPerson,
+  type BiblicalPlace,
+  type ChapterContextSummary,
+  type DownloadedStudyMeta,
+  getChapterContext,
+  type StudyPackId,
+} from '@/services/study-data';
+import {
+  MAP_LAND_PATHS,
+  MAP_RIVER_PATHS,
+  MAP_SVG_H,
+  MAP_SVG_W,
+  PLACE_TYPE_COLOR,
+  projectLatLon,
+  toMapPolyline,
+} from '@/data/map-geometry';
+import { StudyPassageBar } from '@/components/StudyPassageBar';
+import { CrossReferencesTab } from '@/components/CrossReferencesTab';
+import { SermonNote } from '@/types';
+import { cn } from '@/lib/utils';
+
+interface StudyPassageViewProps {
+  bookId: number;
+  chapter: number;
+  verse: number;
+  version: string;
+  initialText?: string;
+  allowPicker?: boolean;
+  allNotes?: SermonNote[];
+  downloadedDictMeta: Partial<Record<DictionaryId, DownloadedDictMeta>>;
+  studyMeta: Partial<Record<StudyPackId, DownloadedStudyMeta>>;
+  busyStudyId: StudyPackId | null;
+  studyDlPct: number;
+  onChangePassage: (bookId: number, chapter: number, verse: number) => void;
+  onOpenPicker: () => void;
+  onOpenVerse?: (target: { bookId: number; chapter: number; verse: number }) => void;
+  onOpenNote?: (noteId: string, anchorId?: string) => void;
+  onSaveToNote: (payload: { topic: string; source: string; text: string }) => void;
+  onDownloadStudyPack: (id: StudyPackId) => void;
+  onOpenAtlasAtPlace: (placeName: string) => void;
+  onOpenTimelineAtEra: (eraId: BiblicalEraId) => void;
+  onExploreTopicOrWord?: (term: string) => void;
+}
+
+interface DisclosureCardProps {
+  title: string;
+  subtitle?: string;
+  icon: React.ReactNode;
+  open: boolean;
+  onToggle: () => void;
+  headerAction?: React.ReactNode;
+  children: React.ReactNode;
+}
+
+function DisclosureCard({
+  title,
+  subtitle,
+  icon,
+  open,
+  onToggle,
+  headerAction,
+  children,
+}: DisclosureCardProps) {
+  const headingId = useId();
+  const panelRef = useRef<HTMLDivElement | null>(null);
+
+  // Sync hidden="until-found" when closed and auto-expand when Find-in-page matches inside
+  useEffect(() => {
+    const el = panelRef.current;
+    if (!el) return;
+    if (open) {
+      el.removeAttribute('hidden');
+    } else {
+      el.setAttribute('hidden', 'until-found');
+    }
+    const handleBeforeMatch = () => {
+      if (!open) onToggle();
+    };
+    el.addEventListener('beforematch', handleBeforeMatch);
+    return () => el.removeEventListener('beforematch', handleBeforeMatch);
+  }, [open, onToggle]);
+
+  return (
+    <section
+      aria-labelledby={headingId}
+      className="rounded-2xl bg-card border border-border/60 overflow-hidden"
+    >
+      <div className="px-4 py-3 flex items-center justify-between gap-2">
+        <h2 id={headingId} className="min-w-0 flex-1">
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={onToggle}
+            className="w-full flex items-center gap-2 text-left group focus-visible:outline-none"
+          >
+            <ChevronDown
+              className={cn(
+                'w-4 h-4 text-muted-foreground shrink-0 transition-transform duration-200',
+                open && 'rotate-180'
+              )}
+            />
+            <span className="text-secondary dark:text-primary shrink-0">{icon}</span>
+            <div className="min-w-0 flex-1 flex items-baseline gap-2 flex-wrap">
+              <span className="text-sm font-extrabold tracking-tight group-hover:text-secondary dark:group-hover:text-primary transition-colors">
+                {title}
+              </span>
+              {subtitle && (
+                <span className="text-[11px] font-medium text-muted-foreground truncate max-w-full">
+                  {subtitle}
+                </span>
+              )}
+            </div>
+          </button>
+        </h2>
+        {headerAction && <div className="shrink-0">{headerAction}</div>}
+      </div>
+
+      <div ref={panelRef} className={cn(open ? 'px-4 pb-4 pt-0.5 space-y-3 border-t border-border/40' : '')}>
+        {open ? <div className="pt-3 space-y-3">{children}</div> : null}
+      </div>
+    </section>
+  );
+}
+
+export function StudyPassageView({
+  bookId,
+  chapter,
+  verse,
+  version,
+  initialText = '',
+  allowPicker = true,
+  allNotes = [],
+  downloadedDictMeta,
+  studyMeta,
+  busyStudyId,
+  studyDlPct,
+  onChangePassage,
+  onOpenPicker,
+  onOpenVerse,
+  onOpenNote,
+  onSaveToNote,
+  onDownloadStudyPack,
+  onOpenAtlasAtPlace,
+  onOpenTimelineAtEra,
+  onExploreTopicOrWord,
+}: StudyPassageViewProps) {
+  const book = getBookById(bookId);
+  const intro = getBookIntro(bookId);
+  const lexicons = useMemo(() => DICTIONARIES.filter((d) => d.isLexicon), []);
+
+  // Card collapse states: Meaning & Related Verses open by default; Context cards collapse with rich summary
+  const [openCards, setOpenCards] = useState({
+    meaning: true,
+    connections: true,
+    places: false,
+    people: false,
+    when: false,
+  });
+
+  // Live verse & chapter data
+  const [chapterVerses, setChapterVerses] = useState<{ verse: number; text: string }[]>([]);
+  const [verseText, setVerseText] = useState(initialText);
+  const [verseLoading, setVerseLoading] = useState(false);
+
+  // Original language Strong's chips & definition
+  const [activeDict, setActiveDict] = useState<DictionaryId>('BDBT');
+  const [tokens, setTokens] = useState<StrongsWordToken[]>([]);
+  const [tokensLoading, setTokensLoading] = useState(false);
+  const [tokensError, setTokensError] = useState('');
+  const [tokensRetryTick, setTokensRetryTick] = useState(0);
+  const [selectedStrongs, setSelectedStrongs] = useState('');
+  const [entries, setEntries] = useState<DictionaryEntry[]>([]);
+  const [fromOffline, setFromOffline] = useState(false);
+  const [dictLoading, setDictLoading] = useState(false);
+  const [dictError, setDictError] = useState('');
+
+  // Auto-linked Chapter Context (Places, People, When)
+  const [contextData, setContextData] = useState<ChapterContextSummary | null>(null);
+  const [selectedPlace, setSelectedPlace] = useState<BiblicalPlace | null>(null);
+  const [selectedPerson, setSelectedPerson] = useState<BiblicalPerson | null>(null);
+
+  // Auto-switch OT Hebrew lexicon hint or keep user's choice gracefully
+  const activeDictInfo = lexicons.find((d) => d.id === activeDict) || lexicons[0];
+
+  // Fetch chapter verses so Passage Bar quote & text-scanning context are accurate
+  useEffect(() => {
+    let cancelled = false;
+    setVerseLoading(true);
+    fetchChapter(version, bookId, chapter)
+      .then((list) => {
+        if (cancelled) return;
+        const cleanList = list.map((v) => ({
+          verse: v.verse,
+          text: v.text.replace(/\s+/g, ' ').trim(),
+        }));
+        setChapterVerses(cleanList);
+        const match = cleanList.find((v) => v.verse === verse);
+        setVerseText(match?.text || '');
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setChapterVerses([]);
+          setVerseText(initialText || '');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setVerseLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [bookId, chapter, version, initialText]);
+
+  // Update displayed quote instantly when stepping verse within already-loaded chapter
+  useEffect(() => {
+    const match = chapterVerses.find((v) => v.verse === verse);
+    if (match) setVerseText(match.text);
+  }, [verse, chapterVerses]);
+
+  // Compute Places, People, and Timeline Events for this chapter automatically
+  useEffect(() => {
+    let cancelled = false;
+    const chapterText = chapterVerses.map((v) => v.text).join(' ');
+    getChapterContext({ bookId, chapter, verse, chapterText }).then((ctx) => {
+      if (cancelled) return;
+      setContextData(ctx);
+      setSelectedPlace(ctx.places[0] || null);
+      setSelectedPerson(ctx.people[0] || null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [bookId, chapter, verse, chapterVerses, studyMeta.places, studyMeta.people, studyMeta.timeline, studyMeta.chapters]);
+
+  const runLexiconLookup = async (dictId: DictionaryId, term: string) => {
+    const clean = term.trim();
+    if (!clean) return;
+    setDictLoading(true);
+    setDictError('');
+    try {
+      const res = await lookupDictionary(dictId, clean);
+      setEntries(res.entries);
+      setFromOffline(res.fromOffline);
+      if (res.entries.length === 0) {
+        setDictError(`No definition found for "${clean}".`);
+      }
+    } catch (err: any) {
+      setEntries([]);
+      setDictError(err?.message || 'Could not look up word meaning.');
+    } finally {
+      setDictLoading(false);
+    }
+  };
+
+  // Fetch Strong's word chips for the selected verse
+  useEffect(() => {
+    let cancelled = false;
+    setTokensLoading(true);
+    setTokensError('');
+    setEntries([]);
+    setDictError('');
+    fetchVerseStrongsTokens(bookId, chapter, verse)
+      .then((list) => {
+        if (cancelled) return;
+        setTokens(list);
+        const firstStrong = list.find((t) => t.strongs)?.strongs || '';
+        setSelectedStrongs(firstStrong);
+        if (firstStrong) {
+          void runLexiconLookup(activeDict, firstStrong);
+        }
+      })
+      .catch((err: any) => {
+        if (cancelled) return;
+        setTokens([]);
+        setSelectedStrongs('');
+        setTokensError(err?.message || 'Could not load original word roots.');
+      })
+      .finally(() => {
+        if (!cancelled) setTokensLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bookId, chapter, verse, tokensRetryTick]);
+
+  // Prev / Next Verse stepping across chapters & books cleanly
+  const handlePrevVerse = async () => {
+    if (verse > 1) {
+      onChangePassage(bookId, chapter, verse - 1);
+      return;
+    }
+    if (chapter > 1) {
+      try {
+        const prevList = await fetchChapter(version, bookId, chapter - 1);
+        onChangePassage(bookId, chapter - 1, Math.max(1, prevList.length));
+      } catch {
+        onChangePassage(bookId, chapter - 1, 1);
+      }
+      return;
+    }
+    if (bookId > 1) {
+      const prevBook = getBookById(bookId - 1);
+      try {
+        const prevList = await fetchChapter(version, prevBook.id, prevBook.chapters);
+        onChangePassage(prevBook.id, prevBook.chapters, Math.max(1, prevList.length));
+      } catch {
+        onChangePassage(prevBook.id, prevBook.chapters, 1);
+      }
+    }
+  };
+
+  const handleNextVerse = () => {
+    const maxV = Math.max(verse, chapterVerses.length || 30);
+    if (verse < maxV) {
+      onChangePassage(bookId, chapter, verse + 1);
+      return;
+    }
+    if (chapter < book.chapters) {
+      onChangePassage(bookId, chapter + 1, 1);
+      return;
+    }
+    if (bookId < 66) {
+      onChangePassage(bookId + 1, 1, 1);
+    }
+  };
+
+  // Dynamic mini-map framing around detected chapter places (or Israel by default)
+  const miniMapView = useMemo(() => {
+    const list = contextData?.places || [];
+    if (list.length === 0) {
+      // Focus comfortably on Israel / Levant
+      const [px, py] = projectLatLon(31.8, 35.2);
+      const scale = 3.2;
+      return {
+        scale,
+        tx: MAP_SVG_W / 2 - px,
+        ty: MAP_SVG_H / 2 - py,
+      };
+    }
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const p of list) {
+      const [x, y] = projectLatLon(p.lat, p.lon);
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    const span = Math.max(maxX - minX, maxY - minY, 40);
+    const scale = Math.max(1.2, Math.min(4.0, (MAP_SVG_W * 0.45) / span));
+    return {
+      scale,
+      tx: MAP_SVG_W / 2 - cx,
+      ty: MAP_SVG_H / 2 - cy,
+    };
+  }, [contextData?.places]);
+
+  const placesSubtitle = contextData
+    ? contextData.places.length > 0
+      ? contextData.places
+          .slice(0, 3)
+          .map((p) => p.name)
+          .join(' · ') + (contextData.places.length > 3 ? ` +${contextData.places.length - 3}` : '')
+      : 'None named in this chapter'
+    : 'Checking…';
+
+  const peopleSubtitle = contextData
+    ? contextData.people.length > 0
+      ? contextData.people
+          .slice(0, 3)
+          .map((p) => p.name)
+          .join(' · ') + (contextData.people.length > 3 ? ` +${contextData.people.length - 3}` : '')
+      : 'No named people in this chapter'
+    : 'Checking…';
+
+  const whenSubtitle = contextData
+    ? `${contextData.era.label} · ${contextData.era.rangeLabel}`
+    : intro.date;
+
+  const primaryEntry = entries[0];
+
+  return (
+    <div className="space-y-3">
+      {/* Shared Passage Bar */}
+      <StudyPassageBar
+        bookId={bookId}
+        chapter={chapter}
+        verse={verse}
+        verseCount={chapterVerses.length || 30}
+        verseText={verseText}
+        verseLoading={verseLoading}
+        version={version}
+        allowPicker={allowPicker}
+        allNotes={allNotes}
+        onOpenPicker={onOpenPicker}
+        onPrevVerse={() => void handlePrevVerse()}
+        onNextVerse={handleNextVerse}
+        onOpenInBible={
+          onOpenVerse ? () => onOpenVerse({ bookId, chapter, verse }) : undefined
+        }
+        onOpenNote={onOpenNote}
+      />
+
+      {/* Lightweight Book Guide Disclosure (<details>) */}
+      <details className="study-details rounded-2xl bg-card border border-border/60 overflow-hidden">
+        <summary className="study-summary px-4 py-2.5 flex items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 min-w-0">
+            <BookOpen className="w-3.5 h-3.5 text-secondary dark:text-primary shrink-0" />
+            <span className="font-extrabold shrink-0">Book Guide · {book.name}</span>
+            <span className="text-[11px] text-muted-foreground truncate">
+              {intro.author} · {intro.date}
+            </span>
+          </div>
+          <ChevronDown className="study-disclosure-chevron w-4 h-4 text-muted-foreground shrink-0" />
+        </summary>
+        <div className="px-4 pb-3.5 pt-2 border-t border-border/40 space-y-2.5">
+          <div className="flex items-start justify-between gap-2">
+            <p className="text-xs leading-relaxed text-foreground/90">{intro.theme}</p>
+            <button
+              type="button"
+              onClick={() =>
+                onSaveToNote({
+                  topic: `${book.name} Overview`,
+                  source: `${intro.category} · ${intro.date}`,
+                  text: `${intro.theme} Key verse: ${intro.keyVerse}. Outline: ${intro.outline.join('; ')}.`,
+                })
+              }
+              className="px-2.5 py-1 rounded-full bg-surface-low hover:bg-primary/25 text-[10px] font-bold shrink-0 transition-colors"
+            >
+              + Note
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5 text-[10px]">
+            <span className="px-2 py-0.5 rounded-full bg-surface-low font-bold text-foreground">
+              Key Verse: {intro.keyVerse}
+            </span>
+            {intro.outline.map((part) => (
+              <span
+                key={part}
+                className="px-2 py-0.5 rounded-full bg-surface-low/70 text-muted-foreground font-medium"
+              >
+                {part}
+              </span>
+            ))}
+          </div>
+        </div>
+      </details>
+
+      {/* Card 1: Meaning (Original Word Study) */}
+      <DisclosureCard
+        title="Meaning"
+        subtitle={
+          !openCards.meaning
+            ? primaryEntry
+              ? `${primaryEntry.topic}`
+              : 'Original Hebrew & Greek words'
+            : undefined
+        }
+        icon={<Languages className="w-4 h-4" />}
+        open={openCards.meaning}
+        onToggle={() => setOpenCards((s) => ({ ...s, meaning: !s.meaning }))}
+        headerAction={
+          primaryEntry ? (
+            <button
+              type="button"
+              onClick={() =>
+                onSaveToNote({
+                  topic: primaryEntry.topic,
+                  source: activeDictInfo.shortLabel,
+                  text: primaryEntry.plainText.slice(0, 600),
+                })
+              }
+              className="px-2.5 py-1 rounded-full bg-surface-low hover:bg-primary/25 text-[10px] font-bold transition-colors"
+            >
+              + Note
+            </button>
+          ) : undefined
+        }
+      >
+        {/* Original word chips + Lexicon dropdown */}
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+            Tap a word to study its root
+          </span>
+          <div className="relative inline-flex items-center shrink-0">
+            <select
+              value={activeDict}
+              onChange={(e) => {
+                const nextId = e.target.value as DictionaryId;
+                setActiveDict(nextId);
+                if (selectedStrongs) {
+                  void runLexiconLookup(nextId, selectedStrongs);
+                }
+              }}
+              aria-label="Choose word lexicon"
+              className="appearance-none pl-2.5 pr-6 py-1 rounded-full bg-surface-low border border-border/50 text-[11px] font-bold text-foreground outline-none cursor-pointer"
+            >
+              {lexicons.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.shortLabel}
+                  {downloadedDictMeta[d.id] ? ' ✓' : ''}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="w-3 h-3 text-muted-foreground pointer-events-none absolute right-2" />
+          </div>
+        </div>
+
+        {tokensLoading ? (
+          <div className="flex items-center gap-2 text-xs text-muted-foreground py-2">
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            <span>Loading original words…</span>
+          </div>
+        ) : tokens.length > 0 ? (
+          <div className="flex flex-wrap gap-1.5">
+            {tokens.map((tok, i) =>
+              tok.strongs ? (
+                <button
+                  key={`${tok.strongs}-${i}`}
+                  type="button"
+                  onClick={() => {
+                    setSelectedStrongs(tok.strongs!);
+                    void runLexiconLookup(activeDict, tok.strongs!);
+                  }}
+                  className={cn(
+                    'inline-flex items-baseline gap-1 px-2.5 py-1 rounded-xl text-xs font-semibold transition-colors border',
+                    selectedStrongs === tok.strongs
+                      ? 'btn-honey border-transparent shadow-sm'
+                      : 'bg-surface-low hover:bg-surface-mid border-border/40 text-foreground'
+                  )}
+                >
+                  <span>{tok.word}</span>
+                  <span className="text-[9px] font-bold opacity-75">{tok.strongs}</span>
+                </button>
+              ) : (
+                <span key={`w-${i}`} className="px-1 py-1 text-xs text-muted-foreground">
+                  {tok.word}
+                </span>
+              )
+            )}
+          </div>
+        ) : tokensError ? (
+          <div className="flex items-center justify-between gap-3 py-1">
+            <p className="text-xs text-muted-foreground">{tokensError}</p>
+            <button
+              type="button"
+              onClick={() => setTokensRetryTick((t) => t + 1)}
+              className="px-3 py-1 rounded-full bg-secondary text-secondary-foreground text-[11px] font-bold shrink-0"
+            >
+              Retry
+            </button>
+          </div>
+        ) : (
+          <p className="text-xs text-muted-foreground italic">
+            Original-language word tags aren’t available for this verse yet.
+          </p>
+        )}
+
+        {/* Active lexicon entry */}
+        {dictLoading ? (
+          <div className="rounded-xl bg-surface-low/60 p-5 flex items-center justify-center gap-2 text-xs text-muted-foreground">
+            <Loader2 className="w-4 h-4 animate-spin text-primary" />
+            <span>Looking up in {activeDictInfo.name}…</span>
+          </div>
+        ) : dictError ? (
+          <div className="rounded-xl bg-surface-low/60 p-4 text-xs text-muted-foreground text-center">
+            {dictError}
+          </div>
+        ) : entries.length > 0 ? (
+          <div className="space-y-2.5">
+            {entries.slice(0, 2).map((entry, idx) => (
+              <article
+                key={`${entry.source}-${entry.topic}-${idx}`}
+                className="rounded-xl bg-surface-low/55 border border-border/40 p-3.5 space-y-1.5"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-extrabold tracking-tight">{entry.topic}</h3>
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                      {activeDictInfo.name} · {fromOffline ? 'Offline' : 'Live'}
+                    </p>
+                  </div>
+                  {onExploreTopicOrWord && (
+                    <button
+                      type="button"
+                      onClick={() => onExploreTopicOrWord(entry.topic)}
+                      className="inline-flex items-center gap-0.5 text-[10px] font-bold text-secondary hover:underline shrink-0"
+                    >
+                      <span>More</span>
+                      <ArrowUpRight className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+                <div
+                  className="text-xs sm:text-[13px] leading-relaxed text-foreground/90 space-y-1.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-1 [&_hr]:my-2 [&_hr]:border-border/50"
+                  dangerouslySetInnerHTML={{ __html: entry.definitionHtml }}
+                />
+              </article>
+            ))}
+          </div>
+        ) : null}
+      </DisclosureCard>
+
+      {/* Card 2: Related Verses (Online-first Cross-References) */}
+      <DisclosureCard
+        title="Related Verses"
+        subtitle={!openCards.connections ? 'Cross-references & Connection Map' : 'Top 5 quoted'}
+        icon={<GitFork className="w-4 h-4" />}
+        open={openCards.connections}
+        onToggle={() => setOpenCards((s) => ({ ...s, connections: !s.connections }))}
+      >
+        <CrossReferencesTab
+          bookId={bookId}
+          chapter={chapter}
+          verse={verse}
+          version={version}
+          compact
+          isDownloaded={Boolean(studyMeta.crossrefs)}
+          isDownloading={busyStudyId === 'crossrefs'}
+          downloadPct={studyDlPct}
+          onDownload={() => onDownloadStudyPack('crossrefs')}
+          onOpenVerse={onOpenVerse}
+          onInsertCrossRef={(refText, quoteText) =>
+            onSaveToNote({
+              topic: `${book.name} ${chapter}:${verse} → ${refText}`,
+              source: version,
+              text: quoteText ? `“${quoteText}”` : `Related verse: ${refText}`,
+            })
+          }
+        />
+      </DisclosureCard>
+
+      {/* Card 3: Places in This Chapter */}
+      <DisclosureCard
+        title="Places"
+        subtitle={placesSubtitle}
+        icon={<MapPin className="w-4 h-4" />}
+        open={openCards.places}
+        onToggle={() => setOpenCards((s) => ({ ...s, places: !s.places }))}
+        headerAction={
+          selectedPlace ? (
+            <button
+              type="button"
+              onClick={() =>
+                onSaveToNote({
+                  topic: `${selectedPlace.name} (${book.name} ${chapter})`,
+                  source: 'Bible Atlas',
+                  text: [selectedPlace.comment, selectedPlace.summary].filter(Boolean).join(' — '),
+                })
+              }
+              className="px-2.5 py-1 rounded-full bg-surface-low hover:bg-primary/25 text-[10px] font-bold transition-colors"
+            >
+              + Note
+            </button>
+          ) : undefined
+        }
+      >
+        {!contextData || contextData.places.length === 0 ? (
+          <div className="space-y-2 text-xs text-muted-foreground">
+            <p>
+              No specific cities or regions are named directly in {book.name} {chapter}.
+            </p>
+            <button
+              type="button"
+              onClick={() => onOpenAtlasAtPlace('Jerusalem')}
+              className="inline-flex items-center gap-1 font-bold text-secondary hover:underline"
+            >
+              <span>Open full Bible Atlas</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {/* Compact Chapter Mini-Map */}
+            <div className="relative rounded-xl border border-border/50 overflow-hidden bg-[#d8e6ef] dark:bg-[#232f38]">
+              <svg
+                viewBox={`0 0 ${MAP_SVG_W} ${MAP_SVG_H}`}
+                className="w-full h-36 block"
+                preserveAspectRatio="xMidYMid slice"
+              >
+                <g
+                  transform={`translate(${MAP_SVG_W / 2}, ${MAP_SVG_H / 2}) scale(${miniMapView.scale}) translate(${miniMapView.tx - MAP_SVG_W / 2}, ${miniMapView.ty - MAP_SVG_H / 2})`}
+                >
+                  {MAP_LAND_PATHS.map((land) => (
+                    <path
+                      key={land.id}
+                      d={land.d}
+                      className="fill-[#efe7d8] dark:fill-[#38342f] stroke-[#bfb4a1] dark:stroke-[#524c45]"
+                      strokeWidth={1 / Math.sqrt(miniMapView.scale)}
+                    />
+                  ))}
+                  {MAP_RIVER_PATHS.map((r) => (
+                    <polyline
+                      key={r.id}
+                      points={toMapPolyline(r.points)}
+                      fill="none"
+                      className="stroke-[#7db2d1] dark:stroke-[#4c7288]"
+                      strokeWidth={1.6 / Math.sqrt(miniMapView.scale)}
+                    />
+                  ))}
+                  {(() => {
+                    const ordered = selectedPlace
+                      ? [selectedPlace, ...contextData.places.filter((p) => p.id !== selectedPlace.id)]
+                      : contextData.places;
+                    const labeledIds = new Set<string>();
+                    const placedCoords: [number, number][] = [];
+                    const minDx = 58 / miniMapView.scale;
+                    const minDy = 18 / miniMapView.scale;
+                    for (const p of ordered) {
+                      const [px, py] = projectLatLon(p.lat, p.lon);
+                      const overlaps = placedCoords.some(
+                        ([ox, oy]) => Math.abs(ox - px) < minDx && Math.abs(oy - py) < minDy
+                      );
+                      if (!overlaps || p.id === selectedPlace?.id) {
+                        labeledIds.add(p.id);
+                        placedCoords.push([px, py]);
+                      }
+                    }
+
+                    return contextData.places.map((p) => {
+                      const [x, y] = projectLatLon(p.lat, p.lon);
+                      const isSel = selectedPlace?.id === p.id;
+                      const showLabel = labeledIds.has(p.id);
+                      const fill = PLACE_TYPE_COLOR[p.type] || '#b55656';
+                      const r = (isSel ? 6 : 4) / Math.sqrt(miniMapView.scale);
+                      return (
+                        <g
+                          key={p.id}
+                          className="cursor-pointer"
+                          onClick={() => setSelectedPlace(p)}
+                        >
+                          <circle
+                            cx={x}
+                            cy={y}
+                            r={r}
+                            fill={fill}
+                            stroke="#ffffff"
+                            strokeWidth={1.2 / Math.sqrt(miniMapView.scale)}
+                          />
+                          {showLabel && (
+                            <text
+                              x={x + r + 3 / Math.sqrt(miniMapView.scale)}
+                              y={y + 3 / Math.sqrt(miniMapView.scale)}
+                              className="fill-[#2f2923] dark:fill-[#f0eae1]"
+                              style={{
+                                fontSize: (isSel ? 10.5 : 8.5) / Math.sqrt(miniMapView.scale),
+                                fontWeight: isSel ? 800 : 600,
+                                paintOrder: 'stroke',
+                                stroke: 'rgba(255,255,255,0.75)',
+                                strokeWidth: 2 / Math.sqrt(miniMapView.scale),
+                              }}
+                            >
+                              {p.name}
+                            </text>
+                          )}
+                        </g>
+                      );
+                    });
+                  })()}
+                </g>
+              </svg>
+            </div>
+
+            {/* Detected place chips */}
+            <div className="flex flex-wrap gap-1.5">
+              {contextData.places.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setSelectedPlace(p)}
+                  className={cn(
+                    'px-2.5 py-1 rounded-full text-[11px] font-bold transition-colors',
+                    selectedPlace?.id === p.id
+                      ? 'bg-secondary text-secondary-foreground'
+                      : 'bg-surface-low text-foreground hover:bg-surface-mid'
+                  )}
+                >
+                  {p.name}
+                </button>
+              ))}
+            </div>
+
+            {/* Active place detail + Open in Atlas */}
+            {selectedPlace && (
+              <div className="rounded-xl bg-surface-low/65 p-3 space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-extrabold">{selectedPlace.name}</p>
+                  <button
+                    type="button"
+                    onClick={() => onOpenAtlasAtPlace(selectedPlace.name)}
+                    className="inline-flex items-center gap-0.5 text-[11px] font-bold text-secondary hover:underline"
+                  >
+                    <span>Open in Atlas</span>
+                    <ArrowUpRight className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                {selectedPlace.comment && (
+                  <p className="text-xs text-foreground/90">{selectedPlace.comment}</p>
+                )}
+                {selectedPlace.summary && (
+                  <p className="text-[11px] text-muted-foreground leading-relaxed">
+                    {selectedPlace.summary}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </DisclosureCard>
+
+      {/* Card 4: People ("Who's in This Chapter") */}
+      <DisclosureCard
+        title="People"
+        subtitle={peopleSubtitle}
+        icon={<Users className="w-4 h-4" />}
+        open={openCards.people}
+        onToggle={() => setOpenCards((s) => ({ ...s, people: !s.people }))}
+        headerAction={
+          selectedPerson ? (
+            <button
+              type="button"
+              onClick={() =>
+                onSaveToNote({
+                  topic: `${selectedPerson.name} (${book.name} ${chapter})`,
+                  source: 'Bible People',
+                  text: selectedPerson.summary || `${selectedPerson.name} appears in ${book.name} ${chapter}.`,
+                })
+              }
+              className="px-2.5 py-1 rounded-full bg-surface-low hover:bg-primary/25 text-[10px] font-bold transition-colors"
+            >
+              + Note
+            </button>
+          ) : undefined
+        }
+      >
+        {!contextData || contextData.people.length === 0 ? (
+          <p className="text-xs text-muted-foreground">
+            No named individuals detected in {book.name} {chapter}. Try downloading the full Study Pack in Library for complete verse-level people tagging.
+          </p>
+        ) : (
+          <div className="space-y-3">
+            <div className="flex flex-wrap gap-1.5">
+              {contextData.people.map((person) => (
+                <button
+                  key={person.id}
+                  type="button"
+                  onClick={() => setSelectedPerson(person)}
+                  className={cn(
+                    'px-2.5 py-1 rounded-full text-[11px] font-bold transition-colors',
+                    selectedPerson?.id === person.id
+                      ? 'bg-secondary text-secondary-foreground'
+                      : 'bg-surface-low text-foreground hover:bg-surface-mid'
+                  )}
+                >
+                  {person.name}
+                </button>
+              ))}
+            </div>
+
+            {selectedPerson && (
+              <div className="rounded-xl bg-surface-low/65 p-3 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-extrabold">{selectedPerson.name}</p>
+                  {(selectedPerson.birthYear || selectedPerson.deathYear) && (
+                    <span className="text-[10px] font-semibold text-muted-foreground">
+                      {[selectedPerson.birthYear, selectedPerson.deathYear].filter(Boolean).join(' – ')}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  {selectedPerson.summary ||
+                    `Appears in ${selectedPerson.verseCount || 'multiple'} Scripture verses.`}
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+      </DisclosureCard>
+
+      {/* Card 5: When (Historical Timeline Context) */}
+      <DisclosureCard
+        title="When"
+        subtitle={whenSubtitle}
+        icon={<Clock className="w-4 h-4" />}
+        open={openCards.when}
+        onToggle={() => setOpenCards((s) => ({ ...s, when: !s.when }))}
+      >
+        {contextData && (
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-white text-[11px] font-bold"
+                style={{ backgroundColor: contextData.era.color }}
+              >
+                <span>{contextData.era.label}</span>
+                <span className="opacity-85">· {contextData.era.rangeLabel}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => onOpenTimelineAtEra(contextData.era.id)}
+                className="inline-flex items-center gap-0.5 text-[11px] font-bold text-secondary hover:underline"
+              >
+                <span>Open Timeline</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {contextData.events.length > 0 && (
+              <div className="space-y-1.5">
+                {contextData.events.map((ev: BiblicalEvent) => (
+                  <div
+                    key={ev.id}
+                    className="rounded-xl bg-surface-low/65 px-3 py-2 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-extrabold text-muted-foreground">
+                        {ev.yearLabel}
+                        {ev.duration ? ` · ${ev.duration}` : ''}
+                      </p>
+                      <p className="text-xs font-bold leading-snug truncate">{ev.title}</p>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onSaveToNote({
+                            topic: `${ev.title} (${ev.yearLabel})`,
+                            source: contextData.era.label,
+                            text: `${ev.title} took place around ${ev.yearLabel} during ${contextData.era.label}.`,
+                          })
+                        }
+                        className="px-2 py-1 rounded-full bg-background border border-border/50 hover:bg-primary/25 text-[10px] font-bold transition-colors"
+                      >
+                        + Note
+                      </button>
+                      {ev.bookId && ev.chapter && ev.verse && onOpenVerse && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenVerse({
+                              bookId: ev.bookId!,
+                              chapter: ev.chapter!,
+                              verse: ev.verse!,
+                            })
+                          }
+                          className="px-2 py-1 rounded-full bg-background border border-border/50 text-[10px] font-bold hover:bg-surface-mid"
+                        >
+                          Read
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </DisclosureCard>
+    </div>
+  );
+}

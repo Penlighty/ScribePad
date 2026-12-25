@@ -41,6 +41,7 @@ import {
   SwapHorizontalIcon,
   SwapIcon,
 } from '@/components/icons/ScribeIcons';
+import { getBookById } from '@/services/bible';
 import { DailyThoughtSlide } from '@/services/daily-thoughts';
 import { cn } from '@/lib/utils';
 
@@ -880,6 +881,37 @@ export function App() {
     setBibleImmersive(false);
   };
 
+  const handleOpenSyncedStudy = () => {
+    setBibleImmersive(false);
+    setPendingBibleAnchor(null);
+    let bId = 43;
+    let ch = 3;
+    let v = 16;
+    try {
+      const raw = localStorage.getItem('scribepad_bible_pos_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed?.bookId === 'number' && parsed.bookId >= 1 && parsed.bookId <= 66) {
+          bId = parsed.bookId;
+          ch = typeof parsed?.chapter === 'number' && parsed.chapter >= 1 ? parsed.chapter : 1;
+          v = typeof parsed?.verse === 'number' && parsed.verse >= 1 ? parsed.verse : 1;
+        }
+      }
+    } catch {
+      // default John 3:16
+    }
+    const bk = getBookById(bId);
+    setDictionaryTarget({
+      bookId: bk.id,
+      bookName: bk.name,
+      chapter: ch,
+      verse: v,
+      text: '',
+      version: activeVersion,
+      mode: 'global',
+    });
+  };
+
   const pageFallback = (
     <div className="flex-1 flex items-center justify-center bg-background text-xs text-muted-foreground">
       Loading…
@@ -1020,7 +1052,8 @@ export function App() {
                 initialVerse={dictionaryTarget}
                 mode={dictionaryTarget.mode || 'global'}
                 embedded={(dictionaryTarget.mode || 'global') === 'global'}
-                hasActiveNote={Boolean(activeNote)}
+                allNotes={notes}
+                activeNoteTitle={activeNote?.title || null}
                 onBack={() => setDictionaryTarget(null)}
                 onOpenVerse={({ bookId, chapter, verse }) => {
                   const ver = dictionaryTarget.version || activeVersion;
@@ -1040,20 +1073,60 @@ export function App() {
                   }
                   setDictionaryTarget(null);
                 }}
-                onInsertDefinition={({ topic, source, text }) => {
-                  if (!activeNote) return;
+                onOpenNote={(noteId, anchorId) => {
+                  setDictionaryTarget(null);
+                  setShowNotesPage(false);
+                  setBibleOnlyMode(false);
+                  setActiveNoteId(noteId);
+                  if (anchorId) setActiveAnchorId(anchorId);
+                  setPrimaryTab('note');
+                  setCompanionOpen(false);
+                }}
+                onOpenActiveNote={() => {
+                  setDictionaryTarget(null);
+                  setShowNotesPage(false);
+                  setBibleOnlyMode(false);
+                  setPrimaryTab('note');
+                  setCompanionOpen(false);
+                }}
+                onInsertDefinition={({ topic, source, text, passageLabel }) => {
                   const safeTopic = topic.replace(/</g, '&lt;').replace(/>/g, '&gt;');
                   const safeSource = source.replace(/</g, '&lt;').replace(/>/g, '&gt;');
                   const safeText = text.replace(/</g, '&lt;').replace(/>/g, '&gt;');
                   const snippetHtml = `<blockquote><strong>${safeTopic} (${safeSource}):</strong> ${safeText}</blockquote><p><br></p>`;
-                  setPendingInsert({
-                    id: Date.now(),
-                    html: snippetHtml,
-                    mode: 'quote',
-                  });
-                  setDictionaryTarget(null);
-                  setPrimaryTab('note');
-                  setCompanionOpen(false);
+                  const plainLine = `${topic} (${source}): ${text}`;
+
+                  if (activeNote) {
+                    const existingRich =
+                      activeNote.richContent && activeNote.richContent.trim().length > 0
+                        ? activeNote.richContent
+                        : activeNote.body.trim()
+                          ? activeNote.body
+                              .split('\n')
+                              .filter((l) => l.trim())
+                              .map((l) => `<p>${l.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>`)
+                              .join('')
+                          : '';
+                    handleUpdateNote({
+                      ...activeNote,
+                      richContent: `${existingRich}${snippetHtml}`,
+                      body: activeNote.body ? `${activeNote.body}\n\n${plainLine}` : plainLine,
+                      updatedAt: new Date().toISOString(),
+                    });
+                    return activeNote.title || 'Untitled Note';
+                  }
+
+                  // If no note is open, create a dedicated Study note seamlessly for the currently active passage
+                  const fresh = createNewNote(dictionaryTarget.version || settings.defaultVersion);
+                  fresh.title = `${passageLabel || `${dictionaryTarget.bookName} ${dictionaryTarget.chapter}:${dictionaryTarget.verse}`} Study`;
+                  fresh.tags = ['Bible Study'];
+                  fresh.richContent = snippetHtml;
+                  fresh.body = plainLine;
+                  setNotes((prev) => [fresh, ...prev]);
+                  setActiveNoteId(fresh.id);
+                  setActiveVersion(fresh.defaultVersion);
+                  setIsBibleOpen(true);
+                  return fresh.title;
                 }}
               />
             </Suspense>
@@ -1122,18 +1195,7 @@ export function App() {
               setPendingBibleAnchor(null);
               handleOpenBibleDirect();
             }}
-            onSelectStudy={() => {
-              setPendingBibleAnchor(null);
-              setDictionaryTarget({
-                bookId: 43,
-                bookName: 'John',
-                chapter: 3,
-                verse: 16,
-                text: '',
-                version: activeVersion,
-                mode: 'global',
-              });
-            }}
+            onSelectStudy={handleOpenSyncedStudy}
           />
           <div className="flex-1 overflow-y-auto">
             <Suspense fallback={pageFallback}>
@@ -1208,18 +1270,7 @@ export function App() {
             onSelectBible={() => {
               /* already on Bible */
             }}
-            onSelectStudy={() => {
-              setBibleImmersive(false);
-              setDictionaryTarget({
-                bookId: 43,
-                bookName: 'John',
-                chapter: 3,
-                verse: 16,
-                text: '',
-                version: activeVersion,
-                mode: 'global',
-              });
-            }}
+            onSelectStudy={handleOpenSyncedStudy}
           />
           <div
             className="flex-1 overflow-hidden"
@@ -1303,18 +1354,7 @@ export function App() {
                 setCompanionOpen(false);
                 setSplitFlipped(false);
               }}
-              onSelectStudy={() => {
-                setBibleImmersive(false);
-                setDictionaryTarget({
-                  bookId: 43,
-                  bookName: 'John',
-                  chapter: 3,
-                  verse: 16,
-                  text: '',
-                  version: activeVersion,
-                  mode: 'global',
-                });
-              }}
+              onSelectStudy={handleOpenSyncedStudy}
               onToggleSplit={() => {
                 setIsBibleOpen(true);
                 setBibleImmersive(false);

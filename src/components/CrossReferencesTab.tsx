@@ -28,9 +28,9 @@ interface CrossReferencesTabProps {
   isDownloaded: boolean;
   isDownloading: boolean;
   downloadPct: number;
-  hasActiveNote?: boolean;
+  compact?: boolean;
   onDownload: () => void;
-  onOpenPicker: () => void;
+  onOpenPicker?: () => void;
   onOpenVerse?: (target: { bookId: number; chapter: number; verse: number }) => void;
   onInsertCrossRef?: (refText: string, quoteText?: string) => void;
 }
@@ -43,7 +43,7 @@ export function CrossReferencesTab({
   isDownloaded,
   isDownloading,
   downloadPct,
-  hasActiveNote = false,
+  compact = false,
   onDownload,
   onOpenPicker,
   onOpenVerse,
@@ -51,7 +51,10 @@ export function CrossReferencesTab({
 }: CrossReferencesTabProps) {
   const [items, setItems] = useState<CrossRefItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [fromOnline, setFromOnline] = useState(false);
+  const [needsDownload, setNeedsDownload] = useState(false);
   const [viewMode, setViewMode] = useState<'list' | 'arc'>('list');
+  const [showAll, setShowAll] = useState(!compact);
 
   // Filter by clicked connected book (shows all quoted verses for that book)
   const [selectedBookFilter, setSelectedBookFilter] = useState<number | null>(null);
@@ -69,15 +72,16 @@ export function CrossReferencesTab({
   useEffect(() => {
     setSelectedBookFilter(null);
     setExpandedRefs({});
-    if (!isDownloaded) {
-      setItems([]);
-      return;
-    }
+    setShowAll(!compact);
     let cancelled = false;
     setLoading(true);
+    setNeedsDownload(false);
     lookupCrossReferences(bookId, chapter, verse)
       .then((res) => {
-        if (!cancelled) setItems(res.items);
+        if (cancelled) return;
+        setItems(res.items);
+        setFromOnline(Boolean(res.fromOnline));
+        setNeedsDownload(res.needsDownload);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -85,7 +89,7 @@ export function CrossReferencesTab({
     return () => {
       cancelled = true;
     };
-  }, [bookId, chapter, verse, isDownloaded]);
+  }, [bookId, chapter, verse, isDownloaded, compact]);
 
   const loadQuoteForItem = useCallback(
     async (item: CrossRefItem) => {
@@ -126,17 +130,20 @@ export function CrossReferencesTab({
     [quotes, version]
   );
 
-  // When a user clicks a connected book, auto-load quotes for its connected verses
+  // Auto-load top 5 quotes right away so related verses are immediately readable
   useEffect(() => {
-    if (selectedBookFilter === null) return;
-    const bookItems = items.filter((i) => i.bookId === selectedBookFilter).slice(0, 20);
-    for (const it of bookItems) {
+    if (viewMode !== 'list' || items.length === 0) return;
+    const autoQuoteTargets =
+      selectedBookFilter !== null
+        ? items.filter((i) => i.bookId === selectedBookFilter).slice(0, 12)
+        : items.slice(0, 5);
+    for (const it of autoQuoteTargets) {
       if (!quotes[it.toRef] && !quoteLoading[it.toRef]) {
         void loadQuoteForItem(it);
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedBookFilter, items]);
+  }, [selectedBookFilter, items, viewMode]);
 
   const toggleVerseExpand = (item: CrossRefItem) => {
     const next = !expandedRefs[item.toRef];
@@ -170,91 +177,107 @@ export function CrossReferencesTab({
   const maxBookCount = Math.max(1, ...bookDistribution.map((b) => b.count));
 
   const visibleItems = useMemo(() => {
-    if (selectedBookFilter === null) return items;
-    return items.filter((i) => i.bookId === selectedBookFilter);
-  }, [items, selectedBookFilter]);
+    const filtered = selectedBookFilter === null
+      ? items
+      : items.filter((i) => i.bookId === selectedBookFilter);
+    return showAll ? filtered.slice(0, 60) : filtered.slice(0, 5);
+  }, [items, selectedBookFilter, showAll]);
 
   const activeBookFilterName =
     selectedBookFilter !== null ? getBookById(selectedBookFilter).name : null;
 
   return (
     <div className="space-y-3">
-      {/* Selected verse trigger (uses shared stepped BibleReferencePicker) */}
-      <button
-        type="button"
-        onClick={onOpenPicker}
-        className="w-full rounded-2xl bg-card border border-border/60 px-4 py-3 flex items-center justify-between gap-2 hover:bg-surface-low transition-colors"
-      >
-        <div className="flex items-center gap-2 min-w-0">
-          <GitFork className="w-4 h-4 text-secondary shrink-0" />
-          <div className="text-left min-w-0">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-              Cross-References For
-            </p>
-            <p className="text-sm font-extrabold tracking-tight truncate">
-              {book.name} {chapter}:{verse}
-            </p>
+      {/* Optional standalone verse picker trigger when not embedded in Passage Hub */}
+      {!compact && onOpenPicker && (
+        <button
+          type="button"
+          onClick={onOpenPicker}
+          className="w-full rounded-2xl bg-card border border-border/60 px-4 py-3 flex items-center justify-between gap-2 hover:bg-surface-low transition-colors"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <GitFork className="w-4 h-4 text-secondary shrink-0" />
+            <div className="text-left min-w-0">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                Related Verses For
+              </p>
+              <p className="text-sm font-extrabold tracking-tight truncate">
+                {book.name} {chapter}:{verse}
+              </p>
+            </div>
           </div>
-        </div>
-        <ChevronDown className="w-4 h-4 text-muted-foreground shrink-0" />
-      </button>
+          <ChevronDown className="w-4 h-4 text-muted-foreground shrink-0" />
+        </button>
+      )}
 
-      {isDownloaded && (
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setViewMode('list')}
-            className={cn(
-              'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold transition-colors',
-              viewMode === 'list'
-                ? 'bg-secondary text-secondary-foreground'
-                : 'bg-surface-low text-foreground hover:bg-surface-mid'
-            )}
-          >
-            <List className="w-3.5 h-3.5" />
-            <span>Verse List</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setViewMode('arc')}
-            className={cn(
-              'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold transition-colors',
-              viewMode === 'arc'
-                ? 'bg-secondary text-secondary-foreground'
-                : 'bg-surface-low text-foreground hover:bg-surface-mid'
-            )}
-          >
-            <Activity className="w-3.5 h-3.5" />
-            <span>Arc Chart</span>
-          </button>
+      {/* List vs Connection Map toggle */}
+      {!needsDownload && (
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setViewMode('list')}
+              className={cn(
+                'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold transition-colors',
+                viewMode === 'list'
+                  ? 'bg-secondary text-secondary-foreground'
+                  : 'bg-surface-low text-foreground hover:bg-surface-mid'
+              )}
+            >
+              <List className="w-3.5 h-3.5" />
+              <span>Verse List</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('arc')}
+              className={cn(
+                'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold transition-colors',
+                viewMode === 'arc'
+                  ? 'bg-secondary text-secondary-foreground'
+                  : 'bg-surface-low text-foreground hover:bg-surface-mid'
+              )}
+            >
+              <Activity className="w-3.5 h-3.5" />
+              <span>Connection Map</span>
+            </button>
+          </div>
+          {fromOnline && !isDownloaded && (
+            <button
+              type="button"
+              disabled={isDownloading}
+              onClick={onDownload}
+              className="text-[10px] font-bold text-secondary hover:underline shrink-0"
+            >
+              {isDownloading ? `Saving ${downloadPct}%…` : 'Save offline'}
+            </button>
+          )}
         </div>
       )}
 
-      {!isDownloaded ? (
-        <section className="rounded-2xl bg-card border border-border/60 px-5 py-8 text-center space-y-3">
-          <GitFork className="w-8 h-8 mx-auto text-secondary/80" />
+      {needsDownload ? (
+        <section className="rounded-2xl bg-surface-low/60 border border-border/50 px-5 py-6 text-center space-y-3">
+          <GitFork className="w-7 h-7 mx-auto text-secondary/80" />
           <div className="space-y-1">
-            <p className="text-sm font-extrabold">Treasury of Scripture Knowledge</p>
+            <p className="text-sm font-extrabold">Related Verses Offline</p>
             <p className="text-xs text-muted-foreground max-w-xs mx-auto leading-relaxed">
-              Download 340,000+ community-ranked cross-references from OpenBible.info (CC-BY) for
-              instant offline lookup &amp; the interactive Arc Chart ({formatPackSize(packInfo.expectedBytes)}).
+              Connect to the internet to browse related verses live, or download the full offline index ({formatPackSize(packInfo.expectedBytes)}).
             </p>
           </div>
           <button
             type="button"
             disabled={isDownloading}
             onClick={onDownload}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-secondary text-secondary-foreground text-xs font-bold disabled:opacity-60"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-full btn-honey text-xs font-bold disabled:opacity-60"
           >
             {isDownloading ? (
               <>
-                <Loader2 className="w-4 h-4 animate-spin" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 <span>Downloading {downloadPct}%…</span>
               </>
             ) : (
               <>
-                <Download className="w-4 h-4" />
-                <span>Download Cross-Refs ({formatPackSize(packInfo.expectedBytes)})</span>
+                <Download className="w-3.5 h-3.5" />
+                <span>Download Offline ({formatPackSize(packInfo.expectedBytes)})</span>
               </>
             )}
           </button>
@@ -264,31 +287,40 @@ export function CrossReferencesTab({
           bookId={bookId}
           chapter={chapter}
           version={version}
+          isFullDownloaded={isDownloaded}
+          isDownloading={isDownloading}
+          downloadPct={downloadPct}
+          onDownloadFull={onDownload}
           onOpenVerse={onOpenVerse}
-          onJumpToBook={(targetBookId) => {
-            setSelectedBookFilter(targetBookId);
-            setViewMode('list');
-          }}
+          onInsertConnection={
+            onInsertCrossRef
+              ? (conn, pq) =>
+                  onInsertCrossRef(
+                    `${conn.fromDisplay} → ${conn.toDisplay}`,
+                    pq ? `${pq.from} — ${pq.to}` : undefined
+                  )
+              : undefined
+          }
         />
       ) : loading ? (
-        <div className="rounded-2xl bg-card border border-border/60 px-4 py-10 flex items-center justify-center gap-2 text-xs text-muted-foreground">
+        <div className="rounded-2xl bg-surface-low/50 px-4 py-8 flex items-center justify-center gap-2 text-xs text-muted-foreground">
           <Loader2 className="w-4 h-4 animate-spin" />
-          <span>Finding connections…</span>
+          <span>Finding related verses…</span>
         </div>
       ) : items.length === 0 ? (
-        <div className="rounded-2xl bg-card border border-border/60 px-4 py-8 text-center text-xs text-muted-foreground">
-          No cross-references found for {book.name} {chapter}:{verse}.
+        <div className="rounded-2xl bg-surface-low/50 px-4 py-6 text-center text-xs text-muted-foreground">
+          No related verses listed for {book.name} {chapter}:{verse}.
         </div>
       ) : (
         <>
-          {/* Clickable Most Connected Books Distribution Chart */}
-          {bookDistribution.length > 0 && (
-            <section className="rounded-2xl bg-card border border-border/60 p-3.5 space-y-2">
+          {/* Clickable Connected Books Pills / Distribution */}
+          {bookDistribution.length > 0 && showAll && (
+            <section className="rounded-2xl bg-surface-low/60 border border-border/50 p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
-                  Most Connected Books ({items.length} links)
+                  Most Connected Books ({items.length})
                 </p>
-                <span className="text-[10px] text-muted-foreground">Tap book to quote</span>
+                <span className="text-[10px] text-muted-foreground">Tap book to filter</span>
               </div>
               <div className="space-y-1">
                 {bookDistribution.map((b) => {
@@ -309,7 +341,7 @@ export function CrossReferencesTab({
                         'w-full flex items-center gap-2.5 px-2 py-1.5 rounded-xl transition-colors text-left',
                         isActive
                           ? 'bg-secondary/15 ring-1 ring-secondary/40'
-                          : 'hover:bg-surface-low'
+                          : 'hover:bg-background/70'
                       )}
                     >
                       <span
@@ -320,7 +352,7 @@ export function CrossReferencesTab({
                       >
                         {b.name}
                       </span>
-                      <div className="flex-1 h-2.5 rounded-full bg-surface-low overflow-hidden">
+                      <div className="flex-1 h-2 rounded-full bg-background overflow-hidden">
                         <div
                           className={cn(
                             'h-full rounded-full transition-all',
@@ -345,7 +377,7 @@ export function CrossReferencesTab({
           {activeBookFilterName && (
             <div className="flex items-center justify-between gap-2 px-1">
               <p className="text-xs font-extrabold">
-                {activeBookFilterName} · {visibleItems.length} connected{' '}
+                {activeBookFilterName} · {visibleItems.length} related{' '}
                 {visibleItems.length === 1 ? 'verse' : 'verses'}
               </p>
               <button
@@ -359,16 +391,20 @@ export function CrossReferencesTab({
             </div>
           )}
 
-          {/* Clickable Ranked Cross-References List with Quoted Verses */}
-          <section className="rounded-2xl bg-card border border-border/60 divide-y divide-border/50 overflow-hidden">
-            {visibleItems.slice(0, 60).map((item) => {
-              const showQuote =
-                selectedBookFilter !== null || Boolean(expandedRefs[item.toRef]);
+          {/* Related Verses List — top 5 auto-quoted right away, clean relevance meter without "votes" jargon */}
+          <div className="rounded-2xl border border-border/50 divide-y divide-border/40 overflow-hidden bg-background/50">
+            {visibleItems.map((item, idx) => {
+              const autoShowTopFive = selectedBookFilter === null && idx < 5;
+              const isExpanded =
+                selectedBookFilter !== null ||
+                autoShowTopFive ||
+                Boolean(expandedRefs[item.toRef]);
               const qText = quotes[item.toRef];
               const qBusy = Boolean(quoteLoading[item.toRef]);
+              const pctStrength = Math.max(18, Math.round((item.votes / topVotes) * 100));
 
               return (
-                <div key={item.toRef} className="px-4 py-3 space-y-2">
+                <div key={item.toRef} className="px-3.5 py-3 space-y-2">
                   <div className="flex items-center justify-between gap-3">
                     <button
                       type="button"
@@ -379,32 +415,33 @@ export function CrossReferencesTab({
                         <p className="text-xs font-extrabold truncate group-hover:text-secondary transition-colors">
                           {item.displayRef}
                         </p>
-                        <span className="text-[10px] font-semibold text-muted-foreground">
-                          {item.votes} votes
-                        </span>
-                        {selectedBookFilter === null &&
-                          (showQuote ? (
+                        {!autoShowTopFive && selectedBookFilter === null && (
+                          isExpanded ? (
                             <ChevronUp className="w-3 h-3 text-muted-foreground shrink-0" />
                           ) : (
                             <ChevronDown className="w-3 h-3 text-muted-foreground shrink-0" />
-                          ))}
+                          )
+                        )}
                       </div>
-                      <div className="h-1.5 w-32 max-w-full rounded-full bg-surface-low overflow-hidden">
+                      <div
+                        className="h-1 w-20 max-w-full rounded-full bg-surface-low overflow-hidden"
+                        aria-hidden="true"
+                      >
                         <div
                           className="h-full rounded-full bg-secondary/75"
-                          style={{ width: `${Math.max(8, (item.votes / topVotes) * 100)}%` }}
+                          style={{ width: `${pctStrength}%` }}
                         />
                       </div>
                     </button>
 
                     <div className="flex items-center gap-1.5 shrink-0">
-                      {hasActiveNote && onInsertCrossRef && (
+                      {onInsertCrossRef && (
                         <button
                           type="button"
                           onClick={() => onInsertCrossRef(item.displayRef, qText)}
-                          className="px-2.5 py-1 rounded-full bg-secondary/15 text-secondary text-[10px] font-bold hover:bg-secondary/25 transition-colors"
+                          className="px-2.5 py-1 rounded-full bg-surface-low hover:bg-primary/25 text-[10px] font-bold transition-colors"
                         >
-                          Insert
+                          + Note
                         </button>
                       )}
                       {item.bookId && item.chapter && item.verse && onOpenVerse && (
@@ -426,7 +463,7 @@ export function CrossReferencesTab({
                     </div>
                   </div>
 
-                  {showQuote && (
+                  {isExpanded && (
                     <div className="rounded-xl bg-surface-low/70 px-3 py-2">
                       {qBusy && !qText ? (
                         <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
@@ -443,7 +480,18 @@ export function CrossReferencesTab({
                 </div>
               );
             })}
-          </section>
+          </div>
+
+          {/* Expand to show all links + book breakdown */}
+          {items.length > 5 && !showAll && (
+            <button
+              type="button"
+              onClick={() => setShowAll(true)}
+              className="w-full py-2 rounded-xl bg-surface-low hover:bg-surface-mid text-xs font-bold text-foreground transition-colors"
+            >
+              Show all {Math.min(60, items.length)} related verses &amp; book breakdown
+            </button>
+          )}
         </>
       )}
     </div>

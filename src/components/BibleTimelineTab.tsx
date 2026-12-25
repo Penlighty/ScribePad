@@ -19,23 +19,31 @@ import {
 import { cn } from '@/lib/utils';
 
 interface BibleTimelineTabProps {
+  initialEra?: BiblicalEraId | 'all';
   isFullDownloaded: boolean;
   isDownloading: boolean;
   downloadPct: number;
   onDownloadFull: () => void;
   onOpenVerse?: (target: { bookId: number; chapter: number; verse: number }) => void;
+  onInsertEvent?: (event: BiblicalEvent) => void;
 }
 
 export function BibleTimelineTab({
+  initialEra = 'all',
   isFullDownloaded,
   isDownloading,
   downloadPct,
   onDownloadFull,
   onOpenVerse,
+  onInsertEvent,
 }: BibleTimelineTabProps) {
   const [events, setEvents] = useState<BiblicalEvent[]>([]);
-  const [activeEra, setActiveEra] = useState<BiblicalEraId | 'all'>('all');
+  const [activeEra, setActiveEra] = useState<BiblicalEraId | 'all'>(initialEra);
   const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    setActiveEra(initialEra);
+  }, [initialEra]);
 
   useEffect(() => {
     let cancelled = false;
@@ -87,7 +95,7 @@ export function BibleTimelineTab({
           <div className="min-w-0">
             <p className="text-xs font-bold">Starter Timeline ({events.length} milestones)</p>
             <p className="text-[11px] text-muted-foreground">
-              Download all 501 dated Bible events ({formatPackSize(timelinePack.expectedBytes)})
+              Get all 501 dated Bible events ({formatPackSize(timelinePack.expectedBytes)})
             </p>
           </div>
           <button
@@ -200,12 +208,12 @@ export function BibleTimelineTab({
       </div>
 
       {/* Era Filter Pills */}
-      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+      <div className="flex items-center gap-1.5 overflow-x-auto hide-scrollbar pb-0.5">
         <button
           type="button"
           onClick={() => setActiveEra('all')}
           className={cn(
-            'px-3 py-1 rounded-full text-[11px] font-bold whitespace-nowrap transition-colors',
+            'px-3 py-1 rounded-full text-[11px] font-bold whitespace-nowrap transition-colors shrink-0',
             activeEra === 'all'
               ? 'bg-secondary text-secondary-foreground'
               : 'bg-surface-low text-foreground hover:bg-surface-mid'
@@ -219,7 +227,7 @@ export function BibleTimelineTab({
             type="button"
             onClick={() => setActiveEra(era.id)}
             className={cn(
-              'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold whitespace-nowrap transition-colors',
+              'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold whitespace-nowrap transition-colors shrink-0',
               activeEra === era.id
                 ? 'bg-foreground text-background'
                 : 'bg-surface-low text-foreground hover:bg-surface-mid'
@@ -251,7 +259,7 @@ export function BibleTimelineTab({
                     className="absolute -left-[20px] top-1.5 w-3.5 h-3.5 rounded-full border-2 border-card"
                     style={{ backgroundColor: era?.color || '#b55656' }}
                   />
-                  <div className="rounded-xl bg-surface-low/60 px-3 py-2.5 flex items-start justify-between gap-2.5">
+                  <div className="rounded-xl bg-surface-low/60 px-3 py-2.5 flex items-start justify-between gap-2">
                     <div className="min-w-0 space-y-0.5">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span
@@ -274,22 +282,33 @@ export function BibleTimelineTab({
                         </p>
                       )}
                     </div>
-                    {ev.bookId && ev.chapter && ev.verse && onOpenVerse && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onOpenVerse({
-                            bookId: ev.bookId!,
-                            chapter: ev.chapter!,
-                            verse: ev.verse!,
-                          })
-                        }
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-background border border-border/60 text-[10px] font-bold shrink-0 hover:bg-surface-mid transition-colors"
-                      >
-                        <BookOpen className="w-3 h-3" />
-                        <span>Read</span>
-                      </button>
-                    )}
+                    <div className="flex items-center gap-1 shrink-0">
+                      {onInsertEvent && (
+                        <button
+                          type="button"
+                          onClick={() => onInsertEvent(ev)}
+                          className="px-2 py-1 rounded-full bg-background border border-border/60 hover:bg-primary/25 text-[10px] font-bold transition-colors"
+                        >
+                          + Note
+                        </button>
+                      )}
+                      {ev.bookId && ev.chapter && ev.verse && onOpenVerse && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenVerse({
+                              bookId: ev.bookId!,
+                              chapter: ev.chapter!,
+                              verse: ev.verse!,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-background border border-border/60 text-[10px] font-bold hover:bg-surface-mid transition-colors"
+                        >
+                          <BookOpen className="w-3 h-3" />
+                          <span>Read</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               );
