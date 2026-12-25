@@ -13,7 +13,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { AppSettings, NoteFont, SermonNote, ThemeMode } from '@/types';
+import { AppFont, AppSettings, SermonNote, ThemeMode } from '@/types';
 import { BIBLE_TRANSLATIONS } from '@/services/bible';
 import { exportNotesAsJSON } from '@/services/storage';
 import {
@@ -54,6 +54,8 @@ interface SettingsPageProps {
   onUpdate: (patch: Partial<AppSettings>) => void;
   onImportNotes: (notes: SermonNote[]) => void;
   onReplayOnboarding?: () => void;
+  onOpenReaderSettings?: () => void;
+  onOpenNoteSettings?: () => void;
 }
 
 export function SettingsPage({
@@ -64,6 +66,8 @@ export function SettingsPage({
   onUpdate,
   onImportNotes,
   onReplayOnboarding,
+  onOpenReaderSettings,
+  onOpenNoteSettings,
 }: SettingsPageProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [nameDraft, setNameDraft] = useState(settings.userName || '');
@@ -267,10 +271,10 @@ export function SettingsPage({
           </form>
         </section>
 
-        {/* Appearance & Reading */}
+        {/* Global App Appearance */}
         <section className="space-y-2.5">
           <h2 className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground px-1">
-            Appearance &amp; Reading
+            Appearance · Global App
           </h2>
           <div className="rounded-2xl bg-card border border-border/50 divide-y divide-border/50">
             <div className="p-4 flex items-center justify-between gap-4">
@@ -316,62 +320,48 @@ export function SettingsPage({
               </select>
             </div>
 
-            <div className="p-4 space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-semibold">Text Size</span>
-                <span className="text-xs font-extrabold tabular-nums px-2 py-0.5 rounded-full bg-surface-low text-foreground">
-                  {settings.fontSize}px
+            <div className="p-4 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <span className="text-sm font-semibold block">Text Size</span>
+                  <span className="text-[11px] text-muted-foreground">
+                    Controls Study, Notes list, Home &amp; general interfaces
+                  </span>
+                </div>
+                <span className="text-xs font-extrabold tabular-nums px-2 py-0.5 rounded-full bg-surface-low text-foreground shrink-0">
+                  {settings.appFontSize ?? 16}px
                 </span>
               </div>
               <M3Slider
                 min={13}
                 max={24}
                 step={1}
-                value={settings.fontSize}
-                onChange={(val) => onUpdate({ fontSize: val })}
-                ariaLabel="Default Bible text size"
+                value={settings.appFontSize ?? 16}
+                onChange={(val) => onUpdate({ appFontSize: val })}
+                ariaLabel="Global app text size"
               />
             </div>
 
-            <div className="p-4 space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-semibold">Bible Line Spacing</span>
-                <span className="text-xs font-extrabold tabular-nums px-2 py-0.5 rounded-full bg-surface-low text-foreground">
-                  {(settings.readerLineHeight ?? 1.8).toFixed(1)}×
+            <div className="p-4 space-y-2.5">
+              <div>
+                <span className="text-sm font-semibold block">Font Type</span>
+                <span className="text-[11px] text-muted-foreground">
+                  Applies globally across the app (Bible &amp; opened Notes keep their own)
                 </span>
               </div>
-              <M3Slider
-                min={1.3}
-                max={2.4}
-                step={0.1}
-                value={settings.readerLineHeight ?? 1.8}
-                onChange={(val) => onUpdate({ readerLineHeight: Math.round(val * 10) / 10 })}
-                ariaLabel="Bible line spacing"
-              />
-            </div>
-          </div>
-        </section>
-
-        {/* Notes Typography */}
-        <section className="space-y-2.5">
-          <h2 className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground px-1">
-            Notes Typography
-          </h2>
-          <div className="rounded-2xl bg-card border border-border/50 divide-y divide-border/50">
-            <div className="p-4 space-y-2">
-              <span className="text-sm font-semibold block">Font Style</span>
               <div className="grid grid-cols-4 gap-2">
                 {([
-                  { id: 'serif', label: 'Serif', cls: 'font-serif' },
                   { id: 'sans', label: 'Sans', cls: 'font-sans' },
+                  { id: 'serif', label: 'Serif', cls: 'font-serif' },
                   { id: 'mono', label: 'Mono', cls: 'font-mono' },
                   { id: 'script', label: 'Script', cls: 'font-script' },
-                ] as { id: NoteFont; label: string; cls: string }[]).map((f) => {
-                  const active = (settings.noteFont || 'sans') === f.id;
+                ] as { id: AppFont; label: string; cls: string }[]).map((f) => {
+                  const active = (settings.appFont || 'sans') === f.id;
                   return (
                     <button
                       key={f.id}
-                      onClick={() => onUpdate({ noteFont: f.id })}
+                      type="button"
+                      onClick={() => onUpdate({ appFont: f.id })}
                       className={cn(
                         'py-2.5 rounded-xl border-2 text-xs font-bold transition-all active:scale-[0.97]',
                         f.cls,
@@ -387,39 +377,65 @@ export function SettingsPage({
                 })}
               </div>
             </div>
+          </div>
+        </section>
 
-            <div className="p-4 space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-semibold">Note Font Size</span>
-                <span className="text-xs font-extrabold tabular-nums px-2 py-0.5 rounded-full bg-surface-low text-foreground">
-                  {settings.noteFontSize ?? 16}px
-                </span>
+        {/* Dedicated Scripture & Opened Note Typography */}
+        <section className="space-y-2.5">
+          <h2 className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground px-1">
+            Bible &amp; Note Typography
+          </h2>
+          <div className="rounded-2xl bg-card border border-border/50 divide-y divide-border/50">
+            <div className="p-4 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold">Scripture Reader</p>
+                <p className="text-xs text-muted-foreground">
+                  {settings.fontSize}px · {
+                    (settings.readerFontWeight ?? 400) >= 700
+                      ? 'Bold'
+                      : (settings.readerFontWeight ?? 400) >= 600
+                        ? 'Semibold'
+                        : (settings.readerFontWeight ?? 400) >= 500
+                          ? 'Medium'
+                          : 'Regular'
+                  } · {settings.readerFont === 'sans' ? 'Sans' : settings.readerFont === 'mono' ? 'Mono' : 'Serif'} (Bible only)
+                </p>
               </div>
-              <M3Slider
-                min={13}
-                max={24}
-                step={1}
-                value={settings.noteFontSize ?? 16}
-                onChange={(val) => onUpdate({ noteFontSize: val })}
-                ariaLabel="Note font size"
-              />
+              {onOpenReaderSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenReaderSettings}
+                  className="px-3 py-1.5 rounded-full bg-surface-low hover:bg-surface-mid text-[11px] font-bold shrink-0 transition-colors"
+                >
+                  Customize →
+                </button>
+              )}
             </div>
 
-            <div className="p-4 space-y-1.5">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-semibold">Note Line Spacing</span>
-                <span className="text-xs font-extrabold tabular-nums px-2 py-0.5 rounded-full bg-surface-low text-foreground">
-                  {(settings.noteLineHeight ?? 1.7).toFixed(1)}×
-                </span>
+            <div className="p-4 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold">Opened Notes</p>
+                <p className="text-xs text-muted-foreground">
+                  {settings.noteFontSize ?? 16}px · {(settings.noteLineHeight ?? 1.7).toFixed(1)}× · {
+                    settings.noteFont === 'serif'
+                      ? 'Serif'
+                      : settings.noteFont === 'mono'
+                        ? 'Mono'
+                        : settings.noteFont === 'script'
+                          ? 'Script'
+                          : 'Sans'
+                  } (inside open notes only)
+                </p>
               </div>
-              <M3Slider
-                min={1.3}
-                max={2.4}
-                step={0.1}
-                value={settings.noteLineHeight ?? 1.7}
-                onChange={(val) => onUpdate({ noteLineHeight: Math.round(val * 10) / 10 })}
-                ariaLabel="Note line spacing"
-              />
+              {onOpenNoteSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenNoteSettings}
+                  className="px-3 py-1.5 rounded-full bg-surface-low hover:bg-surface-mid text-[11px] font-bold shrink-0 transition-colors"
+                >
+                  Customize →
+                </button>
+              )}
             </div>
           </div>
         </section>

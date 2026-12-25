@@ -156,9 +156,9 @@ export function StudyPassageBar({
             <span>Loading {book.name} {chapter}:{verse} ({version})…</span>
           </div>
         ) : verseText ? (
-          <p className="text-xs sm:text-[13px] leading-relaxed text-foreground/90 font-serif">
+          <p className="text-xs sm:text-[13px] leading-relaxed text-foreground/90 italic">
             “{verseText}”{' '}
-            <span className="font-sans text-[10px] font-bold text-muted-foreground not-italic">
+            <span className="text-[10px] font-bold text-muted-foreground not-italic">
               · {version}
             </span>
           </p>

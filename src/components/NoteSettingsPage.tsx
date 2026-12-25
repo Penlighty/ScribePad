@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils';
 
 interface NoteSettingsPageProps {
   settings: AppSettings;
+  backLabel?: string;
   onUpdate: (patch: Partial<AppSettings>) => void;
   onBack: () => void;
 }
@@ -26,6 +27,7 @@ const THEME_OPTIONS: { id: ThemeMode; label: string; swatch: string; icon: React
 
 export function NoteSettingsPage({
   settings,
+  backLabel = 'Note',
   onUpdate,
   onBack,
 }: NoteSettingsPageProps) {
@@ -50,10 +52,10 @@ export function NoteSettingsPage({
           <button
             onClick={onBack}
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full hover:bg-surface-low text-sm font-semibold transition-colors"
-            aria-label="Back to note"
+            aria-label={`Back to ${backLabel}`}
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>Note</span>
+            <span>{backLabel}</span>
           </button>
           <h1 className="text-sm font-extrabold tracking-tight">Note Preferences</h1>
           <div className="w-16" />
@@ -61,10 +63,13 @@ export function NoteSettingsPage({
       </header>
 
       <main className="w-full max-w-xl mx-auto px-5 py-6 pb-20 space-y-7 flex-1">
-        {/* Live Note Preview */}
-        <section className="rounded-3xl bg-card border border-border/60 p-6 transition-all duration-200">
-          <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground mb-2">
-            Preview · Personal Notes
+        {/* Live Note Preview (applies inside every opened note only) */}
+        <section
+          className="rounded-3xl bg-card border border-border/60 p-6 transition-all duration-200 space-y-2"
+          style={{ ['--sp-ui-scale' as any]: '1' }}
+        >
+          <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+            Preview · All Opened Notes Only
           </p>
           <p
             className={cn(fontCls, 'text-foreground transition-all duration-150')}
@@ -74,6 +79,9 @@ export function NoteSettingsPage({
             }}
           >
             Grace does not erase our questions—it meets us inside them and invites us to keep walking in the light.
+          </p>
+          <p className="text-[11px] text-muted-foreground pt-1">
+            Changes the text inside any note you open. The Notes list &amp; Study pages follow Settings.
           </p>
         </section>
 

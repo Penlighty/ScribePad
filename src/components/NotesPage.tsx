@@ -835,7 +835,7 @@ export function NotesPage({
 
       {/* Clean 5-Slot Bottom Navigation Bar: Home | Bible | + | Notes | Settings */}
       <nav className="fixed bottom-0 left-0 right-0 z-30 bg-card/90 backdrop-blur-md border-t border-border/50">
-        <div className="max-w-xl mx-auto px-5 h-[66px] flex items-center justify-between">
+        <div className="max-w-xl mx-auto px-5 min-h-[66px] py-1.5 flex items-center justify-between">
           <button
             onClick={onOpenHome}
             className="flex flex-col items-center gap-0.5 text-muted-foreground hover:text-foreground transition-colors min-w-[48px]"

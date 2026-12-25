@@ -345,13 +345,13 @@ export function DictionaryPage({
             </button>
           </div>
         ) : (
-          <div className="max-w-xl mx-auto px-4 py-2 flex items-center justify-between gap-2">
+          <div className="max-w-xl mx-auto px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-1.5 sm:gap-2">
             {/* Clean 2-tab segmented control: This Passage | Explore */}
             <div
               role="tablist"
               aria-label="Study mode"
               onKeyDown={handleTabKeyDown}
-              className="inline-flex items-center gap-1 bg-surface-low p-0.5 rounded-full"
+              className="inline-flex items-center gap-0.5 sm:gap-1 bg-surface-low p-0.5 rounded-full max-w-full"
             >
               <button
                 type="button"
@@ -363,13 +363,13 @@ export function DictionaryPage({
                   setShowLibrary(false);
                 }}
                 className={cn(
-                  'inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-colors',
+                  'inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-colors',
                   hubMode === 'passage' && !showLibrary
                     ? 'bg-card text-foreground shadow-sm'
                     : 'text-muted-foreground hover:text-foreground'
                 )}
               >
-                <BookOpen className="w-3.5 h-3.5" />
+                <BookOpen className="w-3.5 h-3.5 shrink-0" />
                 <span>This Passage</span>
               </button>
 
@@ -383,13 +383,13 @@ export function DictionaryPage({
                   setShowLibrary(false);
                 }}
                 className={cn(
-                  'inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-colors',
+                  'inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-colors',
                   hubMode === 'explore' && !showLibrary
                     ? 'bg-card text-foreground shadow-sm'
                     : 'text-muted-foreground hover:text-foreground'
                 )}
               >
-                <Compass className="w-3.5 h-3.5" />
+                <Compass className="w-3.5 h-3.5 shrink-0" />
                 <span>Explore</span>
               </button>
             </div>
@@ -398,7 +398,7 @@ export function DictionaryPage({
               type="button"
               onClick={() => setShowLibrary((v) => !v)}
               className={cn(
-                'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold transition-colors shrink-0',
+                'inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-[11px] font-bold transition-colors shrink-0 ml-auto',
                 showLibrary
                   ? 'bg-secondary text-secondary-foreground'
                   : 'bg-surface-low hover:bg-surface-mid text-foreground'
@@ -407,9 +407,9 @@ export function DictionaryPage({
               aria-label="Open offline Study Library"
             >
               {anyDownloading ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
               ) : (
-                <FolderDown className="w-3.5 h-3.5" />
+                <FolderDown className="w-3.5 h-3.5 shrink-0" />
               )}
               <span>Library</span>
               {downloadedCount > 0 && !anyDownloading && (

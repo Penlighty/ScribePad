@@ -92,7 +92,8 @@
   }
 
   body {
-    @apply bg-background text-foreground font-sans antialiased;
+    @apply bg-background text-foreground antialiased;
+    font-family: var(--sp-app-font-family, Inter, system-ui, -apple-system, sans-serif);
     font-feature-settings: "rlig" 1, "calt" 1;
   }
 }
@@ -497,4 +498,20 @@ details[open] > summary .study-disclosure-chevron {
 }
 .dark .sheet-shadow {
   box-shadow: 0 -10px 32px rgba(0, 0, 0, 0.35);
+}
+
+/* Global UI text scaling via --sp-ui-scale for arbitrary pixel sizes */
+.text-\[9px\] { font-size: calc(9px * var(--sp-ui-scale, 1)); }
+.text-\[10px\] { font-size: calc(10px * var(--sp-ui-scale, 1)); }
+.text-\[11px\] { font-size: calc(11px * var(--sp-ui-scale, 1)); }
+.text-\[13px\] { font-size: calc(13px * var(--sp-ui-scale, 1)); }
+.text-\[15px\] { font-size: calc(15px * var(--sp-ui-scale, 1)); }
+.text-\[22px\] { font-size: calc(22px * min(var(--sp-ui-scale, 1), 1.3)); }
+.text-\[26px\] { font-size: calc(26px * min(var(--sp-ui-scale, 1), 1.25)); }
+.text-\[30px\] { font-size: calc(30px * min(var(--sp-ui-scale, 1), 1.25)); }
+
+@media (min-width: 640px) {
+  .sm\:text-\[13px\] { font-size: calc(13px * var(--sp-ui-scale, 1)); }
+  .sm\:text-\[22px\] { font-size: calc(22px * min(var(--sp-ui-scale, 1), 1.3)); }
+  .sm\:text-\[30px\] { font-size: calc(30px * min(var(--sp-ui-scale, 1), 1.25)); }
 }

@@ -16,6 +16,7 @@ interface VerseNotesPageProps {
   verseText: string;
   highlightColor?: HighlightColor;
   readerFont?: ReaderFont;
+  readerFontWeight?: number;
   fontSize?: number;
   matches: VerseAnnotationMatch[];
   onOpenNoteAtAnchor: (noteId: string, anchorId: string) => void;
@@ -29,6 +30,7 @@ export function VerseNotesPage({
   verseText,
   highlightColor,
   readerFont = 'serif',
+  readerFontWeight = 400,
   fontSize = 16,
   matches,
   onOpenNoteAtAnchor,
@@ -62,7 +64,10 @@ export function VerseNotesPage({
 
       <main className="w-full max-w-xl mx-auto px-5 py-6 pb-20 space-y-6 flex-1">
         {/* Highlighted Scripture Card at Top */}
-        <section className="rounded-3xl bg-card border border-border/60 p-5 sm:p-6 space-y-2.5">
+        <section
+          className="rounded-3xl bg-card border border-border/60 p-5 sm:p-6 space-y-2.5"
+          style={{ ['--sp-ui-scale' as any]: '1' }}
+        >
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">
               {reference} · {version}
@@ -73,7 +78,7 @@ export function VerseNotesPage({
           </div>
           <p
             className={cn(fontCls, 'text-foreground leading-relaxed')}
-            style={{ fontSize: `${fontSize}px` }}
+            style={{ fontSize: `${fontSize}px`, fontWeight: readerFontWeight }}
           >
             <sup className="font-sans font-bold text-[0.7em] text-amber-600/90 dark:text-amber-400 mr-1.5">
               {verseNumber}

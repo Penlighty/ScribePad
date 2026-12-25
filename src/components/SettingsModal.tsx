@@ -116,16 +116,16 @@ export function SettingsModal({
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <label className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
-                  Text Size
+                  App Text Size
                 </label>
-                <span className="text-xs font-bold">{settings.fontSize}px</span>
+                <span className="text-xs font-bold">{settings.appFontSize ?? 16}px</span>
               </div>
               <input
                 type="range"
-                min={14}
-                max={22}
-                value={settings.fontSize}
-                onChange={(e) => onUpdate({ fontSize: Number(e.target.value) })}
+                min={13}
+                max={24}
+                value={settings.appFontSize ?? 16}
+                onChange={(e) => onUpdate({ appFontSize: Number(e.target.value) })}
                 className="w-full accent-[#c1d42f] mt-2"
               />
             </div>

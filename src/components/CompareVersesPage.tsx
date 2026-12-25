@@ -15,6 +15,7 @@ interface CompareVersesPageProps {
   activeVersion: string;
   fontSize?: number;
   readerFont?: ReaderFont;
+  readerFontWeight?: number;
   readerLineHeight?: number;
   onSelectVersionAndJump?: (version: string) => void;
   onBack: () => void;
@@ -50,6 +51,7 @@ export function CompareVersesPage({
   activeVersion,
   fontSize = 16,
   readerFont = 'serif',
+  readerFontWeight = 400,
   readerLineHeight = 1.75,
   onSelectVersionAndJump,
   onBack,
@@ -253,7 +255,12 @@ export function CompareVersesPage({
                 ) : (
                   <div
                     className={cn(fontCls, 'text-foreground space-y-2')}
-                    style={{ fontSize: `${fontSize}px`, lineHeight: readerLineHeight }}
+                    style={{
+                      fontSize: `${fontSize}px`,
+                      lineHeight: readerLineHeight,
+                      fontWeight: readerFontWeight,
+                      ['--sp-ui-scale' as any]: '1',
+                    }}
                   >
                     {entry.verses.map((v) => (
                       <p key={v.verse}>

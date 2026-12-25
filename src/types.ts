@@ -43,6 +43,7 @@ export interface SermonNote {
 
 export type ReaderFont = 'serif' | 'sans' | 'mono';
 export type NoteFont = 'serif' | 'sans' | 'mono' | 'script';
+export type AppFont = 'sans' | 'serif' | 'mono' | 'script';
 export type ReaderAlign = 'left' | 'center';
 export type HomeViewMode = 'list' | 'grid';
 export type NotesSortMode = 'modified' | 'created' | 'name' | 'size';
@@ -60,8 +61,11 @@ export interface AppSettings {
   homeViewMode?: HomeViewMode;
   customTags?: string[];
   theme: ThemeMode;
+  appFontSize?: number;         // 13 - 24 px (Global App UI: Home, Study, Notes list, menus)
+  appFont?: AppFont;            // sans | serif | mono | script (Global App UI)
   fontSize: number;             // 13 - 24 px (Bible)
   readerFont: ReaderFont;
+  readerFontWeight?: number;    // 400 - 700 (Bible)
   readerAlign: ReaderAlign;
   readerBrightness: number;     // 0.65 - 1.0
   readerLineHeight?: number;    // 1.3 - 2.4 (Bible)

@@ -1084,7 +1084,10 @@ export function NoteEditorPane({
         onScroll={handleCanvasScroll}
         className="flex-1 overflow-y-auto px-5 sm:px-10 pt-7 pb-24"
       >
-        <div className="max-w-2xl mx-auto space-y-5">
+        <div
+          className="max-w-2xl mx-auto space-y-5"
+          style={{ ['--sp-ui-scale' as any]: '1' }}
+        >
           {/* Page Title & Clean Inline Metadata */}
           <div className="space-y-2.5">
             <input
@@ -1092,7 +1095,17 @@ export function NoteEditorPane({
               value={note.title}
               onChange={(e) => updateField('title', e.target.value)}
               placeholder="Note title…"
-              className="w-full bg-transparent text-3xl sm:text-4xl font-extrabold tracking-tight leading-tight outline-none placeholder:text-muted-foreground/35"
+              style={{ fontSize: `${Math.round(28 + (fontSize - 16) * 0.65)}px` }}
+              className={cn(
+                'w-full bg-transparent font-extrabold tracking-tight leading-tight outline-none placeholder:text-muted-foreground/35',
+                noteFont === 'serif'
+                  ? 'font-serif'
+                  : noteFont === 'mono'
+                    ? 'font-mono'
+                    : noteFont === 'script'
+                      ? 'font-script'
+                      : 'font-sans'
+              )}
             />
 
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">

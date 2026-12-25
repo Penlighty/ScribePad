@@ -47,7 +47,7 @@ export function WorkspaceTabBar({
           aria-label={noteLabel}
           aria-current={isNoteActive ? 'page' : undefined}
           className={cn(
-            'h-9 rounded-full inline-flex items-center justify-center gap-1.5 text-xs font-bold transition-all duration-200 overflow-hidden whitespace-nowrap shrink-0',
+            'min-h-9 py-1 rounded-full inline-flex items-center justify-center gap-1.5 text-xs font-bold transition-all duration-200 overflow-hidden whitespace-nowrap shrink-0',
             isNoteActive
               ? 'px-3.5 bg-secondary text-secondary-foreground'
               : 'w-9 bg-surface-low text-muted-foreground hover:text-foreground'
@@ -64,7 +64,7 @@ export function WorkspaceTabBar({
           aria-label={bibleVersion ? `Bible (${bibleVersion})` : 'Bible'}
           aria-current={isBibleActive ? 'page' : undefined}
           className={cn(
-            'h-9 rounded-full inline-flex items-center justify-center gap-1.5 text-xs font-bold transition-all duration-200 overflow-hidden whitespace-nowrap shrink-0',
+            'min-h-9 py-1 rounded-full inline-flex items-center justify-center gap-1.5 text-xs font-bold transition-all duration-200 overflow-hidden whitespace-nowrap shrink-0',
             isBibleActive
               ? 'px-3.5 bg-secondary text-secondary-foreground'
               : 'w-9 bg-surface-low text-muted-foreground hover:text-foreground'
@@ -83,7 +83,7 @@ export function WorkspaceTabBar({
           aria-label="Study"
           aria-current={isStudyActive ? 'page' : undefined}
           className={cn(
-            'h-9 rounded-full inline-flex items-center justify-center gap-1.5 text-xs font-bold transition-all duration-200 overflow-hidden whitespace-nowrap shrink-0',
+            'min-h-9 py-1 rounded-full inline-flex items-center justify-center gap-1.5 text-xs font-bold transition-all duration-200 overflow-hidden whitespace-nowrap shrink-0',
             isStudyActive
               ? 'px-3.5 bg-secondary text-secondary-foreground'
               : 'w-9 bg-surface-low text-muted-foreground hover:text-foreground'

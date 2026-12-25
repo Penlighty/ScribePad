@@ -146,6 +146,23 @@ export function App() {
     if (settings.theme === 'sepia') root.classList.add('sepia');
   }, [settings.theme]);
 
+  // Sync global app font size (--sp-ui-scale) & global font family (--sp-app-font-family)
+  useEffect(() => {
+    const root = document.documentElement;
+    const rawSize = settings.appFontSize ?? 16;
+    const clampedSize = Math.max(13, Math.min(24, rawSize));
+    root.style.setProperty('--sp-ui-scale', String(clampedSize / 16));
+
+    const fontMap = {
+      sans: 'Inter, system-ui, -apple-system, sans-serif',
+      serif: 'Newsreader, Georgia, serif',
+      mono: '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace',
+      script: 'Caveat, cursive',
+    } as const;
+    const activeAppFont = settings.appFont ?? 'sans';
+    root.style.setProperty('--sp-app-font-family', fontMap[activeAppFont] || fontMap.sans);
+  }, [settings.appFontSize, settings.appFont]);
+
   // Hydrate notes, settings, and offline Bibles from Documents/ScribePad/ on Android/iOS APK
   useEffect(() => {
     loadNotesFromDevice().then((deviceNotes) => {
@@ -736,6 +753,7 @@ export function App() {
       fontSize={settings.fontSize}
       theme={settings.theme}
       readerFont={settings.readerFont}
+      readerFontWeight={settings.readerFontWeight ?? 400}
       readerLineHeight={settings.readerLineHeight ?? 1.8}
       readerAlign={settings.readerAlign}
       readerBrightness={settings.readerBrightness}
@@ -960,6 +978,7 @@ export function App() {
               verseText={verseNotesTarget.verseText}
               highlightColor={verseNotesTarget.highlightColor}
               readerFont={settings.readerFont}
+              readerFontWeight={settings.readerFontWeight ?? 400}
               fontSize={settings.fontSize}
               matches={verseNotesTarget.matches}
               onOpenNoteAtAnchor={(noteId, anchorId) => {
@@ -985,6 +1004,7 @@ export function App() {
               activeVersion={activeVersion}
               fontSize={settings.fontSize}
               readerFont={settings.readerFont}
+              readerFontWeight={settings.readerFontWeight ?? 400}
               readerLineHeight={settings.readerLineHeight ?? 1.75}
               onSelectVersionAndJump={(ver) => {
                 const target = compareTarget;
@@ -1137,6 +1157,7 @@ export function App() {
           <Suspense fallback={pageFallback}>
             <NoteSettingsPage
               settings={settings}
+              backLabel={showSettings ? 'Settings' : 'Note'}
               onUpdate={updateSettings}
               onBack={() => setShowNoteSettings(false)}
             />
@@ -1148,6 +1169,7 @@ export function App() {
             <ReaderSettingsPage
               settings={settings}
               activeVersion={activeVersion}
+              backLabel={showSettings ? 'Settings' : 'Bible'}
               onVersionChange={(v) => {
                 setActiveVersion(v);
                 if (activeNote) handleUpdateNote({ ...activeNote, defaultVersion: v });
@@ -1179,6 +1201,8 @@ export function App() {
                 setShowSettings(false);
                 setShowOnboarding(true);
               }}
+              onOpenReaderSettings={() => setShowReaderSettings(true)}
+              onOpenNoteSettings={() => setShowNoteSettings(true)}
             />
           </Suspense>
         </div>

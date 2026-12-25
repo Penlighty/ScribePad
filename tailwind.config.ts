@@ -42,6 +42,16 @@ export default {
           high: 'hsl(var(--surface-container-high))',
         },
       },
+      fontSize: {
+        xs: ['calc(0.75rem * var(--sp-ui-scale, 1))', { lineHeight: '1.35' }],
+        sm: ['calc(0.875rem * var(--sp-ui-scale, 1))', { lineHeight: '1.45' }],
+        base: ['calc(1rem * var(--sp-ui-scale, 1))', { lineHeight: '1.5' }],
+        lg: ['calc(1.125rem * var(--sp-ui-scale, 1))', { lineHeight: '1.45' }],
+        xl: ['calc(1.25rem * var(--sp-ui-scale, 1))', { lineHeight: '1.35' }],
+        '2xl': ['calc(1.5rem * var(--sp-ui-scale, 1))', { lineHeight: '1.25' }],
+        '3xl': ['calc(1.875rem * var(--sp-ui-scale, 1))', { lineHeight: '1.2' }],
+        '4xl': ['calc(2.25rem * var(--sp-ui-scale, 1))', { lineHeight: '1.15' }],
+      },
       fontFamily: {
         sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
         serif: ['Newsreader', 'Georgia', 'serif'],

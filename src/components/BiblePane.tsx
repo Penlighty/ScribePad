@@ -68,6 +68,7 @@ interface BiblePaneProps {
   fontSize: number;
   theme?: ThemeMode;
   readerFont?: ReaderFont;
+  readerFontWeight?: number;
   readerAlign?: ReaderAlign;
   readerBrightness?: number;
   readerLineHeight?: number;
@@ -75,6 +76,7 @@ interface BiblePaneProps {
     theme?: ThemeMode;
     fontSize?: number;
     readerFont?: ReaderFont;
+    readerFontWeight?: number;
     readerAlign?: ReaderAlign;
     readerBrightness?: number;
     readerLineHeight?: number;
@@ -128,6 +130,7 @@ export function BiblePane({
   jumpTarget,
   fontSize,
   readerFont = 'serif',
+  readerFontWeight = 400,
   readerAlign = 'left',
   readerBrightness = 1,
   readerLineHeight = 1.8,
@@ -1156,13 +1159,18 @@ export function BiblePane({
             'max-w-xl mx-auto',
             readerAlign === 'center' && 'text-center'
           )}
+          style={{ ['--sp-ui-scale' as any]: '1' }}
         >
           <div className="mb-6 text-center">
             <h2
               className={cn(
-                'text-3xl font-bold tracking-tight',
+                'font-bold tracking-tight',
                 readerFont === 'sans' ? 'font-sans' : readerFont === 'mono' ? 'font-mono' : 'font-serif'
               )}
+              style={{
+                fontSize: `${Math.round(fontSize * 1.75)}px`,
+                fontWeight: Math.max(readerFontWeight, 700),
+              }}
             >
               {currentBook.name} {chapter}
             </h2>
@@ -1193,7 +1201,11 @@ export function BiblePane({
                 'space-y-2.5',
                 readerFont === 'sans' ? 'font-sans' : readerFont === 'mono' ? 'font-mono' : 'font-serif'
               )}
-              style={{ fontSize: `${fontSize}px`, lineHeight: readerLineHeight }}
+              style={{
+                fontSize: `${fontSize}px`,
+                lineHeight: readerLineHeight,
+                fontWeight: readerFontWeight,
+              }}
             >
               {verses.map((v) => {
                 const isSelected = selectedVerses.includes(v.verse);

@@ -20,6 +20,7 @@ import { cn } from '@/lib/utils';
 interface ReaderSettingsPageProps {
   settings: AppSettings;
   activeVersion: string;
+  backLabel?: string;
   onVersionChange: (version: string) => void;
   onOpenVersionsPage?: () => void;
   onUpdate: (patch: Partial<AppSettings>) => void;
@@ -46,6 +47,7 @@ const THEME_OPTIONS: { id: ThemeMode; label: string; swatch: string; icon: React
 export function ReaderSettingsPage({
   settings,
   activeVersion,
+  backLabel = 'Bible',
   onVersionChange,
   onOpenVersionsPage,
   onUpdate,
@@ -58,6 +60,16 @@ export function ReaderSettingsPage({
         ? 'font-mono'
         : 'font-serif';
 
+  const readerFontWeight = settings.readerFontWeight ?? 400;
+  const weightLabel =
+    readerFontWeight >= 700
+      ? 'Bold'
+      : readerFontWeight >= 600
+        ? 'Semibold'
+        : readerFontWeight >= 500
+          ? 'Medium'
+          : 'Regular';
+
   return (
     <div className="min-h-full bg-background flex flex-col">
       {/* Clean Dedicated Page Header */}
@@ -66,10 +78,10 @@ export function ReaderSettingsPage({
           <button
             onClick={onBack}
             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full hover:bg-surface-low text-sm font-semibold transition-colors"
-            aria-label="Back to Bible"
+            aria-label={`Back to ${backLabel}`}
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>Bible</span>
+            <span>{backLabel}</span>
           </button>
           <h1 className="text-sm font-extrabold tracking-tight">Reader Preferences</h1>
           <div className="w-16" />
@@ -77,22 +89,26 @@ export function ReaderSettingsPage({
       </header>
 
       <main className="w-full max-w-xl mx-auto px-5 py-6 pb-20 space-y-7 flex-1">
-        {/* Live Scripture Preview */}
+        {/* Live Scripture Preview (isolated from Global App Font Size) */}
         <section
           className={cn(
             'rounded-3xl bg-card border border-border/60 p-6 transition-all duration-200',
             settings.readerAlign === 'center' && 'text-center'
           )}
-          style={{ filter: `brightness(${settings.readerBrightness})` }}
+          style={{
+            filter: `brightness(${settings.readerBrightness})`,
+            ['--sp-ui-scale' as any]: '1',
+          }}
         >
           <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground mb-2">
-            Preview · John 1:5 ({activeVersion})
+            Preview · John 1:5 ({activeVersion}) · Bible Only
           </p>
           <p
             className={cn(fontCls, 'text-foreground transition-all duration-150')}
             style={{
               fontSize: `${settings.fontSize}px`,
               lineHeight: settings.readerLineHeight ?? 1.8,
+              fontWeight: readerFontWeight,
             }}
           >
             <sup className="font-sans font-bold text-[0.7em] text-amber-600/90 dark:text-amber-400 mr-1.5">
@@ -102,7 +118,7 @@ export function ReaderSettingsPage({
           </p>
         </section>
 
-        {/* Material 3 Thick Sliders: Brightness, Text Size & Line Spacing */}
+        {/* Material 3 Thick Sliders: Brightness, Text Size, Font Weight & Line Spacing */}
         <section className="space-y-5">
           <div className="rounded-3xl bg-card border border-border/60 p-5 space-y-5">
             <div className="space-y-1.5">
@@ -147,6 +163,51 @@ export function ReaderSettingsPage({
                   className="flex-1"
                 />
                 <span className="text-lg font-extrabold shrink-0">A</span>
+              </div>
+            </div>
+
+            <div className="border-t border-border/50 pt-5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-bold">Font Weight</span>
+                <span className="text-xs font-extrabold tabular-nums px-2.5 py-0.5 rounded-full bg-surface-low text-foreground">
+                  {weightLabel} · {readerFontWeight}
+                </span>
+              </div>
+              <div className="flex items-center gap-3">
+                <span className="text-sm font-normal text-muted-foreground shrink-0">A</span>
+                <M3Slider
+                  min={400}
+                  max={700}
+                  step={100}
+                  value={readerFontWeight}
+                  onChange={(val) => onUpdate({ readerFontWeight: val })}
+                  ariaLabel="Bible font weight"
+                  className="flex-1"
+                />
+                <span className="text-sm font-bold text-foreground shrink-0">A</span>
+              </div>
+              <div className="grid grid-cols-4 gap-1.5 pt-0.5">
+                {([
+                  { w: 400, label: 'Regular' },
+                  { w: 500, label: 'Medium' },
+                  { w: 600, label: 'Semibold' },
+                  { w: 700, label: 'Bold' },
+                ] as const).map((opt) => (
+                  <button
+                    key={opt.w}
+                    type="button"
+                    onClick={() => onUpdate({ readerFontWeight: opt.w })}
+                    style={{ fontWeight: opt.w }}
+                    className={cn(
+                      'py-1.5 px-1 rounded-xl text-[11px] border transition-colors text-center',
+                      readerFontWeight === opt.w
+                        ? 'bg-primary/20 border-primary text-foreground'
+                        : 'bg-surface-low border-transparent text-muted-foreground hover:text-foreground'
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
               </div>
             </div>
 
