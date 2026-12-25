@@ -39,65 +39,67 @@ export function WorkspaceTabBar({
 
   return (
     <div className="shrink-0 px-3 py-1.5 bg-card border-b border-border/60 flex items-center gap-1.5">
-      <button
-        type="button"
-        onClick={onSelectNote}
-        title={noteLabel}
-        aria-label={noteLabel}
-        aria-current={isNoteActive ? 'page' : undefined}
-        className={cn(
-          'h-9 rounded-full flex items-center justify-center gap-1.5 text-xs font-bold transition-all duration-200 overflow-hidden whitespace-nowrap',
-          isNoteActive
-            ? 'flex-1 px-4 bg-secondary text-secondary-foreground'
-            : 'w-11 shrink-0 bg-surface-low text-muted-foreground hover:text-foreground'
-        )}
-      >
-        <NoteIcon className="w-4 h-4 shrink-0" />
-        {isNoteActive && <span>{noteLabel}</span>}
-      </button>
+      <div className="inline-flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={onSelectNote}
+          title={noteLabel}
+          aria-label={noteLabel}
+          aria-current={isNoteActive ? 'page' : undefined}
+          className={cn(
+            'h-9 rounded-full inline-flex items-center justify-center gap-1.5 text-xs font-bold transition-all duration-200 overflow-hidden whitespace-nowrap shrink-0',
+            isNoteActive
+              ? 'px-3.5 bg-secondary text-secondary-foreground'
+              : 'w-9 bg-surface-low text-muted-foreground hover:text-foreground'
+          )}
+        >
+          <NoteIcon className="w-4 h-4 shrink-0" />
+          {isNoteActive && <span>{noteLabel}</span>}
+        </button>
 
-      <button
-        type="button"
-        onClick={onSelectBible}
-        title={bibleVersion ? `Bible (${bibleVersion})` : 'Bible'}
-        aria-label={bibleVersion ? `Bible (${bibleVersion})` : 'Bible'}
-        aria-current={isBibleActive ? 'page' : undefined}
-        className={cn(
-          'h-9 rounded-full flex items-center justify-center gap-1.5 text-xs font-bold transition-all duration-200 overflow-hidden whitespace-nowrap',
-          isBibleActive
-            ? 'flex-1 px-4 bg-secondary text-secondary-foreground'
-            : 'w-11 shrink-0 bg-surface-low text-muted-foreground hover:text-foreground'
-        )}
-      >
-        <BibleIcon className="w-4 h-4 shrink-0" />
-        {isBibleActive && (
-          <span>{bibleVersion ? `Bible (${bibleVersion})` : 'Bible'}</span>
-        )}
-      </button>
+        <button
+          type="button"
+          onClick={onSelectBible}
+          title={bibleVersion ? `Bible (${bibleVersion})` : 'Bible'}
+          aria-label={bibleVersion ? `Bible (${bibleVersion})` : 'Bible'}
+          aria-current={isBibleActive ? 'page' : undefined}
+          className={cn(
+            'h-9 rounded-full inline-flex items-center justify-center gap-1.5 text-xs font-bold transition-all duration-200 overflow-hidden whitespace-nowrap shrink-0',
+            isBibleActive
+              ? 'px-3.5 bg-secondary text-secondary-foreground'
+              : 'w-9 bg-surface-low text-muted-foreground hover:text-foreground'
+          )}
+        >
+          <BibleIcon className="w-4 h-4 shrink-0" />
+          {isBibleActive && (
+            <span>{bibleVersion ? `Bible (${bibleVersion})` : 'Bible'}</span>
+          )}
+        </button>
 
-      <button
-        type="button"
-        onClick={onSelectStudy}
-        title="Study"
-        aria-label="Study"
-        aria-current={isStudyActive ? 'page' : undefined}
-        className={cn(
-          'h-9 rounded-full flex items-center justify-center gap-1.5 text-xs font-bold transition-all duration-200 overflow-hidden whitespace-nowrap',
-          isStudyActive
-            ? 'flex-1 px-4 bg-secondary text-secondary-foreground'
-            : 'w-11 shrink-0 bg-surface-low text-muted-foreground hover:text-foreground'
-        )}
-      >
-        <BookA className="w-4 h-4 shrink-0" />
-        {isStudyActive && <span>Study</span>}
-      </button>
+        <button
+          type="button"
+          onClick={onSelectStudy}
+          title="Study"
+          aria-label="Study"
+          aria-current={isStudyActive ? 'page' : undefined}
+          className={cn(
+            'h-9 rounded-full inline-flex items-center justify-center gap-1.5 text-xs font-bold transition-all duration-200 overflow-hidden whitespace-nowrap shrink-0',
+            isStudyActive
+              ? 'px-3.5 bg-secondary text-secondary-foreground'
+              : 'w-9 bg-surface-low text-muted-foreground hover:text-foreground'
+          )}
+        >
+          <BookA className="w-4 h-4 shrink-0" />
+          {isStudyActive && <span>Study</span>}
+        </button>
+      </div>
 
       {showSplit && onToggleSplit && (
         <button
           type="button"
           onClick={onToggleSplit}
           className={cn(
-            'w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-colors',
+            'ml-auto w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-colors',
             splitActive
               ? 'bg-primary text-primary-foreground'
               : 'bg-surface-low text-muted-foreground hover:text-foreground'

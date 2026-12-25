@@ -1110,62 +1110,88 @@ export function App() {
           </Suspense>
         </div>
       ) : !activeNote && showNotesPage ? (
-        <div className="flex-1 overflow-y-auto">
-          <Suspense fallback={pageFallback}>
-            <NotesPage
-              notes={notes}
-              viewMode={settings.homeViewMode}
-              customTags={settings.customTags}
-              pendingAnchorLabel={
-                pendingBibleAnchor
-                  ? `${pendingBibleAnchor.anchor.reference} (${pendingBibleAnchor.anchor.version})`
-                  : null
-              }
-              pendingAnchorMode={pendingBibleAnchor?.mode}
-              onCancelPicker={() => {
-                setPendingBibleAnchor(null);
-                setShowNotesPage(false);
-                setBibleOnlyMode(true);
-              }}
-              onChangeViewMode={(mode) => updateSettings({ homeViewMode: mode })}
-              onAddCustomTag={handleAddCustomTag}
-              onCreateNote={(initialTag) => {
-                if (pendingBibleAnchor) {
-                  applyPendingAnchorToNote('NEW', initialTag);
-                } else {
-                  handleCreateNote(initialTag);
+        <div className="flex-1 flex flex-col overflow-hidden">
+          <WorkspaceTabBar
+            activeTab="note"
+            noteLabel="Notes"
+            bibleVersion={activeVersion}
+            onSelectNote={() => {
+              /* already on Notes */
+            }}
+            onSelectBible={() => {
+              setPendingBibleAnchor(null);
+              handleOpenBibleDirect();
+            }}
+            onSelectStudy={() => {
+              setPendingBibleAnchor(null);
+              setDictionaryTarget({
+                bookId: 43,
+                bookName: 'John',
+                chapter: 3,
+                verse: 16,
+                text: '',
+                version: activeVersion,
+                mode: 'global',
+              });
+            }}
+          />
+          <div className="flex-1 overflow-y-auto">
+            <Suspense fallback={pageFallback}>
+              <NotesPage
+                notes={notes}
+                viewMode={settings.homeViewMode}
+                customTags={settings.customTags}
+                pendingAnchorLabel={
+                  pendingBibleAnchor
+                    ? `${pendingBibleAnchor.anchor.reference} (${pendingBibleAnchor.anchor.version})`
+                    : null
                 }
-              }}
-              onOpenNote={(noteId) => {
-                if (pendingBibleAnchor) {
-                  applyPendingAnchorToNote(noteId);
-                } else {
+                pendingAnchorMode={pendingBibleAnchor?.mode}
+                onCancelPicker={() => {
+                  setPendingBibleAnchor(null);
+                  setShowNotesPage(false);
+                  setBibleOnlyMode(true);
+                }}
+                onChangeViewMode={(mode) => updateSettings({ homeViewMode: mode })}
+                onAddCustomTag={handleAddCustomTag}
+                onCreateNote={(initialTag) => {
+                  if (pendingBibleAnchor) {
+                    applyPendingAnchorToNote('NEW', initialTag);
+                  } else {
+                    handleCreateNote(initialTag);
+                  }
+                }}
+                onOpenNote={(noteId) => {
+                  if (pendingBibleAnchor) {
+                    applyPendingAnchorToNote(noteId);
+                  } else {
+                    setShowNotesPage(false);
+                    setBibleOnlyMode(false);
+                    handleOpenNote(noteId);
+                  }
+                }}
+                onDeleteNotes={(ids) => {
+                  const idSet = new Set(ids);
+                  setNotes((prev) => prev.filter((n) => !idSet.has(n.id)));
+                  if (activeNoteId && idSet.has(activeNoteId)) {
+                    setActiveNoteId(null);
+                  }
+                }}
+                onOpenHome={() => {
+                  setPendingBibleAnchor(null);
                   setShowNotesPage(false);
                   setBibleOnlyMode(false);
-                  handleOpenNote(noteId);
-                }
-              }}
-              onDeleteNotes={(ids) => {
-                const idSet = new Set(ids);
-                setNotes((prev) => prev.filter((n) => !idSet.has(n.id)));
-                if (activeNoteId && idSet.has(activeNoteId)) {
                   setActiveNoteId(null);
-                }
-              }}
-              onOpenHome={() => {
-                setPendingBibleAnchor(null);
-                setShowNotesPage(false);
-                setBibleOnlyMode(false);
-                setActiveNoteId(null);
-              }}
-              onOpenBible={handleOpenBibleDirect}
-              onOpenSettings={() => {
-                setSettingsFocusProfile(false);
-                setShowSettings(true);
-              }}
-              onSubmitSearch={(q) => setSearchResultsQuery(q)}
-            />
-          </Suspense>
+                }}
+                onOpenBible={handleOpenBibleDirect}
+                onOpenSettings={() => {
+                  setSettingsFocusProfile(false);
+                  setShowSettings(true);
+                }}
+                onSubmitSearch={(q) => setSearchResultsQuery(q)}
+              />
+            </Suspense>
+          </div>
         </div>
       ) : !activeNote && bibleOnlyMode ? (
         <div className="flex-1 flex flex-col overflow-hidden">
