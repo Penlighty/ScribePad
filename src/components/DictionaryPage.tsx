@@ -94,6 +94,8 @@ export function DictionaryPage({
   // Verse Strong's word tokens
   const [tokens, setTokens] = useState<StrongsWordToken[]>([]);
   const [tokensLoading, setTokensLoading] = useState(false);
+  const [tokensError, setTokensError] = useState('');
+  const [tokensRetryTick, setTokensRetryTick] = useState(0);
   const [selectedStrongs, setSelectedStrongs] = useState<string>('');
 
   // Offline download manager state (dictionaries + study packs)
@@ -132,6 +134,7 @@ export function DictionaryPage({
   useEffect(() => {
     let cancelled = false;
     setTokensLoading(true);
+    setTokensError('');
     fetchVerseStrongsTokens(selectedBookId, selectedChapter, selectedVerseNum)
       .then((list) => {
         if (cancelled) return;
@@ -146,6 +149,11 @@ export function DictionaryPage({
           }
         }
       })
+      .catch((err: any) => {
+        if (cancelled) return;
+        setTokens([]);
+        setTokensError(err?.message || 'Could not load Strong’s data.');
+      })
       .finally(() => {
         if (!cancelled) setTokensLoading(false);
       });
@@ -153,7 +161,7 @@ export function DictionaryPage({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedBookId, selectedChapter, selectedVerseNum]);
+  }, [selectedBookId, selectedChapter, selectedVerseNum, tokensRetryTick]);
 
   const runLookup = async (dictId: DictionaryId, term: string) => {
     const clean = term.trim();
@@ -506,6 +514,7 @@ export function DictionaryPage({
               bookId={selectedBookId}
               chapter={selectedChapter}
               verse={selectedVerseNum}
+              version={initialVerse?.version || 'NKJV'}
               isDownloaded={Boolean(studyMeta.crossrefs)}
               isDownloading={busyStudyId === 'crossrefs'}
               downloadPct={studyDlPct}
@@ -513,12 +522,12 @@ export function DictionaryPage({
               onDownload={() => void handleDownloadStudyPack('crossrefs')}
               onOpenPicker={() => setShowVersePicker(true)}
               onOpenVerse={onOpenVerse}
-              onInsertCrossRef={(refText) => {
+              onInsertCrossRef={(refText, quoteText) => {
                 if (!onInsertDefinition) return;
                 onInsertDefinition({
                   topic: `${activeBook.name} ${selectedChapter}:${selectedVerseNum} → ${refText}`,
-                  source: 'Cross-Ref',
-                  text: `Cross-reference to ${refText}`,
+                  source: initialVerse?.version || 'Cross-Ref',
+                  text: quoteText ? `“${quoteText}”` : `Cross-reference to ${refText}`,
                 });
               }}
             />
@@ -666,6 +675,17 @@ export function DictionaryPage({
                   </span>
                 )
               )}
+            </div>
+          ) : tokensError ? (
+            <div className="flex items-center justify-between gap-3 py-1">
+              <p className="text-xs text-muted-foreground leading-relaxed">{tokensError}</p>
+              <button
+                type="button"
+                onClick={() => setTokensRetryTick((t) => t + 1)}
+                className="px-3 py-1 rounded-full bg-secondary text-secondary-foreground text-[11px] font-bold shrink-0"
+              >
+                Retry
+              </button>
             </div>
           ) : (
             <p className="text-xs text-muted-foreground italic leading-relaxed">

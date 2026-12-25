@@ -1,14 +1,16 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   BookOpen,
   ChevronDown,
+  ChevronUp,
   Download,
   GitFork,
   List,
   Loader2,
+  X,
 } from 'lucide-react';
-import { getBookById } from '@/services/bible';
+import { fetchChapter, getBookById } from '@/services/bible';
 import { BibleArcDiagram } from '@/components/BibleArcDiagram';
 import {
   type CrossRefItem,
@@ -22,6 +24,7 @@ interface CrossReferencesTabProps {
   bookId: number;
   chapter: number;
   verse: number;
+  version?: string;
   isDownloaded: boolean;
   isDownloading: boolean;
   downloadPct: number;
@@ -29,13 +32,14 @@ interface CrossReferencesTabProps {
   onDownload: () => void;
   onOpenPicker: () => void;
   onOpenVerse?: (target: { bookId: number; chapter: number; verse: number }) => void;
-  onInsertCrossRef?: (refText: string) => void;
+  onInsertCrossRef?: (refText: string, quoteText?: string) => void;
 }
 
 export function CrossReferencesTab({
   bookId,
   chapter,
   verse,
+  version = 'NKJV',
   isDownloaded,
   isDownloading,
   downloadPct,
@@ -49,10 +53,22 @@ export function CrossReferencesTab({
   const [loading, setLoading] = useState(false);
   const [viewMode, setViewMode] = useState<'list' | 'arc'>('list');
 
+  // Filter by clicked connected book (shows all quoted verses for that book)
+  const [selectedBookFilter, setSelectedBookFilter] = useState<number | null>(null);
+  // Expanded individual verse quotes
+  const [expandedRefs, setExpandedRefs] = useState<Record<string, boolean>>({});
+  // Cached fetched quote text per cross-reference key
+  const [quotes, setQuotes] = useState<Record<string, string>>({});
+  const [quoteLoading, setQuoteLoading] = useState<Record<string, boolean>>({});
+  const chapterCacheRef = useRef<Map<string, Record<number, string>>>(new Map());
+  const listTopRef = useRef<HTMLDivElement | null>(null);
+
   const packInfo = STUDY_PACKS.find((p) => p.id === 'crossrefs')!;
   const book = getBookById(bookId);
 
   useEffect(() => {
+    setSelectedBookFilter(null);
+    setExpandedRefs({});
     if (!isDownloaded) {
       setItems([]);
       return;
@@ -71,22 +87,95 @@ export function CrossReferencesTab({
     };
   }, [bookId, chapter, verse, isDownloaded]);
 
+  const loadQuoteForItem = useCallback(
+    async (item: CrossRefItem) => {
+      if (!item.bookId || !item.chapter || !item.verse) return;
+      if (quotes[item.toRef]) return;
+      const chKey = `${version}_${item.bookId}_${item.chapter}`;
+      setQuoteLoading((prev) => ({ ...prev, [item.toRef]: true }));
+      try {
+        let verseMap = chapterCacheRef.current.get(chKey);
+        if (!verseMap) {
+          const verses = await fetchChapter(version, item.bookId, item.chapter);
+          verseMap = {};
+          for (const v of verses) {
+            verseMap[v.verse] = v.text.replace(/\s+/g, ' ').trim();
+          }
+          chapterCacheRef.current.set(chKey, verseMap);
+        }
+        const start = item.verse;
+        const end = item.endVerse && item.endVerse >= start ? Math.min(item.endVerse, start + 5) : start;
+        const parts: string[] = [];
+        for (let vn = start; vn <= end; vn++) {
+          if (verseMap[vn]) parts.push(end > start ? `${vn} ${verseMap[vn]}` : verseMap[vn]);
+        }
+        const text = parts.join(' ').trim();
+        setQuotes((prev) => ({
+          ...prev,
+          [item.toRef]: text || 'Verse text unavailable offline for this version.',
+        }));
+      } catch {
+        setQuotes((prev) => ({
+          ...prev,
+          [item.toRef]: 'Could not load verse text. Check your connection or download this version offline.',
+        }));
+      } finally {
+        setQuoteLoading((prev) => ({ ...prev, [item.toRef]: false }));
+      }
+    },
+    [quotes, version]
+  );
+
+  // When a user clicks a connected book, auto-load quotes for its connected verses
+  useEffect(() => {
+    if (selectedBookFilter === null) return;
+    const bookItems = items.filter((i) => i.bookId === selectedBookFilter).slice(0, 20);
+    for (const it of bookItems) {
+      if (!quotes[it.toRef] && !quoteLoading[it.toRef]) {
+        void loadQuoteForItem(it);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedBookFilter, items]);
+
+  const toggleVerseExpand = (item: CrossRefItem) => {
+    const next = !expandedRefs[item.toRef];
+    setExpandedRefs((prev) => ({ ...prev, [item.toRef]: next }));
+    if (next) void loadQuoteForItem(item);
+  };
+
   const topVotes = useMemo(() => Math.max(1, ...items.map((i) => i.votes)), [items]);
 
-  // Aggregate top connected books for the chart
+  // Aggregate top connected books (with bookId so each row is clickable)
   const bookDistribution = useMemo(() => {
-    const counts = new Map<string, number>();
+    const counts = new Map<number, { bookId: number; name: string; count: number }>();
     for (const item of items) {
       if (!item.bookId) continue;
-      const name = getBookById(item.bookId).name;
-      counts.set(name, (counts.get(name) || 0) + 1);
+      const existing = counts.get(item.bookId);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        counts.set(item.bookId, {
+          bookId: item.bookId,
+          name: getBookById(item.bookId).name,
+          count: 1,
+        });
+      }
     }
-    return Array.from(counts.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 6);
+    return Array.from(counts.values())
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 8);
   }, [items]);
 
-  const maxBookCount = Math.max(1, ...bookDistribution.map(([, c]) => c));
+  const maxBookCount = Math.max(1, ...bookDistribution.map((b) => b.count));
+
+  const visibleItems = useMemo(() => {
+    if (selectedBookFilter === null) return items;
+    return items.filter((i) => i.bookId === selectedBookFilter);
+  }, [items, selectedBookFilter]);
+
+  const activeBookFilterName =
+    selectedBookFilter !== null ? getBookById(selectedBookFilter).name : null;
 
   return (
     <div className="space-y-3">
@@ -136,7 +225,7 @@ export function CrossReferencesTab({
             )}
           >
             <Activity className="w-3.5 h-3.5" />
-            <span>Arc Diagram</span>
+            <span>Arc Chart</span>
           </button>
         </div>
       )}
@@ -148,7 +237,7 @@ export function CrossReferencesTab({
             <p className="text-sm font-extrabold">Treasury of Scripture Knowledge</p>
             <p className="text-xs text-muted-foreground max-w-xs mx-auto leading-relaxed">
               Download 340,000+ community-ranked cross-references from OpenBible.info (CC-BY) for
-              instant offline lookup &amp; the interactive Rainbow Arc Diagram ({formatPackSize(packInfo.expectedBytes)}).
+              instant offline lookup &amp; the interactive Arc Chart ({formatPackSize(packInfo.expectedBytes)}).
             </p>
           </div>
           <button
@@ -171,7 +260,14 @@ export function CrossReferencesTab({
           </button>
         </section>
       ) : viewMode === 'arc' ? (
-        <BibleArcDiagram bookId={bookId} chapter={chapter} />
+        <BibleArcDiagram
+          bookId={bookId}
+          chapter={chapter}
+          onJumpToBook={(targetBookId) => {
+            setSelectedBookFilter(targetBookId);
+            setViewMode('list');
+          }}
+        />
       ) : loading ? (
         <div className="rounded-2xl bg-card border border-border/60 px-4 py-10 flex items-center justify-center gap-2 text-xs text-muted-foreground">
           <Loader2 className="w-4 h-4 animate-spin" />
@@ -183,81 +279,168 @@ export function CrossReferencesTab({
         </div>
       ) : (
         <>
-          {/* Book Connection Distribution Chart */}
+          {/* Clickable Most Connected Books Distribution Chart */}
           {bookDistribution.length > 0 && (
-            <section className="rounded-2xl bg-card border border-border/60 p-3.5 space-y-2.5">
-              <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
-                Most Connected Books ({items.length} links)
-              </p>
-              <div className="space-y-1.5">
-                {bookDistribution.map(([name, count]) => (
-                  <div key={name} className="flex items-center gap-2.5">
-                    <span className="text-[11px] font-semibold w-24 truncate">{name}</span>
-                    <div className="flex-1 h-2.5 rounded-full bg-surface-low overflow-hidden">
-                      <div
-                        className="h-full rounded-full bg-secondary transition-all"
-                        style={{ width: `${Math.max(8, (count / maxBookCount) * 100)}%` }}
-                      />
-                    </div>
-                    <span className="text-[10px] font-bold text-muted-foreground w-6 text-right">
-                      {count}
-                    </span>
-                  </div>
-                ))}
+            <section className="rounded-2xl bg-card border border-border/60 p-3.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">
+                  Most Connected Books ({items.length} links)
+                </p>
+                <span className="text-[10px] text-muted-foreground">Tap book to quote</span>
+              </div>
+              <div className="space-y-1">
+                {bookDistribution.map((b) => {
+                  const isActive = selectedBookFilter === b.bookId;
+                  return (
+                    <button
+                      key={b.bookId}
+                      type="button"
+                      onClick={() => {
+                        setSelectedBookFilter(isActive ? null : b.bookId);
+                        if (!isActive) {
+                          setTimeout(() => {
+                            listTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                          }, 40);
+                        }
+                      }}
+                      className={cn(
+                        'w-full flex items-center gap-2.5 px-2 py-1.5 rounded-xl transition-colors text-left',
+                        isActive
+                          ? 'bg-secondary/15 ring-1 ring-secondary/40'
+                          : 'hover:bg-surface-low'
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          'text-[11px] w-24 truncate',
+                          isActive ? 'font-extrabold text-secondary' : 'font-semibold'
+                        )}
+                      >
+                        {b.name}
+                      </span>
+                      <div className="flex-1 h-2.5 rounded-full bg-surface-low overflow-hidden">
+                        <div
+                          className={cn(
+                            'h-full rounded-full transition-all',
+                            isActive ? 'bg-secondary' : 'bg-secondary/70'
+                          )}
+                          style={{ width: `${Math.max(8, (b.count / maxBookCount) * 100)}%` }}
+                        />
+                      </div>
+                      <span className="text-[10px] font-bold text-muted-foreground w-6 text-right">
+                        {b.count}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </section>
           )}
 
-          {/* Ranked Cross-References List */}
-          <section className="rounded-2xl bg-card border border-border/60 divide-y divide-border/50 overflow-hidden">
-            {items.slice(0, 60).map((item) => (
-              <div
-                key={item.toRef}
-                className="px-4 py-3 flex items-center justify-between gap-3"
+          <div ref={listTopRef} />
+
+          {/* Active book filter chip */}
+          {activeBookFilterName && (
+            <div className="flex items-center justify-between gap-2 px-1">
+              <p className="text-xs font-extrabold">
+                {activeBookFilterName} · {visibleItems.length} connected{' '}
+                {visibleItems.length === 1 ? 'verse' : 'verses'}
+              </p>
+              <button
+                type="button"
+                onClick={() => setSelectedBookFilter(null)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-low text-[10px] font-bold hover:bg-surface-mid transition-colors"
               >
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex items-center gap-2">
-                    <p className="text-xs font-extrabold truncate">{item.displayRef}</p>
-                    <span className="text-[10px] font-semibold text-muted-foreground">
-                      {item.votes} votes
-                    </span>
-                  </div>
-                  <div className="h-1.5 w-32 max-w-full rounded-full bg-surface-low overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-secondary/75"
-                      style={{ width: `${Math.max(8, (item.votes / topVotes) * 100)}%` }}
-                    />
-                  </div>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {hasActiveNote && onInsertCrossRef && (
+                <X className="w-3 h-3" />
+                <span>Show all</span>
+              </button>
+            </div>
+          )}
+
+          {/* Clickable Ranked Cross-References List with Quoted Verses */}
+          <section className="rounded-2xl bg-card border border-border/60 divide-y divide-border/50 overflow-hidden">
+            {visibleItems.slice(0, 60).map((item) => {
+              const showQuote =
+                selectedBookFilter !== null || Boolean(expandedRefs[item.toRef]);
+              const qText = quotes[item.toRef];
+              const qBusy = Boolean(quoteLoading[item.toRef]);
+
+              return (
+                <div key={item.toRef} className="px-4 py-3 space-y-2">
+                  <div className="flex items-center justify-between gap-3">
                     <button
                       type="button"
-                      onClick={() => onInsertCrossRef(item.displayRef)}
-                      className="px-2.5 py-1 rounded-full bg-secondary/15 text-secondary text-[10px] font-bold hover:bg-secondary/25 transition-colors"
+                      onClick={() => toggleVerseExpand(item)}
+                      className="min-w-0 flex-1 text-left space-y-1 group"
                     >
-                      Insert
+                      <div className="flex items-center gap-2">
+                        <p className="text-xs font-extrabold truncate group-hover:text-secondary transition-colors">
+                          {item.displayRef}
+                        </p>
+                        <span className="text-[10px] font-semibold text-muted-foreground">
+                          {item.votes} votes
+                        </span>
+                        {selectedBookFilter === null &&
+                          (showQuote ? (
+                            <ChevronUp className="w-3 h-3 text-muted-foreground shrink-0" />
+                          ) : (
+                            <ChevronDown className="w-3 h-3 text-muted-foreground shrink-0" />
+                          ))}
+                      </div>
+                      <div className="h-1.5 w-32 max-w-full rounded-full bg-surface-low overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-secondary/75"
+                          style={{ width: `${Math.max(8, (item.votes / topVotes) * 100)}%` }}
+                        />
+                      </div>
                     </button>
-                  )}
-                  {item.bookId && item.chapter && item.verse && onOpenVerse && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onOpenVerse({
-                          bookId: item.bookId!,
-                          chapter: item.chapter!,
-                          verse: item.verse!,
-                        })
-                      }
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-low text-foreground text-[10px] font-bold hover:bg-surface-mid transition-colors"
-                    >
-                      <BookOpen className="w-3 h-3" />
-                      <span>Read</span>
-                    </button>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {hasActiveNote && onInsertCrossRef && (
+                        <button
+                          type="button"
+                          onClick={() => onInsertCrossRef(item.displayRef, qText)}
+                          className="px-2.5 py-1 rounded-full bg-secondary/15 text-secondary text-[10px] font-bold hover:bg-secondary/25 transition-colors"
+                        >
+                          Insert
+                        </button>
+                      )}
+                      {item.bookId && item.chapter && item.verse && onOpenVerse && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenVerse({
+                              bookId: item.bookId!,
+                              chapter: item.chapter!,
+                              verse: item.verse!,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-low text-foreground text-[10px] font-bold hover:bg-surface-mid transition-colors"
+                        >
+                          <BookOpen className="w-3 h-3" />
+                          <span>Read</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {showQuote && (
+                    <div className="rounded-xl bg-surface-low/70 border-l-2 border-secondary/60 px-3 py-2">
+                      {qBusy && !qText ? (
+                        <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                          <span>Loading quote ({version})…</span>
+                        </div>
+                      ) : (
+                        <p className="text-xs leading-relaxed text-foreground/90">
+                          {qText ? `“${qText}”` : 'Tap to load verse text.'}
+                        </p>
+                      )}
+                    </div>
                   )}
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </section>
         </>
       )}

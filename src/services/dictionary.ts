@@ -464,30 +464,87 @@ export async function lookupDictionary(
  * Fetches Strong's-tagged KJV words for a specific verse so users can tap any word
  * (e.g. "loved G25") to study the original Hebrew or Greek root.
  */
+const strongsChapterMemCache = new Map<string, any[]>();
+const STRONGS_LS_PREFIX = 'scribepad_strongs_ch_v1_';
+
+function isNativeCapacitor(): boolean {
+  try {
+    return Boolean((window as any)?.Capacitor?.isNativePlatform?.());
+  } catch {
+    return false;
+  }
+}
+
 export async function fetchVerseStrongsTokens(
   bookId: number,
   chapter: number,
   verse: number
 ): Promise<StrongsWordToken[]> {
   const prefix = bookId <= 39 ? 'H' : 'G';
-  const urls = [
-    `${PROXY_BASE}/get-text/KJV/${bookId}/${chapter}/`,
-    `${DIRECT_BASE}/get-text/KJV/${bookId}/${chapter}/`,
-  ];
+  const cacheKey = `${bookId}_${chapter}`;
 
-  let data: any = null;
-  for (const url of urls) {
+  // 1. Check in-memory & localStorage chapter cache first (instant & offline-safe)
+  let data: any[] | null = strongsChapterMemCache.get(cacheKey) || null;
+  if (!data) {
     try {
-      const res = await fetch(url);
-      if (res.ok) {
-        data = await res.json();
-        break;
+      const rawStored = localStorage.getItem(`${STRONGS_LS_PREFIX}${cacheKey}`);
+      if (rawStored) {
+        const parsed = JSON.parse(rawStored);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          data = parsed;
+          strongsChapterMemCache.set(cacheKey, parsed);
+        }
       }
     } catch {
-      // try next base
+      // ignore storage errors
     }
   }
-  if (!Array.isArray(data)) return [];
+
+  // 2. Fetch live if not cached (skip Vite proxy on native Android; retry once on transient failure)
+  if (!data) {
+    const urls = isNativeCapacitor()
+      ? [
+          `${DIRECT_BASE}/get-text/KJV/${bookId}/${chapter}/`,
+          `${DIRECT_BASE}/get-text/KJV/${bookId}/${chapter}/`,
+        ]
+      : [
+          `${PROXY_BASE}/get-text/KJV/${bookId}/${chapter}/`,
+          `${DIRECT_BASE}/get-text/KJV/${bookId}/${chapter}/`,
+        ];
+
+    let fetchFailed = true;
+    for (let i = 0; i < urls.length; i++) {
+      const url = urls[i];
+      try {
+        const res = await fetch(url);
+        if (!res.ok) continue;
+        const ct = res.headers.get('content-type') || '';
+        if (ct && !ct.includes('json') && !ct.includes('text/plain')) continue;
+        const parsed = await res.json();
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          data = parsed;
+          fetchFailed = false;
+          strongsChapterMemCache.set(cacheKey, parsed);
+          try {
+            localStorage.setItem(`${STRONGS_LS_PREFIX}${cacheKey}`, JSON.stringify(parsed));
+          } catch {
+            // quota full — memory cache still works
+          }
+          break;
+        }
+      } catch {
+        // retry briefly on transient network hiccup
+        if (i === 0) {
+          await new Promise((r) => setTimeout(r, 250));
+        }
+      }
+    }
+
+    if (fetchFailed || !Array.isArray(data)) {
+      throw new Error('Could not load Strong’s data. Check your connection and tap Retry.');
+    }
+  }
+
   const row = data.find((v: any) => Number(v?.verse) === verse);
   if (!row?.text) return [];
 
