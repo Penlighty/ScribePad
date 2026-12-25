@@ -1,18 +1,22 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   BookOpen,
   ChevronDown,
   Download,
   GitFork,
+  List,
   Loader2,
 } from 'lucide-react';
 import { getBookById } from '@/services/bible';
+import { BibleArcDiagram } from '@/components/BibleArcDiagram';
 import {
   type CrossRefItem,
   formatPackSize,
   lookupCrossReferences,
   STUDY_PACKS,
 } from '@/services/study-data';
+import { cn } from '@/lib/utils';
 
 interface CrossReferencesTabProps {
   bookId: number;
@@ -43,6 +47,7 @@ export function CrossReferencesTab({
 }: CrossReferencesTabProps) {
   const [items, setItems] = useState<CrossRefItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [viewMode, setViewMode] = useState<'list' | 'arc'>('list');
 
   const packInfo = STUDY_PACKS.find((p) => p.id === 'crossrefs')!;
   const book = getBookById(bookId);
@@ -105,6 +110,37 @@ export function CrossReferencesTab({
         <ChevronDown className="w-4 h-4 text-muted-foreground shrink-0" />
       </button>
 
+      {isDownloaded && (
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setViewMode('list')}
+            className={cn(
+              'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold transition-colors',
+              viewMode === 'list'
+                ? 'bg-secondary text-secondary-foreground'
+                : 'bg-surface-low text-foreground hover:bg-surface-mid'
+            )}
+          >
+            <List className="w-3.5 h-3.5" />
+            <span>Verse List</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewMode('arc')}
+            className={cn(
+              'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold transition-colors',
+              viewMode === 'arc'
+                ? 'bg-secondary text-secondary-foreground'
+                : 'bg-surface-low text-foreground hover:bg-surface-mid'
+            )}
+          >
+            <Activity className="w-3.5 h-3.5" />
+            <span>Arc Diagram</span>
+          </button>
+        </div>
+      )}
+
       {!isDownloaded ? (
         <section className="rounded-2xl bg-card border border-border/60 px-5 py-8 text-center space-y-3">
           <GitFork className="w-8 h-8 mx-auto text-secondary/80" />
@@ -112,7 +148,7 @@ export function CrossReferencesTab({
             <p className="text-sm font-extrabold">Treasury of Scripture Knowledge</p>
             <p className="text-xs text-muted-foreground max-w-xs mx-auto leading-relaxed">
               Download 340,000+ community-ranked cross-references from OpenBible.info (CC-BY) for
-              instant offline lookup ({formatPackSize(packInfo.expectedBytes)}).
+              instant offline lookup &amp; the interactive Rainbow Arc Diagram ({formatPackSize(packInfo.expectedBytes)}).
             </p>
           </div>
           <button
@@ -134,6 +170,8 @@ export function CrossReferencesTab({
             )}
           </button>
         </section>
+      ) : viewMode === 'arc' ? (
+        <BibleArcDiagram bookId={bookId} chapter={chapter} />
       ) : loading ? (
         <div className="rounded-2xl bg-card border border-border/60 px-4 py-10 flex items-center justify-center gap-2 text-xs text-muted-foreground">
           <Loader2 className="w-4 h-4 animate-spin" />

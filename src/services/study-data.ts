@@ -755,3 +755,147 @@ export async function lookupCrossReferences(
     .sort((a, b) => b.votes - a.votes);
   return { items, needsDownload: false };
 }
+
+export interface ChapterArcEdge {
+  from: number; // 0..1188 chapter index
+  to: number; // 0..1188 chapter index
+  count: number; // verse cross-refs between these two chapters
+  maxVotes: number;
+}
+
+export interface BookArcRange {
+  id: number;
+  name: string;
+  startIdx: number;
+  endIdx: number; // exclusive
+  chapters: number;
+}
+
+export interface ChapterArcDataset {
+  totalChapters: number;
+  bookRanges: BookArcRange[];
+  chapterIndexByKey: Record<string, number>;
+  edges: ChapterArcEdge[];
+  totalVerseRefs: number;
+  needsDownload: boolean;
+}
+
+let arcDatasetCache: {
+  totalChapters: number;
+  bookRanges: BookArcRange[];
+  chapterIndexByKey: Record<string, number>;
+  edges: ChapterArcEdge[];
+  totalVerseRefs: number;
+} | null = null;
+
+function buildBookRanges() {
+  const bookRanges: BookArcRange[] = [];
+  const bookStartIdx: Record<number, number> = {};
+  const chapterIndexByKey: Record<string, number> = {};
+  let cursor = 0;
+  for (const b of BIBLE_BOOKS) {
+    const startIdx = cursor;
+    bookStartIdx[b.id] = startIdx;
+    for (let ch = 1; ch <= b.chapters; ch++) {
+      chapterIndexByKey[`${b.id}:${ch}`] = cursor;
+      cursor++;
+    }
+    bookRanges.push({
+      id: b.id,
+      name: b.name,
+      startIdx,
+      endIdx: cursor,
+      chapters: b.chapters,
+    });
+  }
+  return { totalChapters: cursor, bookRanges, bookStartIdx, chapterIndexByKey };
+}
+
+/**
+ * Aggregates the downloaded OpenBible.info TSK cross-references (~340k links)
+ * into chapter-to-chapter arc edges for the interactive BibleViz-style Rainbow Arc Diagram.
+ */
+export async function buildChapterArcData(): Promise<ChapterArcDataset> {
+  if (arcDatasetCache) {
+    return { ...arcDatasetCache, needsDownload: false };
+  }
+  if (!crossRefCache) {
+    const stored = await idbGet<Record<string, string[]>>('crossrefs');
+    if (stored) {
+      crossRefCache = stored;
+    } else {
+      const { totalChapters, bookRanges, chapterIndexByKey } = buildBookRanges();
+      return {
+        totalChapters,
+        bookRanges,
+        chapterIndexByKey,
+        edges: [],
+        totalVerseRefs: 0,
+        needsDownload: true,
+      };
+    }
+  }
+
+  const { totalChapters, bookRanges, bookStartIdx, chapterIndexByKey } = buildBookRanges();
+  const edgeMap = new Map<number, { count: number; maxVotes: number }>();
+  let totalVerseRefs = 0;
+
+  const parseChapIdx = (osis: string): number => {
+    const dot1 = osis.indexOf('.');
+    if (dot1 < 0) return -1;
+    const dot2 = osis.indexOf('.', dot1 + 1);
+    const bookCode = osis.slice(0, dot1);
+    const chStr = dot2 >= 0 ? osis.slice(dot1 + 1, dot2) : osis.slice(dot1 + 1);
+    const bookId = OSIS_TO_BOOK_ID[bookCode];
+    const ch = Number(chStr);
+    if (!bookId || !ch) return -1;
+    const start = bookStartIdx[bookId];
+    if (start === undefined) return -1;
+    return start + ch - 1;
+  };
+
+  for (const [fromKey, targets] of Object.entries(crossRefCache)) {
+    const fromIdx = parseChapIdx(fromKey);
+    if (fromIdx < 0 || fromIdx >= totalChapters) continue;
+    for (let i = 0; i < targets.length; i++) {
+      const entry = targets[i];
+      const pipe = entry.indexOf('|');
+      const toRaw = pipe >= 0 ? entry.slice(0, pipe) : entry;
+      const votes = pipe >= 0 ? Number(entry.slice(pipe + 1)) || 0 : 0;
+      const dash = toRaw.indexOf('-');
+      const toStart = dash >= 0 ? toRaw.slice(0, dash) : toRaw;
+      const toIdx = parseChapIdx(toStart);
+      if (toIdx < 0 || toIdx >= totalChapters || toIdx === fromIdx) continue;
+      totalVerseRefs++;
+      const a = fromIdx < toIdx ? fromIdx : toIdx;
+      const b = fromIdx < toIdx ? toIdx : fromIdx;
+      const packed = a * 2048 + b;
+      const prev = edgeMap.get(packed);
+      if (prev) {
+        prev.count += 1;
+        if (votes > prev.maxVotes) prev.maxVotes = votes;
+      } else {
+        edgeMap.set(packed, { count: 1, maxVotes: votes });
+      }
+    }
+  }
+
+  const edges: ChapterArcEdge[] = [];
+  for (const [packed, stat] of edgeMap.entries()) {
+    const from = Math.floor(packed / 2048);
+    const to = packed - from * 2048;
+    edges.push({ from, to, count: stat.count, maxVotes: stat.maxVotes });
+  }
+  // Sort weakest first so strongest/widest highlights layer cleanly on top
+  edges.sort((a, b) => a.count - b.count);
+
+  arcDatasetCache = {
+    totalChapters,
+    bookRanges,
+    chapterIndexByKey,
+    edges,
+    totalVerseRefs,
+  };
+  return { ...arcDatasetCache, needsDownload: false };
+}
+
