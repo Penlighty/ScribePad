@@ -40,10 +40,15 @@ export function BibleTimelineTab({
   const [events, setEvents] = useState<BiblicalEvent[]>([]);
   const [activeEra, setActiveEra] = useState<BiblicalEraId | 'all'>(initialEra);
   const [search, setSearch] = useState('');
+  const [eventLimit, setEventLimit] = useState(150);
 
   useEffect(() => {
     setActiveEra(initialEra);
   }, [initialEra]);
+
+  useEffect(() => {
+    setEventLimit(150);
+  }, [activeEra, search]);
 
   useEffect(() => {
     let cancelled = false;
@@ -250,7 +255,7 @@ export function BibleTimelineTab({
           </div>
         ) : (
           <div className="relative space-y-3 pl-5 before:content-[''] before:absolute before:left-[7px] before:top-2 before:bottom-2 before:w-[2px] before:bg-border/70">
-            {filteredEvents.slice(0, 150).map((ev) => {
+            {filteredEvents.slice(0, eventLimit).map((ev) => {
               const era = eraById[ev.era];
               const book = ev.bookId ? getBookById(ev.bookId) : null;
               return (
@@ -313,10 +318,24 @@ export function BibleTimelineTab({
                 </div>
               );
             })}
-            {filteredEvents.length > 150 && (
-              <p className="text-[11px] text-muted-foreground text-center pt-1">
-                Showing first 150 of {filteredEvents.length} events — narrow by era or search.
-              </p>
+            {filteredEvents.length > eventLimit && (
+              <div className="flex items-center justify-center gap-2 pt-2 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => setEventLimit((n) => n + 150)}
+                  className="px-3.5 py-1.5 rounded-full bg-surface-low hover:bg-surface-mid text-[11px] font-bold transition-colors"
+                >
+                  Show {Math.min(150, filteredEvents.length - eventLimit)} more (
+                  {eventLimit} of {filteredEvents.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEventLimit(filteredEvents.length)}
+                  className="px-3 py-1.5 rounded-full bg-surface-low hover:bg-surface-mid text-[11px] font-semibold text-muted-foreground transition-colors"
+                >
+                  Show all
+                </button>
+              </div>
             )}
           </div>
         )}

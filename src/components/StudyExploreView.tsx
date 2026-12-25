@@ -137,6 +137,8 @@ export function StudyExploreView({
   // Topics state
   const [topics, setTopics] = useState<BibleTopicEntry[]>([]);
   const [topicsLoading, setTopicsLoading] = useState(false);
+  const [expandedTopics, setExpandedTopics] = useState<Record<string, boolean>>({});
+  const [expandedTopicRefs, setExpandedTopicRefs] = useState<Record<string, boolean>>({});
   const [expandedRefQuote, setExpandedRefQuote] = useState<Record<string, string>>({});
   const [activeTopicRefKey, setActiveTopicRefKey] = useState<string | null>(null);
   const [refLoading, setRefLoading] = useState(false);
@@ -208,7 +210,7 @@ export function StudyExploreView({
           setPeopleFullPack(pRes.isFullPack);
           if (clean && downloadedDictMeta.EASTON) {
             const eRes = await lookupDictionary('EASTON', clean);
-            setEastonEntries(eRes.entries.slice(0, 6));
+            setEastonEntries(eRes.entries.slice(0, 20));
           } else {
             setEastonEntries([]);
           }
@@ -751,7 +753,7 @@ export function StudyExploreView({
                       onSaveToNote({
                         topic: entry.topic,
                         source: lexicons.find((d) => d.id === entry.source)?.shortLabel || entry.source,
-                        text: entry.plainText.slice(0, 600),
+                        text: entry.plainText,
                       })
                     }
                     className="px-2.5 py-1 rounded-full bg-surface-low hover:bg-primary/25 text-[11px] font-bold shrink-0 transition-colors"
@@ -801,7 +803,7 @@ export function StudyExploreView({
             <div className="rounded-2xl bg-card border border-border/60 px-3.5 py-2.5 flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-xs font-bold">Essential Starter Topics</p>
-                <p className="text-[11px] text-muted-foreground truncate">
+                <p className="text-[11px] text-muted-foreground">
                   Download Nave’s Topical Bible (5,300+ topics · ~{formatDictSize(NAVES_EXPECTED_BYTES)})
                 </p>
               </div>
@@ -861,15 +863,17 @@ export function StudyExploreView({
                       onSaveToNote({
                         topic: `Topic: ${topic.title}`,
                         source: "Nave's Topical Bible",
-                        text: topic.subPoints
-                          .slice(0, 4)
-                          .map(
-                            (sp) =>
-                              `${sp.summary} (${sp.refs
-                                .slice(0, 3)
-                                .map((r) => r.displayRef)
-                                .join(', ')})`
-                          )
+                        text: [
+                          ...topic.subPoints.map((sp) => {
+                            const refText = sp.refs.map((r) => r.displayRef).join(', ');
+                            if (sp.summary && refText) return `${sp.summary} (${refText})`;
+                            return sp.summary || refText;
+                          }),
+                          ...(topic.seeAlso.length > 0
+                            ? [`See also: ${topic.seeAlso.join(', ')}`]
+                            : []),
+                        ]
+                          .filter(Boolean)
                           .join(' • '),
                       })
                     }
@@ -880,36 +884,103 @@ export function StudyExploreView({
                 </div>
 
                 <div className="space-y-2">
-                  {topic.subPoints.slice(0, 6).map((sp, spIdx) => (
-                    <div key={spIdx} className="space-y-1">
-                      {sp.summary && (
-                        <p className="text-xs font-semibold text-foreground/90">{sp.summary}</p>
-                      )}
-                      {sp.refs.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5">
-                          {sp.refs.slice(0, 6).map((ref) => {
-                            const refKey = `${topic.id}:${ref.displayRef}`;
-                            const isOpen = activeTopicRefKey === refKey;
-                            return (
+                  {(expandedTopics[topic.id] || topic.subPoints.length <= 8
+                    ? topic.subPoints
+                    : topic.subPoints.slice(0, 8)
+                  ).map((sp, spIdx) => {
+                    const spRefsKey = `${topic.id}:sp:${spIdx}`;
+                    const showAllRefs = !!expandedTopicRefs[spRefsKey] || sp.refs.length <= 10;
+                    const visibleRefs = showAllRefs ? sp.refs : sp.refs.slice(0, 10);
+                    return (
+                      <div key={spIdx} className="space-y-1">
+                        {sp.summary && (
+                          <p className="text-xs font-semibold text-foreground/90">{sp.summary}</p>
+                        )}
+                        {sp.refs.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5">
+                            {visibleRefs.map((ref) => {
+                              const refKey = `${topic.id}:${ref.displayRef}`;
+                              const isOpen = activeTopicRefKey === refKey;
+                              return (
+                                <button
+                                  key={ref.displayRef}
+                                  type="button"
+                                  onClick={() => void loadTopicRefQuote(topic.id, ref)}
+                                  className={cn(
+                                    'px-2 py-0.5 rounded-full text-[11px] font-bold transition-colors',
+                                    isOpen
+                                      ? 'bg-secondary text-secondary-foreground'
+                                      : 'bg-surface-low hover:bg-surface-mid text-foreground'
+                                  )}
+                                >
+                                  {ref.displayRef}
+                                </button>
+                              );
+                            })}
+                            {sp.refs.length > 10 && (
                               <button
-                                key={ref.displayRef}
                                 type="button"
-                                onClick={() => void loadTopicRefQuote(topic.id, ref)}
-                                className={cn(
-                                  'px-2 py-0.5 rounded-full text-[11px] font-bold transition-colors',
-                                  isOpen
-                                    ? 'bg-secondary text-secondary-foreground'
-                                    : 'bg-surface-low hover:bg-surface-mid text-foreground'
-                                )}
+                                onClick={() =>
+                                  setExpandedTopicRefs((prev) => ({
+                                    ...prev,
+                                    [spRefsKey]: !prev[spRefsKey],
+                                  }))
+                                }
+                                className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-surface-mid/70 hover:bg-surface-high text-muted-foreground transition-colors"
                               >
-                                {ref.displayRef}
+                                {showAllRefs ? 'Show fewer' : `+${sp.refs.length - 10} more`}
                               </button>
-                            );
-                          })}
-                        </div>
-                      )}
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  {topic.subPoints.length > 8 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedTopics((prev) => ({
+                          ...prev,
+                          [topic.id]: !prev[topic.id],
+                        }))
+                      }
+                      className="text-[11px] font-bold text-secondary hover:underline pt-0.5"
+                    >
+                      {expandedTopics[topic.id]
+                        ? 'Show fewer points'
+                        : `Show all ${topic.subPoints.length} points`}
+                    </button>
+                  )}
+
+                  {topic.seeAlso && topic.seeAlso.length > 0 && (
+                    <div className="pt-1 flex flex-wrap items-center gap-1.5">
+                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">
+                        See also:
+                      </span>
+                      {Array.from(
+                        new Set(
+                          topic.seeAlso
+                            .flatMap((entry) => entry.split(/\s*[;,]\s*/))
+                            .map((s) => s.trim())
+                            .filter(Boolean)
+                        )
+                      ).map((related) => (
+                        <button
+                          key={related}
+                          type="button"
+                          onClick={() => {
+                            setQuery(related);
+                            void runSearch(related, 'topics');
+                          }}
+                          className="px-2 py-0.5 rounded-full bg-surface-low hover:bg-surface-mid text-[11px] font-semibold text-foreground transition-colors"
+                        >
+                          {related}
+                        </button>
+                      ))}
                     </div>
-                  ))}
+                  )}
                 </div>
 
                 {/* Expanded quote preview when user taps any verse pill inside this topic */}
@@ -983,7 +1054,7 @@ export function StudyExploreView({
             <div className="rounded-2xl bg-card border border-border/60 px-3.5 py-2.5 flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-xs font-bold">Key Bible People ({peopleList.length})</p>
-                <p className="text-[11px] text-muted-foreground truncate">
+                <p className="text-[11px] text-muted-foreground">
                   Get all 3,068 Bible characters &amp; biographies (4.8 MB)
                 </p>
               </div>
@@ -1069,7 +1140,7 @@ export function StudyExploreView({
                           onSaveToNote({
                             topic: entry.topic,
                             source: eastonInfo.shortLabel,
-                            text: entry.plainText.slice(0, 600),
+                            text: entry.plainText,
                           })
                         }
                         className="px-2.5 py-1 rounded-full bg-surface-low hover:bg-primary/25 text-[10px] font-bold shrink-0 transition-colors"
@@ -1087,7 +1158,7 @@ export function StudyExploreView({
                 <div className="rounded-2xl bg-card border border-border/60 p-4 flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-xs font-bold">{eastonInfo.name}</p>
-                    <p className="text-[11px] text-muted-foreground truncate">
+                    <p className="text-[11px] text-muted-foreground">
                       Add full historical entries on customs, tribes &amp; events (
                       {formatDictSize(eastonInfo.expectedBytes)})
                     </p>

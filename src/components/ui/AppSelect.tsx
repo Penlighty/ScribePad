@@ -356,8 +356,8 @@ export function AppSelect({
                             )}
                           >
                             <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-2 min-w-0">
-                                <span className="text-xs truncate">{opt.label}</span>
+                              <div className="flex items-start gap-2 min-w-0 flex-wrap">
+                                <span className="text-xs leading-snug break-words">{opt.label}</span>
                                 {opt.badge && (
                                   <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[9px] font-bold shrink-0">
                                     {opt.badge}
@@ -365,7 +365,7 @@ export function AppSelect({
                                 )}
                               </div>
                               {opt.hint && (
-                                <p className="text-[10px] text-muted-foreground truncate mt-0.5 font-normal">
+                                <p className="text-[10px] text-muted-foreground mt-0.5 font-normal leading-snug break-words">
                                   {opt.hint}
                                 </p>
                               )}

@@ -196,8 +196,8 @@ export function StudyLibrarySheet({
           <div key={p.id} className="px-4 py-3 space-y-2">
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <p className="text-xs font-bold truncate">{p.name}</p>
-                <p className="text-[11px] text-muted-foreground truncate">
+                <p className="text-xs font-bold leading-snug">{p.name}</p>
+                <p className="text-[11px] text-muted-foreground leading-snug">
                   {meta
                     ? `Downloaded · ${meta.itemCount.toLocaleString()} items · ${formatPackSize(meta.sizeBytes)}`
                     : `~${formatPackSize(p.expectedBytes)} · ${p.description}`}
@@ -251,8 +251,8 @@ export function StudyLibrarySheet({
       <div className="px-4 py-3 space-y-2">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-xs font-bold truncate">Nave’s Topical Bible (5,300+ Topics)</p>
-            <p className="text-[11px] text-muted-foreground truncate">
+            <p className="text-xs font-bold leading-snug">Nave’s Topical Bible (5,300+ Topics)</p>
+            <p className="text-[11px] text-muted-foreground leading-snug">
               {topicsMeta
                 ? `Downloaded · ${topicsMeta.topicCount.toLocaleString()} topics · ${formatPackSize(topicsMeta.sizeBytes)}`
                 : `~${formatPackSize(NAVES_EXPECTED_BYTES)} · Browse verses by theme & doctrine`}
@@ -313,8 +313,8 @@ export function StudyLibrarySheet({
           <div key={d.id} className="px-4 py-3 space-y-2">
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <p className="text-xs font-bold truncate">{d.name}</p>
-                <p className="text-[11px] text-muted-foreground truncate">
+                <p className="text-xs font-bold leading-snug">{d.name}</p>
+                <p className="text-[11px] text-muted-foreground leading-snug">
                   {meta
                     ? `Downloaded · ${meta.entryCount.toLocaleString()} entries · ${formatDictSize(meta.sizeBytes)}`
                     : `~${formatDictSize(d.expectedBytes)} · ${d.supportsLiveLookup ? 'Works online · download for offline' : 'Download required'}`}
@@ -373,8 +373,8 @@ export function StudyLibrarySheet({
       <div className="px-4 py-3 space-y-2">
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-xs font-bold truncate">Bible History Chart (Adams, 1871)</p>
-            <p className="text-[11px] text-muted-foreground truncate">
+            <p className="text-xs font-bold leading-snug">Bible History Chart (Adams, 1871)</p>
+            <p className="text-[11px] text-muted-foreground leading-snug">
               {adamsMeta
                 ? `Downloaded · 40 HD quadrants · ${formatPackSize(adamsMeta.sizeBytes)}`
                 : `~${formatPackSize(ADAMS_ESTIMATED_OFFLINE_BYTES)} · 2×2 HD panels (live deep zoom online)`}

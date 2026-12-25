@@ -55,9 +55,14 @@ export function BibleMapsTab({
   const [places, setPlaces] = useState<BiblicalPlace[]>([]);
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<PlaceTypeFilter>('All');
+  const [placeLimit, setPlaceLimit] = useState(60);
   const [selectedPlace, setSelectedPlace] = useState<BiblicalPlace | null>(null);
   const [showRoutes, setShowRoutes] = useState(true);
   const [activeRouteId, setActiveRouteId] = useState<string>('all');
+
+  useEffect(() => {
+    setPlaceLimit(60);
+  }, [search, typeFilter]);
 
   // Zoom / Pan state
   const [zoom, setZoom] = useState(1);
@@ -474,7 +479,7 @@ export function BibleMapsTab({
                   className="w-2.5 h-2.5 rounded-full shrink-0"
                   style={{ backgroundColor: TYPE_COLOR[selectedPlace.type] || '#b55656' }}
                 />
-                <h2 className="text-sm font-extrabold tracking-tight truncate">
+                <h2 className="text-sm font-extrabold tracking-tight leading-snug">
                   {selectedPlace.name}
                 </h2>
               </div>
@@ -511,34 +516,46 @@ export function BibleMapsTab({
           </p>
           <span className="text-[10px] text-muted-foreground">Tap to locate on map</span>
         </div>
-        <div className="max-h-60 overflow-y-auto divide-y divide-border/40">
-          {filteredPlaces.slice(0, 60).map((p) => (
+        <div className="max-h-72 overflow-y-auto divide-y divide-border/40">
+          {filteredPlaces.slice(0, placeLimit).map((p) => (
             <button
               key={p.id}
               type="button"
               onClick={() => focusPlace(p)}
               className={cn(
-                'w-full px-3.5 py-2.5 text-left flex items-center justify-between gap-3 hover:bg-surface-low transition-colors',
+                'w-full px-3.5 py-2.5 text-left flex items-start justify-between gap-3 hover:bg-surface-low transition-colors',
                 selectedPlace?.id === p.id && 'bg-secondary/10'
               )}
             >
-              <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex items-start gap-2.5 min-w-0">
                 <MapPin
-                  className="w-3.5 h-3.5 shrink-0"
+                  className="w-3.5 h-3.5 shrink-0 mt-0.5"
                   style={{ color: TYPE_COLOR[p.type] || '#b55656' }}
                 />
                 <div className="min-w-0">
-                  <p className="text-xs font-bold truncate">{p.name}</p>
+                  <p className="text-xs font-bold leading-snug">{p.name}</p>
                   {p.comment && (
-                    <p className="text-[11px] text-muted-foreground truncate">{p.comment}</p>
+                    <p className="text-[11px] text-muted-foreground leading-snug">{p.comment}</p>
                   )}
                 </div>
               </div>
-              <span className="text-[10px] font-semibold text-muted-foreground shrink-0">
+              <span className="text-[10px] font-semibold text-muted-foreground shrink-0 pt-0.5">
                 {p.verseCount > 0 ? `${p.verseCount}v` : p.type}
               </span>
             </button>
           ))}
+          {filteredPlaces.length > placeLimit && (
+            <div className="p-2.5 text-center bg-surface-low/30">
+              <button
+                type="button"
+                onClick={() => setPlaceLimit((n) => n + 60)}
+                className="px-3.5 py-1.5 rounded-full bg-surface-low hover:bg-surface-mid text-[11px] font-bold transition-colors"
+              >
+                Show {Math.min(60, filteredPlaces.length - placeLimit)} more places (
+                {placeLimit} of {filteredPlaces.length})
+              </button>
+            </div>
+          )}
         </div>
       </section>
     </div>

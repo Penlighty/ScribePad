@@ -32,6 +32,7 @@ export interface DownloadedStudyMeta {
   downloadedAt: string;
   itemCount: number;
   sizeBytes: number;
+  formatVersion?: number;
 }
 
 export interface BiblicalPlace {
@@ -720,6 +721,60 @@ let crossRefCache: Record<string, string[]> | null = null;
 let chaptersCache: Record<string, ChapterIndexEntry> | null = null;
 const onlineBookXrefCache = new Map<number, Record<string, string[]>>();
 
+const FULL_SUMMARY_FORMAT_VERSION = 2;
+
+function parsePlacesJson(text: string): BiblicalPlace[] {
+  const raw = JSON.parse(text) as any[];
+  const places: BiblicalPlace[] = [];
+  for (const row of raw) {
+    const f = row?.fields;
+    if (!f) continue;
+    const lat = Number(f.latitude ?? f.openBibleLat);
+    const lon = Number(f.longitude ?? f.openBibleLong);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    const rawDict = Array.isArray(f.dictText) ? f.dictText[0] || '' : '';
+    places.push({
+      id: row.id || f.placeLookup || f.displayTitle,
+      name: f.displayTitle || f.kjvName || 'Unknown',
+      type: f.featureType || 'Place',
+      lat,
+      lon,
+      comment: f.comment || '',
+      summary: stripMarkdownLinks(String(rawDict)),
+      verseCount: Number(f.verseCount) || 0,
+      verseIds: Array.isArray(f.verses) ? f.verses : undefined,
+    });
+  }
+  places.sort((a, b) => b.verseCount - a.verseCount || a.name.localeCompare(b.name));
+  return places;
+}
+
+function parsePeopleJson(text: string): BiblicalPerson[] {
+  const raw = JSON.parse(text) as any[];
+  const people: BiblicalPerson[] = [];
+  for (const row of raw) {
+    const f = row?.fields;
+    if (!f || !f.displayTitle) continue;
+    const rawDict = typeof f.dictText === 'string'
+      ? f.dictText
+      : Array.isArray(f.dictText)
+        ? f.dictText[0] || ''
+        : f.dictionaryText || '';
+    people.push({
+      id: row.id || f.personLookup || f.displayTitle,
+      name: String(f.displayTitle || f.name).trim(),
+      gender: typeof f.gender === 'string' ? f.gender : undefined,
+      birthYear: f.birthYear ? formatYear(Number(f.birthYear)) : undefined,
+      deathYear: f.deathYear ? formatYear(Number(f.deathYear)) : undefined,
+      summary: stripMarkdownLinks(String(rawDict)),
+      verseCount: Number(f.verseCount) || 0,
+      verseIds: Array.isArray(f.verses) ? f.verses : undefined,
+    });
+  }
+  people.sort((a, b) => b.verseCount - a.verseCount || a.name.localeCompare(b.name));
+  return people;
+}
+
 export async function downloadStudyPack(
   id: StudyPackId,
   onProgress?: (pct: number) => void
@@ -759,54 +814,12 @@ export async function downloadStudyPack(
   let payloadToStore: any;
 
   if (id === 'places') {
-    const raw = JSON.parse(text) as any[];
-    const places: BiblicalPlace[] = [];
-    for (const row of raw) {
-      const f = row?.fields;
-      if (!f) continue;
-      const lat = Number(f.latitude ?? f.openBibleLat);
-      const lon = Number(f.longitude ?? f.openBibleLong);
-      if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
-      const rawDict = Array.isArray(f.dictText) ? f.dictText[0] || '' : '';
-      places.push({
-        id: row.id || f.placeLookup || f.displayTitle,
-        name: f.displayTitle || f.kjvName || 'Unknown',
-        type: f.featureType || 'Place',
-        lat,
-        lon,
-        comment: f.comment || '',
-        summary: stripMarkdownLinks(rawDict).slice(0, 420),
-        verseCount: Number(f.verseCount) || 0,
-        verseIds: Array.isArray(f.verses) ? f.verses : undefined,
-      });
-    }
-    places.sort((a, b) => b.verseCount - a.verseCount || a.name.localeCompare(b.name));
+    const places = parsePlacesJson(text);
     itemCount = places.length;
     payloadToStore = places;
     placesCache = places;
   } else if (id === 'people') {
-    const raw = JSON.parse(text) as any[];
-    const people: BiblicalPerson[] = [];
-    for (const row of raw) {
-      const f = row?.fields;
-      if (!f || !f.displayTitle) continue;
-      const rawDict = typeof f.dictText === 'string'
-        ? f.dictText
-        : Array.isArray(f.dictText)
-          ? f.dictText[0] || ''
-          : f.dictionaryText || '';
-      people.push({
-        id: row.id || f.personLookup || f.displayTitle,
-        name: String(f.displayTitle || f.name).trim(),
-        gender: typeof f.gender === 'string' ? f.gender : undefined,
-        birthYear: f.birthYear ? formatYear(Number(f.birthYear)) : undefined,
-        deathYear: f.deathYear ? formatYear(Number(f.deathYear)) : undefined,
-        summary: stripMarkdownLinks(String(rawDict)).slice(0, 440),
-        verseCount: Number(f.verseCount) || 0,
-        verseIds: Array.isArray(f.verses) ? f.verses : undefined,
-      });
-    }
-    people.sort((a, b) => b.verseCount - a.verseCount || a.name.localeCompare(b.name));
+    const people = parsePeopleJson(text);
     itemCount = people.length;
     payloadToStore = people;
     peopleCache = people;
@@ -899,6 +912,7 @@ export async function downloadStudyPack(
     downloadedAt: new Date().toISOString(),
     itemCount,
     sizeBytes: text.length,
+    formatVersion: FULL_SUMMARY_FORMAT_VERSION,
   };
   const allMeta = getDownloadedStudyMeta();
   allMeta[id] = meta;
@@ -932,10 +946,56 @@ export async function removeStudyPack(id: StudyPackId): Promise<void> {
   saveMeta(allMeta);
 }
 
+async function tryUpgradePackFromDeviceOrOnline<T>(
+  id: 'places' | 'people',
+  parser: (text: string) => T[]
+): Promise<T[] | null> {
+  const info = STUDY_PACKS.find((p) => p.id === id);
+  const fs = getCapFS();
+  if (fs && info) {
+    try {
+      const file = await fs.readFile({
+        path: `${DEVICE_DIR}/${info.filename}`,
+        directory: 'DOCUMENTS',
+        encoding: 'utf8',
+      });
+      if (file?.data) {
+        const parsed = parser(file.data);
+        await idbSet(id, parsed);
+        const allMeta = getDownloadedStudyMeta();
+        if (allMeta[id]) {
+          allMeta[id] = { ...allMeta[id]!, formatVersion: FULL_SUMMARY_FORMAT_VERSION };
+          saveMeta(allMeta);
+        }
+        return parsed;
+      }
+    } catch {
+      // fall through to online refresh if available
+    }
+  }
+  if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+    try {
+      await downloadStudyPack(id);
+      return await idbGet<T[]>(id);
+    } catch {
+      // ignore network failures offline
+    }
+  }
+  return null;
+}
+
 export async function loadPlaces(): Promise<{ places: BiblicalPlace[]; isFullPack: boolean }> {
   if (placesCache) return { places: placesCache, isFullPack: true };
   const stored = await idbGet<BiblicalPlace[]>('places');
   if (stored && stored.length > 0) {
+    const meta = getDownloadedStudyMeta().places;
+    if (!meta?.formatVersion || meta.formatVersion < FULL_SUMMARY_FORMAT_VERSION) {
+      const upgraded = await tryUpgradePackFromDeviceOrOnline('places', parsePlacesJson);
+      if (upgraded && upgraded.length > 0) {
+        placesCache = upgraded;
+        return { places: upgraded, isFullPack: true };
+      }
+    }
     placesCache = stored;
     return { places: stored, isFullPack: true };
   }
@@ -946,6 +1006,14 @@ export async function loadPeople(): Promise<{ people: BiblicalPerson[]; isFullPa
   if (peopleCache) return { people: peopleCache, isFullPack: true };
   const stored = await idbGet<BiblicalPerson[]>('people');
   if (stored && stored.length > 0) {
+    const meta = getDownloadedStudyMeta().people;
+    if (!meta?.formatVersion || meta.formatVersion < FULL_SUMMARY_FORMAT_VERSION) {
+      const upgraded = await tryUpgradePackFromDeviceOrOnline('people', parsePeopleJson);
+      if (upgraded && upgraded.length > 0) {
+        peopleCache = upgraded;
+        return { people: upgraded, isFullPack: true };
+      }
+    }
     peopleCache = stored;
     return { people: stored, isFullPack: true };
   }
@@ -957,20 +1025,20 @@ export async function searchPeople(
 ): Promise<{ people: BiblicalPerson[]; isFullPack: boolean }> {
   const { people, isFullPack } = await loadPeople();
   const q = rawQuery.trim().toLowerCase();
-  if (!q) return { people: people.slice(0, 15), isFullPack };
+  if (!q) return { people: people.slice(0, 24), isFullPack };
   const exact: BiblicalPerson[] = [];
   const prefix: BiblicalPerson[] = [];
   const contains: BiblicalPerson[] = [];
   for (const p of people) {
     const n = p.name.toLowerCase();
     if (n === q) exact.push(p);
-    else if (n.startsWith(q) && prefix.length < 10) prefix.push(p);
-    else if ((n.includes(q) || p.summary.toLowerCase().includes(q)) && contains.length < 8) {
+    else if (n.startsWith(q) && prefix.length < 16) prefix.push(p);
+    else if ((n.includes(q) || p.summary.toLowerCase().includes(q)) && contains.length < 18) {
       contains.push(p);
     }
-    if (exact.length >= 4 && prefix.length >= 10) break;
+    if (exact.length >= 6 && prefix.length >= 16 && contains.length >= 18) break;
   }
-  return { people: [...exact, ...prefix, ...contains].slice(0, 12), isFullPack };
+  return { people: [...exact, ...prefix, ...contains].slice(0, 30), isFullPack };
 }
 
 export async function loadTimeline(): Promise<{ events: BiblicalEvent[]; isFullPack: boolean }> {
@@ -1127,10 +1195,10 @@ export async function getChapterContext(params: {
   if (verseSet) {
     matchedPlaces = places
       .filter((p) => p.verseIds?.some((id) => verseSet.has(id)))
-      .slice(0, 14);
+      .slice(0, 24);
     matchedPeople = people
       .filter((p) => p.verseIds?.some((id) => verseSet.has(id)))
-      .slice(0, 16);
+      .slice(0, 24);
     matchedEvents = events.filter(
       (ev) =>
         ev.verseIds?.some((id) => verseSet.has(id)) ||
@@ -1157,12 +1225,12 @@ export async function getChapterContext(params: {
     if (matchedPlaces.length === 0) {
       matchedPlaces = places
         .filter((p) => matchName(p.name, AMBIGUOUS_PLACE_NAMES))
-        .slice(0, 10);
+        .slice(0, 24);
     }
     if (matchedPeople.length === 0) {
       matchedPeople = people
         .filter((p) => matchName(p.name, AMBIGUOUS_PERSON_NAMES))
-        .slice(0, 12);
+        .slice(0, 24);
     }
   }
 
@@ -1173,7 +1241,7 @@ export async function getChapterContext(params: {
   if (matchedEvents.length === 0) {
     matchedEvents = events
       .filter((ev) => ev.bookId === bookId || ev.era === intro.era)
-      .slice(0, 4);
+      .slice(0, 8);
   }
 
   const primaryEra =
@@ -1182,7 +1250,7 @@ export async function getChapterContext(params: {
   return {
     places: matchedPlaces,
     people: matchedPeople,
-    events: matchedEvents.slice(0, 6),
+    events: matchedEvents.slice(0, 12),
     era: primaryEra,
     writer: chEntry?.writer || intro.author,
     exactMatched: Boolean(verseSet),

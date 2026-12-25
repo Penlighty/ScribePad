@@ -199,7 +199,6 @@ export function parseNaveLineRefs(line: string): { summary: string; refs: TopicR
       seen.add(displayRef);
       refs.push({ displayRef, bookId, chapter: ch, verse: v1, endVerse: endV });
     }
-    if (refs.length >= 12) break;
   }
 
   // Strip Scripture citations cleanly without eating leading digits of book names like 1JN or 2CO
@@ -248,7 +247,7 @@ function parseRawEntry(subject: string, rawEntry: string): BibleTopicEntry {
     title: toTitleCase(subject),
     summary: firstSummaries || `Scripture references on ${toTitleCase(subject)}`,
     subPoints,
-    seeAlso: seeAlso.slice(0, 8),
+    seeAlso,
     rawEntry,
   };
 }
@@ -520,7 +519,7 @@ export async function searchTopics(
 
   if (full && full.length > 0) {
     if (!q) {
-      return { topics: STARTER_TOPICS.slice(0, 10), isFullPack: true };
+      return { topics: STARTER_TOPICS, isFullPack: true };
     }
     const exact: CompactTopicRecord[] = [];
     const prefix: CompactTopicRecord[] = [];
@@ -529,13 +528,13 @@ export async function searchTopics(
       const rec = full[i];
       const s = rec.s.toLowerCase();
       if (s === q) exact.push(rec);
-      else if (s.startsWith(q) && prefix.length < 10) prefix.push(rec);
-      else if ((s.includes(q) || rec.e.toLowerCase().includes(q)) && contains.length < 8) {
+      else if (s.startsWith(q) && prefix.length < 16) prefix.push(rec);
+      else if ((s.includes(q) || rec.e.toLowerCase().includes(q)) && contains.length < 16) {
         contains.push(rec);
       }
-      if (exact.length >= 4 && prefix.length >= 10) break;
+      if (exact.length >= 6 && prefix.length >= 16 && contains.length >= 16) break;
     }
-    const merged = [...exact, ...prefix, ...contains].slice(0, 12);
+    const merged = [...exact, ...prefix, ...contains].slice(0, 25);
     return {
       topics: merged.map((r) => parseRawEntry(r.s, r.e)),
       isFullPack: true,
@@ -544,12 +543,18 @@ export async function searchTopics(
 
   // Starter fallback when full Nave's pack is not yet downloaded
   if (!q) {
-    return { topics: STARTER_TOPICS.slice(0, 8), isFullPack: false };
+    return { topics: STARTER_TOPICS, isFullPack: false };
   }
   const matches = STARTER_TOPICS.filter(
     (t) =>
       t.title.toLowerCase().includes(q) ||
       t.rawEntry.toLowerCase().includes(q)
-  );
+  ).sort((a, b) => {
+    const aTitle = a.title.toLowerCase();
+    const bTitle = b.title.toLowerCase();
+    const score = (title: string) =>
+      title === q ? 0 : title.startsWith(q) ? 1 : title.includes(q) ? 2 : 3;
+    return score(aTitle) - score(bTitle);
+  });
   return { topics: matches, isFullPack: false };
 }

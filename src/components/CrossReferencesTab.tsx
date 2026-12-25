@@ -55,6 +55,7 @@ export function CrossReferencesTab({
   const [needsDownload, setNeedsDownload] = useState(false);
   const [viewMode, setViewMode] = useState<'list' | 'arc'>('list');
   const [showAll, setShowAll] = useState(!compact);
+  const [expandedLimit, setExpandedLimit] = useState(60);
 
   // Filter by clicked connected book (shows all quoted verses for that book)
   const [selectedBookFilter, setSelectedBookFilter] = useState<number | null>(null);
@@ -170,18 +171,24 @@ export function CrossReferencesTab({
       }
     }
     return Array.from(counts.values())
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 8);
+      .sort((a, b) => b.count - a.count);
   }, [items]);
 
   const maxBookCount = Math.max(1, ...bookDistribution.map((b) => b.count));
 
-  const visibleItems = useMemo(() => {
-    const filtered = selectedBookFilter === null
+  const filteredItems = useMemo(() => {
+    return selectedBookFilter === null
       ? items
       : items.filter((i) => i.bookId === selectedBookFilter);
-    return showAll ? filtered.slice(0, 60) : filtered.slice(0, 5);
-  }, [items, selectedBookFilter, showAll]);
+  }, [items, selectedBookFilter]);
+
+  const visibleItems = useMemo(() => {
+    return showAll ? filteredItems.slice(0, expandedLimit) : filteredItems.slice(0, 5);
+  }, [filteredItems, showAll, expandedLimit]);
+
+  useEffect(() => {
+    setExpandedLimit(60);
+  }, [filteredItems]);
 
   const activeBookFilterName =
     selectedBookFilter !== null ? getBookById(selectedBookFilter).name : null;
@@ -346,7 +353,7 @@ export function CrossReferencesTab({
                     >
                       <span
                         className={cn(
-                          'text-[11px] w-24 truncate',
+                          'text-[11px] w-24 leading-tight break-words shrink-0',
                           isActive ? 'font-extrabold text-secondary' : 'font-semibold'
                         )}
                       >
@@ -412,7 +419,7 @@ export function CrossReferencesTab({
                       className="min-w-0 flex-1 text-left space-y-1 group"
                     >
                       <div className="flex items-center gap-2">
-                        <p className="text-xs font-extrabold truncate group-hover:text-secondary transition-colors">
+                        <p className="text-xs font-extrabold group-hover:text-secondary transition-colors">
                           {item.displayRef}
                         </p>
                         {!autoShowTopFive && selectedBookFilter === null && (
@@ -489,8 +496,27 @@ export function CrossReferencesTab({
               onClick={() => setShowAll(true)}
               className="w-full py-2 rounded-xl bg-surface-low hover:bg-surface-mid text-xs font-bold text-foreground transition-colors"
             >
-              Show all {Math.min(60, items.length)} related verses &amp; book breakdown
+              Show all {items.length} related verses &amp; book breakdown
             </button>
+          )}
+          {showAll && filteredItems.length > expandedLimit && (
+            <div className="flex items-center justify-center gap-2 pt-1 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setExpandedLimit((n) => n + 60)}
+                className="px-3.5 py-2 rounded-xl bg-surface-low hover:bg-surface-mid text-xs font-bold text-foreground transition-colors"
+              >
+                Show {Math.min(60, filteredItems.length - expandedLimit)} more ({expandedLimit} of{' '}
+                {filteredItems.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setExpandedLimit(filteredItems.length)}
+                className="px-3 py-2 rounded-xl bg-surface-low hover:bg-surface-mid text-xs font-semibold text-muted-foreground transition-colors"
+              >
+                Show all
+              </button>
+            </div>
           )}
         </>
       )}
