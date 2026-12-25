@@ -10,7 +10,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { BIBLE_BOOKS, fetchChapter, getBookById } from '@/services/bible';
+import { getBookById } from '@/services/bible';
+import { BibleReferencePicker } from '@/components/BibleReferencePicker';
 import {
   DICTIONARIES,
   type DictionaryEntry,
@@ -60,11 +61,10 @@ export function DictionaryPage({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  // Selected verse for Strong's word chips (editable via selector in global mode)
+  // Selected verse for Strong's word chips (editable via app's stepped reference picker in global mode)
   const [selectedBookId, setSelectedBookId] = useState<number>(initialVerse?.bookId || 43);
   const [selectedChapter, setSelectedChapter] = useState<number>(initialVerse?.chapter || 3);
   const [selectedVerseNum, setSelectedVerseNum] = useState<number>(initialVerse?.verse || 16);
-  const [chapterVerseCount, setChapterVerseCount] = useState<number>(36);
   const [showVersePicker, setShowVersePicker] = useState(false);
 
   // Verse Strong's word tokens
@@ -82,25 +82,6 @@ export function DictionaryPage({
   const [dlMessage, setDlMessage] = useState('');
 
   const activeBook = getBookById(selectedBookId);
-
-  // Sync verse count when book/chapter changes in global selector
-  useEffect(() => {
-    if (!isGlobal) return;
-    let cancelled = false;
-    fetchChapter('KJV', selectedBookId, selectedChapter)
-      .then((list) => {
-        if (cancelled) return;
-        const count = Math.max(1, list.length);
-        setChapterVerseCount(count);
-        if (selectedVerseNum > count) setSelectedVerseNum(1);
-      })
-      .catch(() => {
-        if (!cancelled) setChapterVerseCount(50);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [isGlobal, selectedBookId, selectedChapter]);
 
   // Register Android back button
   useEffect(() => {
@@ -392,60 +373,21 @@ export function DictionaryPage({
             </span>
           </div>
 
-          {/* Compact Book / Chapter / Verse Selector (Global Study) */}
+          {/* App's Stepped Reference Picker (Book → Ch → Verse) */}
           {isGlobal && showVersePicker && (
-            <div className="grid grid-cols-12 gap-2 pt-1 pb-1.5 border-b border-border/40">
-              <select
-                value={selectedBookId}
-                onChange={(e) => {
-                  const nextBook = Number(e.target.value);
-                  setSelectedBookId(nextBook);
-                  setSelectedChapter(1);
-                  setSelectedVerseNum(1);
-                  setActiveTerm('');
-                }}
-                className="col-span-6 px-2.5 py-2 rounded-xl bg-surface-low border border-border/50 text-xs font-semibold outline-none focus:ring-2 focus:ring-primary/50"
-                aria-label="Select Bible book"
-              >
-                {BIBLE_BOOKS.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={selectedChapter}
-                onChange={(e) => {
-                  setSelectedChapter(Number(e.target.value));
-                  setSelectedVerseNum(1);
-                  setActiveTerm('');
-                }}
-                className="col-span-3 px-2 py-2 rounded-xl bg-surface-low border border-border/50 text-xs font-semibold outline-none focus:ring-2 focus:ring-primary/50"
-                aria-label="Select chapter"
-              >
-                {Array.from({ length: activeBook.chapters }, (_, i) => i + 1).map((ch) => (
-                  <option key={ch} value={ch}>
-                    Ch {ch}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={selectedVerseNum}
-                onChange={(e) => {
-                  setSelectedVerseNum(Number(e.target.value));
-                  setActiveTerm('');
-                  setShowVersePicker(false);
-                }}
-                className="col-span-3 px-2 py-2 rounded-xl bg-surface-low border border-border/50 text-xs font-semibold outline-none focus:ring-2 focus:ring-primary/50"
-                aria-label="Select verse"
-              >
-                {Array.from({ length: chapterVerseCount }, (_, i) => i + 1).map((v) => (
-                  <option key={v} value={v}>
-                    v.{v}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <BibleReferencePicker
+              bookId={selectedBookId}
+              chapter={selectedChapter}
+              verse={selectedVerseNum}
+              onSelect={(bId, ch, vNum) => {
+                setSelectedBookId(bId);
+                setSelectedChapter(ch);
+                setSelectedVerseNum(vNum);
+                setActiveTerm('');
+                setShowVersePicker(false);
+              }}
+              onClose={() => setShowVersePicker(false)}
+            />
           )}
 
           {tokensLoading ? (
