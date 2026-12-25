@@ -70,6 +70,9 @@ const CompareVersesPage = lazy(() =>
 const VerseNotesPage = lazy(() =>
   import('@/components/VerseNotesPage').then((m) => ({ default: m.VerseNotesPage }))
 );
+const DictionaryPage = lazy(() =>
+  import('@/components/DictionaryPage').then((m) => ({ default: m.DictionaryPage }))
+);
 
 export function App() {
   const [notes, setNotes] = useState<SermonNote[]>(() => loadNotes());
@@ -97,6 +100,14 @@ export function App() {
     bookId: number;
     chapter: number;
     verses: number[];
+  } | null>(null);
+  const [dictionaryTarget, setDictionaryTarget] = useState<{
+    bookId: number;
+    bookName: string;
+    chapter: number;
+    verse: number;
+    text: string;
+    version: string;
   } | null>(null);
   const [verseNotesTarget, setVerseNotesTarget] = useState<VerseAnnotationPayload | null>(null);
   const [settingsFocusProfile, setSettingsFocusProfile] = useState(false);
@@ -780,6 +791,10 @@ export function App() {
         setBibleImmersive(false);
         setCompareTarget(target);
       }}
+      onOpenDictionary={(target) => {
+        setBibleImmersive(false);
+        setDictionaryTarget(target);
+      }}
       onImmersiveChange={handleImmersiveChange}
       onClose={() => {
         if (isSideBySide) {
@@ -958,6 +973,31 @@ export function App() {
                 setCompareTarget(null);
               }}
               onBack={() => setCompareTarget(null)}
+            />
+          </Suspense>
+        </div>
+      ) : dictionaryTarget ? (
+        <div className="flex-1 overflow-y-auto">
+          <Suspense fallback={pageFallback}>
+            <DictionaryPage
+              initialVerse={dictionaryTarget}
+              hasActiveNote={Boolean(activeNote)}
+              onBack={() => setDictionaryTarget(null)}
+              onInsertDefinition={({ topic, source, text }) => {
+                if (!activeNote) return;
+                const safeTopic = topic.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                const safeSource = source.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                const safeText = text.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                const snippetHtml = `<blockquote><strong>${safeTopic} (${safeSource}):</strong> ${safeText}</blockquote><p><br></p>`;
+                setPendingInsert({
+                  id: Date.now(),
+                  html: snippetHtml,
+                  mode: 'quote',
+                });
+                setDictionaryTarget(null);
+                setPrimaryTab('note');
+                setCompanionOpen(false);
+              }}
             />
           </Suspense>
         </div>

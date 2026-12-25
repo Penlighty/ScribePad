@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookA,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -105,6 +106,14 @@ interface BiblePaneProps {
   onSelectExistingAnchor?: (anchorId: string) => void;
   onRemoveHighlight?: (payload: { bookId: number; chapter: number; verses: number[]; version: string }) => void;
   onCompareVerses?: (payload: { bookId: number; chapter: number; verses: number[] }) => void;
+  onOpenDictionary?: (payload: {
+    bookId: number;
+    bookName: string;
+    chapter: number;
+    verse: number;
+    text: string;
+    version: string;
+  }) => void;
   onImmersiveChange?: (immersive: boolean) => void;
   onClose?: () => void;
 }
@@ -132,6 +141,7 @@ export function BiblePane({
   onSelectExistingAnchor,
   onRemoveHighlight,
   onCompareVerses,
+  onOpenDictionary,
   onImmersiveChange,
 }: BiblePaneProps) {
   const [bookId, setBookId] = useState<number>(() => {
@@ -1421,6 +1431,28 @@ export function BiblePane({
                 >
                   <GitCompareArrows className="w-4 h-4" />
                   <span className="text-[11px] font-semibold">Compare</span>
+                </button>
+              )}
+
+              {onOpenDictionary && (
+                <button
+                  onClick={() => {
+                    const firstV = Math.min(...selectedVerses);
+                    const verseObj = verses.find((item) => item.verse === firstV);
+                    onOpenDictionary({
+                      bookId,
+                      bookName: currentBook.name,
+                      chapter,
+                      verse: firstV,
+                      text: verseObj?.text || '',
+                      version: activeVersion.toUpperCase(),
+                    });
+                  }}
+                  className="shrink-0 min-w-[64px] px-3 py-2 rounded-2xl bg-surface-low hover:bg-surface-mid flex flex-col items-center justify-center gap-1 transition-colors active:scale-95"
+                  title="Word Study, Strong's Concordance & Bible Dictionary"
+                >
+                  <BookA className="w-4 h-4" />
+                  <span className="text-[11px] font-semibold">Study</span>
                 </button>
               )}
 
