@@ -58,6 +58,7 @@ export interface DictionaryVerseTarget {
 interface DictionaryPageProps {
   initialVerse?: DictionaryVerseTarget | null;
   mode?: 'global' | 'verse';
+  embedded?: boolean;
   hasActiveNote?: boolean;
   onBack: () => void;
   onOpenVerse?: (target: { bookId: number; chapter: number; verse: number }) => void;
@@ -67,6 +68,7 @@ interface DictionaryPageProps {
 export function DictionaryPage({
   initialVerse,
   mode = 'global',
+  embedded = false,
   hasActiveNote = false,
   onBack,
   onOpenVerse,
@@ -239,63 +241,88 @@ export function DictionaryPage({
     <div className="min-h-full bg-background flex flex-col">
       {/* Header */}
       <header className="sticky top-0 z-20 bg-background/92 backdrop-blur-md border-b border-border/50">
-        <div className="max-w-xl mx-auto px-4 h-14 flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={onBack}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full hover:bg-surface-low text-sm font-semibold transition-colors"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            <span>Back</span>
-          </button>
-          <h1 className="text-sm font-extrabold tracking-tight truncate">
-            {isGlobal
-              ? 'Global Study'
-              : `${activeBook.name} ${selectedChapter}:${selectedVerseNum}`}
-          </h1>
-          <button
-            type="button"
-            onClick={() => setShowDownloads((v) => !v)}
+        {!embedded && (
+          <div className="max-w-xl mx-auto px-4 h-14 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={onBack}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full hover:bg-surface-low text-sm font-semibold transition-colors"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back</span>
+            </button>
+            <h1 className="text-sm font-extrabold tracking-tight truncate">
+              {isGlobal
+                ? 'Study'
+                : `${activeBook.name} ${selectedChapter}:${selectedVerseNum}`}
+            </h1>
+            <button
+              type="button"
+              onClick={() => setShowDownloads((v) => !v)}
+              className={cn(
+                'inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-bold transition-colors shrink-0',
+                showDownloads
+                  ? 'bg-secondary text-secondary-foreground'
+                  : 'bg-surface-low hover:bg-surface-mid text-foreground'
+              )}
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Offline</span>
+            </button>
+          </div>
+        )}
+        {isGlobal && (
+          <div
             className={cn(
-              'inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-bold transition-colors shrink-0',
-              showDownloads
-                ? 'bg-secondary text-secondary-foreground'
-                : 'bg-surface-low hover:bg-surface-mid text-foreground'
+              'max-w-xl mx-auto px-4 flex items-center gap-1.5',
+              embedded ? 'py-2' : 'pb-2.5'
             )}
           >
-            <Download className="w-3.5 h-3.5" />
-            <span>Offline</span>
-          </button>
-        </div>
-        {isGlobal && (
-          <div className="max-w-xl mx-auto px-4 pb-2.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-            {(
-              [
-                { id: 'study', label: 'Study', Icon: BookOpen },
-                { id: 'maps', label: 'Maps', Icon: MapPin },
-                { id: 'timeline', label: 'Timeline', Icon: Clock },
-                { id: 'crossrefs', label: 'Cross-Refs', Icon: GitFork },
-                { id: 'adams', label: 'Adams Chart', Icon: ScrollText },
-              ] as const
-            ).map(({ id, label, Icon }) => (
+            <div className="flex-1 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              {(
+                [
+                  { id: 'study', label: 'Words', Icon: BookOpen },
+                  { id: 'maps', label: 'Maps', Icon: MapPin },
+                  { id: 'timeline', label: 'Timeline', Icon: Clock },
+                  { id: 'crossrefs', label: 'Cross-Refs', Icon: GitFork },
+                  { id: 'adams', label: 'Adams', Icon: ScrollText },
+                ] as const
+              ).map(({ id, label, Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(id);
+                    setShowVersePicker(false);
+                  }}
+                  className={cn(
+                    'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold whitespace-nowrap transition-colors shrink-0',
+                    activeTab === id
+                      ? 'bg-foreground text-background'
+                      : 'bg-surface-low text-foreground hover:bg-surface-mid'
+                  )}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+            {embedded && (
               <button
-                key={id}
                 type="button"
-                onClick={() => {
-                  setActiveTab(id);
-                  setShowVersePicker(false);
-                }}
+                onClick={() => setShowDownloads((v) => !v)}
                 className={cn(
-                  'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold whitespace-nowrap transition-colors shrink-0',
-                  activeTab === id
-                    ? 'bg-foreground text-background'
-                    : 'bg-surface-low text-foreground hover:bg-surface-mid'
+                  'w-8 h-8 rounded-full flex items-center justify-center shrink-0 transition-colors',
+                  showDownloads
+                    ? 'bg-secondary text-secondary-foreground'
+                    : 'bg-surface-low hover:bg-surface-mid text-foreground'
                 )}
+                title="Offline downloads"
+                aria-label="Offline downloads"
               >
-                <Icon className="w-3.5 h-3.5" />
-                <span>{label}</span>
+                <Download className="w-3.5 h-3.5" />
               </button>
-            ))}
+            )}
           </div>
         )}
       </header>

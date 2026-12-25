@@ -17,6 +17,7 @@ import {
   buildScriptureRefHTML,
 } from '@/components/NoteEditorPane';
 import { BibleJumpTarget, BiblePane, VerseAnnotationPayload } from '@/components/BiblePane';
+import { WorkspaceTabBar } from '@/components/WorkspaceTabBar';
 import {
   BibleHighlightMap,
   loadBibleHighlights,
@@ -978,48 +979,85 @@ export function App() {
           </Suspense>
         </div>
       ) : dictionaryTarget ? (
-        <div className="flex-1 overflow-y-auto">
-          <Suspense fallback={pageFallback}>
-            <DictionaryPage
-              initialVerse={dictionaryTarget}
-              mode={dictionaryTarget.mode || 'global'}
-              hasActiveNote={Boolean(activeNote)}
-              onBack={() => setDictionaryTarget(null)}
-              onOpenVerse={({ bookId, chapter, verse }) => {
-                const ver = dictionaryTarget.version || activeVersion;
-                setJumpTarget({
-                  bookId,
-                  chapter,
-                  verses: [verse],
-                  version: ver,
-                  ts: Date.now(),
-                });
+        <div className="flex-1 flex flex-col overflow-hidden">
+          {(dictionaryTarget.mode || 'global') === 'global' && (
+            <WorkspaceTabBar
+              activeTab="study"
+              noteLabel={activeNote ? 'Note' : 'Notes'}
+              bibleVersion={activeVersion}
+              onSelectNote={() => {
+                setDictionaryTarget(null);
+                if (activeNote) {
+                  setPrimaryTab('note');
+                  setCompanionOpen(false);
+                  setSplitFlipped(false);
+                  setBibleImmersive(false);
+                } else {
+                  setBibleOnlyMode(false);
+                  setBibleImmersive(false);
+                  setShowNotesPage(true);
+                }
+              }}
+              onSelectBible={() => {
                 setIsBibleOpen(true);
+                setDictionaryTarget(null);
                 if (activeNote) {
                   setPrimaryTab('bible');
                   setCompanionOpen(false);
+                  setSplitFlipped(false);
                 } else {
                   setBibleOnlyMode(true);
                 }
-                setDictionaryTarget(null);
               }}
-              onInsertDefinition={({ topic, source, text }) => {
-                if (!activeNote) return;
-                const safeTopic = topic.replace(/</g, '&lt;').replace(/>/g, '&gt;');
-                const safeSource = source.replace(/</g, '&lt;').replace(/>/g, '&gt;');
-                const safeText = text.replace(/</g, '&lt;').replace(/>/g, '&gt;');
-                const snippetHtml = `<blockquote><strong>${safeTopic} (${safeSource}):</strong> ${safeText}</blockquote><p><br></p>`;
-                setPendingInsert({
-                  id: Date.now(),
-                  html: snippetHtml,
-                  mode: 'quote',
-                });
-                setDictionaryTarget(null);
-                setPrimaryTab('note');
-                setCompanionOpen(false);
+              onSelectStudy={() => {
+                /* already on Study */
               }}
             />
-          </Suspense>
+          )}
+          <div className="flex-1 overflow-y-auto">
+            <Suspense fallback={pageFallback}>
+              <DictionaryPage
+                initialVerse={dictionaryTarget}
+                mode={dictionaryTarget.mode || 'global'}
+                embedded={(dictionaryTarget.mode || 'global') === 'global'}
+                hasActiveNote={Boolean(activeNote)}
+                onBack={() => setDictionaryTarget(null)}
+                onOpenVerse={({ bookId, chapter, verse }) => {
+                  const ver = dictionaryTarget.version || activeVersion;
+                  setJumpTarget({
+                    bookId,
+                    chapter,
+                    verses: [verse],
+                    version: ver,
+                    ts: Date.now(),
+                  });
+                  setIsBibleOpen(true);
+                  if (activeNote) {
+                    setPrimaryTab('bible');
+                    setCompanionOpen(false);
+                  } else {
+                    setBibleOnlyMode(true);
+                  }
+                  setDictionaryTarget(null);
+                }}
+                onInsertDefinition={({ topic, source, text }) => {
+                  if (!activeNote) return;
+                  const safeTopic = topic.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                  const safeSource = source.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                  const safeText = text.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                  const snippetHtml = `<blockquote><strong>${safeTopic} (${safeSource}):</strong> ${safeText}</blockquote><p><br></p>`;
+                  setPendingInsert({
+                    id: Date.now(),
+                    html: snippetHtml,
+                    mode: 'quote',
+                  });
+                  setDictionaryTarget(null);
+                  setPrimaryTab('note');
+                  setCompanionOpen(false);
+                }}
+              />
+            </Suspense>
+          </div>
         </div>
       ) : showNoteSettings ? (
         <div className="flex-1 overflow-y-auto">
@@ -1131,26 +1169,32 @@ export function App() {
         </div>
       ) : !activeNote && bibleOnlyMode ? (
         <div className="flex-1 flex flex-col overflow-hidden">
-          {/* Clean Portrait Switcher: fixed height so BiblePane never resizes mid-scroll */}
-          <div className="shrink-0 px-3 py-1.5 bg-card border-b border-border/60 flex items-center gap-1.5">
-            <button
-              onClick={() => {
-                setBibleOnlyMode(false);
-                setBibleImmersive(false);
-                setShowNotesPage(true);
-              }}
-              className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-full text-xs font-bold bg-surface-low text-muted-foreground hover:text-foreground transition-colors"
-            >
-              <NoteIcon className="w-3.5 h-3.5" />
-              Notes
-            </button>
-            <button
-              className="flex-1 flex items-center justify-center gap-1.5 py-2 rounded-full text-xs font-bold bg-secondary text-secondary-foreground"
-            >
-              <BibleIcon className="w-3.5 h-3.5" />
-              Bible ({activeVersion})
-            </button>
-          </div>
+          {/* Dynamic Workspace Switcher: only active tab shows label */}
+          <WorkspaceTabBar
+            activeTab="bible"
+            noteLabel="Notes"
+            bibleVersion={activeVersion}
+            onSelectNote={() => {
+              setBibleOnlyMode(false);
+              setBibleImmersive(false);
+              setShowNotesPage(true);
+            }}
+            onSelectBible={() => {
+              /* already on Bible */
+            }}
+            onSelectStudy={() => {
+              setBibleImmersive(false);
+              setDictionaryTarget({
+                bookId: 43,
+                bookName: 'John',
+                chapter: 3,
+                verse: 16,
+                text: '',
+                version: activeVersion,
+                mode: 'global',
+              });
+            }}
+          />
           <div
             className="flex-1 overflow-hidden"
             onTouchStart={handleSwipeStart}
@@ -1213,61 +1257,44 @@ export function App() {
         </div>
       ) : (
         <div className="flex-1 flex flex-col overflow-hidden">
-          {/* Portrait Mode Clean 2-Tab Switcher + Split Icon Button (fixed height for zero scroll jitter) */}
+          {/* Portrait Mode Dynamic 3-Tab Switcher (Note | Bible | Study) + Split Icon Button */}
           {!isSideBySide && (
-            <div className="shrink-0 px-3 py-1.5 bg-card border-b border-border/60 flex items-center gap-1.5">
-              <button
-                onClick={() => {
-                  setPrimaryTab('note');
-                  setCompanionOpen(false);
-                  setSplitFlipped(false);
-                  setBibleImmersive(false);
-                }}
-                className={cn(
-                  'flex-1 flex items-center justify-center gap-1.5 py-2 rounded-full text-xs font-bold transition-colors',
-                  primaryTab === 'note' && !companionOpen
-                    ? 'bg-secondary text-secondary-foreground'
-                    : 'bg-surface-low text-muted-foreground'
-                )}
-              >
-                <NoteIcon className="w-3.5 h-3.5" />
-                Note
-              </button>
-              <button
-                onClick={() => {
-                  setIsBibleOpen(true);
-                  setPrimaryTab('bible');
-                  setCompanionOpen(false);
-                  setSplitFlipped(false);
-                }}
-                className={cn(
-                  'flex-1 flex items-center justify-center gap-1.5 py-2 rounded-full text-xs font-bold transition-colors',
-                  primaryTab === 'bible' && !companionOpen
-                    ? 'bg-secondary text-secondary-foreground'
-                    : 'bg-surface-low text-muted-foreground'
-                )}
-              >
-                <BibleIcon className="w-3.5 h-3.5" />
-                Bible ({activeVersion})
-              </button>
-              <button
-                onClick={() => {
-                  setIsBibleOpen(true);
-                  setBibleImmersive(false);
-                  setCompanionOpen((v) => !v);
-                }}
-                className={cn(
-                  'w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-colors',
-                  companionOpen
-                    ? 'bg-primary text-primary-foreground'
-                    : 'bg-surface-low text-muted-foreground hover:text-foreground'
-                )}
-                title={companionOpen ? 'Close split view' : 'Open split view'}
-                aria-label="Toggle split view"
-              >
-                <SplitHorizontalIcon className="w-4 h-4" />
-              </button>
-            </div>
+            <WorkspaceTabBar
+              activeTab={primaryTab}
+              noteLabel="Note"
+              bibleVersion={activeVersion}
+              showSplit
+              splitActive={companionOpen}
+              onSelectNote={() => {
+                setPrimaryTab('note');
+                setCompanionOpen(false);
+                setSplitFlipped(false);
+                setBibleImmersive(false);
+              }}
+              onSelectBible={() => {
+                setIsBibleOpen(true);
+                setPrimaryTab('bible');
+                setCompanionOpen(false);
+                setSplitFlipped(false);
+              }}
+              onSelectStudy={() => {
+                setBibleImmersive(false);
+                setDictionaryTarget({
+                  bookId: 43,
+                  bookName: 'John',
+                  chapter: 3,
+                  verse: 16,
+                  text: '',
+                  version: activeVersion,
+                  mode: 'global',
+                });
+              }}
+              onToggleSplit={() => {
+                setIsBibleOpen(true);
+                setBibleImmersive(false);
+                setCompanionOpen((v) => !v);
+              }}
+            />
           )}
 
           {/* Split Container: Side-by-Side (Landscape / Desktop) OR Sliding Track / Resizable Bottom Pane (Portrait) */}
