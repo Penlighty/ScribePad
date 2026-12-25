@@ -11,6 +11,7 @@ import {
 import { AppSettings, SermonNote, ThemeMode } from '@/types';
 import { BIBLE_TRANSLATIONS } from '@/services/bible';
 import { exportNotesAsJSON } from '@/services/storage';
+import { AppSelect } from '@/components/ui/AppSelect';
 import { cn } from '@/lib/utils';
 
 interface SettingsModalProps {
@@ -100,17 +101,21 @@ export function SettingsModal({
               <label className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
                 Default Bible Version
               </label>
-              <select
+              <AppSelect
                 value={settings.defaultVersion}
-                onChange={(e) => onUpdate({ defaultVersion: e.target.value })}
-                className="w-full px-3.5 py-2.5 rounded-2xl bg-surface-low text-sm font-semibold outline-none"
-              >
-                {BIBLE_TRANSLATIONS.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.label} — {t.title}
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => onUpdate({ defaultVersion: val })}
+                ariaLabel="Default Bible Version"
+                searchable
+                searchPlaceholder="Search translation…"
+                align="left"
+                menuMinWidth={250}
+                triggerClassName="w-full px-3.5 py-2.5 rounded-2xl text-sm font-semibold border-transparent"
+                options={BIBLE_TRANSLATIONS.map((t) => ({
+                  value: t.id,
+                  label: t.label,
+                  hint: t.title,
+                }))}
+              />
             </div>
 
             <div className="space-y-2">

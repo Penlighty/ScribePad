@@ -27,6 +27,7 @@ import {
   NoteIcon,
   SettingsIcon,
 } from '@/components/icons/ScribeIcons';
+import { AppSelect } from '@/components/ui/AppSelect';
 
 interface NotesPageProps {
   notes: SermonNote[];
@@ -511,20 +512,20 @@ export function NotesPage({
 
         {/* Controls Row: Sort dropdown + List/2-Col Grid Toggle */}
         <div className="flex items-center justify-between gap-2">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-card border border-border/60 text-xs">
+          <div className="inline-flex items-center gap-1.5">
             <ArrowUpDown className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-            <select
+            <AppSelect
               value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as NotesSortMode)}
-              aria-label="Sort notes"
-              className="bg-transparent font-semibold text-foreground outline-none cursor-pointer pr-1"
-            >
-              {SORT_OPTIONS.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => setSortBy(val as NotesSortMode)}
+              ariaLabel="Sort notes"
+              menuTitle="Sort Notes"
+              align="left"
+              triggerClassName="bg-card border-border/60 px-3 py-1.5 text-xs font-semibold"
+              options={SORT_OPTIONS.map((opt) => ({
+                value: opt.id,
+                label: opt.label,
+              }))}
+            />
           </div>
 
           <div className="flex items-center gap-1 bg-surface-low p-0.5 rounded-full shrink-0">

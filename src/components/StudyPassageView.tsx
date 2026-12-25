@@ -42,6 +42,7 @@ import {
 } from '@/data/map-geometry';
 import { StudyPassageBar } from '@/components/StudyPassageBar';
 import { CrossReferencesTab } from '@/components/CrossReferencesTab';
+import { AppSelect } from '@/components/ui/AppSelect';
 import { SermonNote } from '@/types';
 import { cn } from '@/lib/utils';
 
@@ -513,28 +514,28 @@ export function StudyPassageView({
           <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
             Tap a word to study its root
           </span>
-          <div className="relative inline-flex items-center shrink-0">
-            <select
-              value={activeDict}
-              onChange={(e) => {
-                const nextId = e.target.value as DictionaryId;
-                setActiveDict(nextId);
-                if (selectedStrongs) {
-                  void runLexiconLookup(nextId, selectedStrongs);
-                }
-              }}
-              aria-label="Choose word lexicon"
-              className="appearance-none pl-2.5 pr-6 py-1 rounded-full bg-surface-low border border-border/50 text-[11px] font-bold text-foreground outline-none cursor-pointer"
-            >
-              {lexicons.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.shortLabel}
-                  {downloadedDictMeta[d.id] ? ' ✓' : ''}
-                </option>
-              ))}
-            </select>
-            <ChevronDown className="w-3 h-3 text-muted-foreground pointer-events-none absolute right-2" />
-          </div>
+          <AppSelect
+            value={activeDict}
+            onChange={(val) => {
+              const nextId = val as DictionaryId;
+              setActiveDict(nextId);
+              if (selectedStrongs) {
+                void runLexiconLookup(nextId, selectedStrongs);
+              }
+            }}
+            ariaLabel="Choose word lexicon"
+            menuTitle="Lexicon"
+            align="right"
+            menuMinWidth={268}
+            triggerClassName="px-2.5 py-1 text-[11px]"
+            options={lexicons.map((d) => ({
+              value: d.id,
+              label: d.shortLabel,
+              triggerLabel: `${d.shortLabel}${downloadedDictMeta[d.id] ? ' ✓' : ''}`,
+              hint: d.name,
+              badge: downloadedDictMeta[d.id] ? 'Offline' : undefined,
+            }))}
+          />
         </div>
 
         {tokensLoading ? (

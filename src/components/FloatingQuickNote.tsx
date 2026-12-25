@@ -7,6 +7,7 @@ import {
 } from '@/services/bible';
 import { parseScriptureReference } from '@/lib/scripture-utils';
 import { HIGHLIGHT_COLORS, HighlightColor, ScriptureAnchor, SermonNote } from '@/types';
+import { AppSelect } from '@/components/ui/AppSelect';
 import { cn } from '@/lib/utils';
 
 interface FloatingBubbleProps {
@@ -207,17 +208,21 @@ export function QuickNoteOverlay({
               placeholder="e.g. John 3:16 or Psalm 23:1-3"
               className="flex-1 px-3.5 py-2.5 rounded-xl bg-surface-low text-sm outline-none focus:ring-2 focus:ring-primary/50"
             />
-            <select
+            <AppSelect
               value={version}
-              onChange={(e) => setVersion(e.target.value)}
-              className="px-2.5 py-2.5 rounded-xl bg-surface-low text-xs font-bold outline-none"
-            >
-              {BIBLE_TRANSLATIONS.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.label}
-                </option>
-              ))}
-            </select>
+              onChange={setVersion}
+              ariaLabel="Bible version"
+              searchable
+              searchPlaceholder="Search translation…"
+              align="right"
+              menuMinWidth={240}
+              triggerClassName="px-2.5 py-2.5 rounded-xl bg-surface-low text-xs font-bold border-transparent"
+              options={BIBLE_TRANSLATIONS.map((t) => ({
+                value: t.id,
+                label: t.label,
+                hint: t.title,
+              }))}
+            />
             <button
               onClick={handleLookup}
               disabled={loading}
@@ -264,18 +269,22 @@ export function QuickNoteOverlay({
               ))}
             </div>
 
-            <select
+            <AppSelect
               value={targetNoteId}
-              onChange={(e) => setTargetNoteId(e.target.value)}
-              className="max-w-[180px] px-2.5 py-1.5 rounded-full bg-surface-low text-xs font-medium outline-none truncate"
-            >
-              <option value="NEW">+ Save as new note</option>
-              {notes.map((n) => (
-                <option key={n.id} value={n.id}>
-                  Add to: {n.title || 'Untitled'}
-                </option>
-              ))}
-            </select>
+              onChange={setTargetNoteId}
+              ariaLabel="Save to note"
+              menuTitle="Save Destination"
+              align="right"
+              menuMinWidth={220}
+              triggerClassName="max-w-[180px] px-2.5 py-1.5 text-xs font-medium border-transparent"
+              options={[
+                { value: 'NEW', label: '+ Save as new note' },
+                ...notes.map((n) => ({
+                  value: n.id,
+                  label: `Add to: ${n.title || 'Untitled'}`,
+                })),
+              ]}
+            />
           </div>
         </div>
 

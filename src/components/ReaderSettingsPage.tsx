@@ -13,6 +13,7 @@ import {
   ThemeMode,
 } from '@/types';
 import { BIBLE_TRANSLATIONS } from '@/services/bible';
+import { AppSelect } from '@/components/ui/AppSelect';
 import { M3Slider } from '@/components/ui/M3Slider';
 import { BibleIcon } from '@/components/icons/ScribeIcons';
 import { cn } from '@/lib/utils';
@@ -326,18 +327,21 @@ export function ReaderSettingsPage({
                   {BIBLE_TRANSLATIONS.find((t) => t.id.toUpperCase() === activeVersion.toUpperCase())?.label || activeVersion} · Manage →
                 </button>
               ) : (
-                <select
+                <AppSelect
                   value={activeVersion}
-                  onChange={(e) => onVersionChange(e.target.value)}
-                  aria-label="Bible translation"
-                  className="px-3.5 py-2 rounded-full bg-surface-low hover:bg-surface-mid text-xs font-bold outline-none cursor-pointer transition-colors"
-                >
-                  {BIBLE_TRANSLATIONS.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.label}
-                    </option>
-                  ))}
-                </select>
+                  onChange={onVersionChange}
+                  ariaLabel="Bible translation"
+                  searchable
+                  searchPlaceholder="Search translation…"
+                  align="right"
+                  menuMinWidth={240}
+                  triggerClassName="px-3.5 py-2 text-xs font-bold"
+                  options={BIBLE_TRANSLATIONS.map((t) => ({
+                    value: t.id,
+                    label: t.label,
+                    hint: t.title,
+                  }))}
+                />
               )}
             </div>
           </div>

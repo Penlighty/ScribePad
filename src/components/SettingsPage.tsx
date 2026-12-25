@@ -43,6 +43,7 @@ import {
 } from '@/services/speech-to-text';
 import { SCRIBERA_URL } from '@/services/daily-thoughts';
 import { BibleIcon } from '@/components/icons/ScribeIcons';
+import { AppSelect } from '@/components/ui/AppSelect';
 import { M3Slider } from '@/components/ui/M3Slider';
 import { cn } from '@/lib/utils';
 
@@ -307,17 +308,20 @@ export function SettingsPage({
 
             <div className="p-4 flex items-center justify-between gap-4">
               <span className="text-sm font-semibold">Default Version</span>
-              <select
+              <AppSelect
                 value={settings.defaultVersion}
-                onChange={(e) => onUpdate({ defaultVersion: e.target.value })}
-                className="px-3 py-1.5 rounded-full bg-surface-low text-xs font-bold outline-none cursor-pointer"
-              >
-                {BIBLE_TRANSLATIONS.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.label}
-                  </option>
-                ))}
-              </select>
+                onChange={(val) => onUpdate({ defaultVersion: val })}
+                ariaLabel="Default Bible Version"
+                searchable
+                searchPlaceholder="Search translation…"
+                align="right"
+                menuMinWidth={250}
+                options={BIBLE_TRANSLATIONS.map((t) => ({
+                  value: t.id,
+                  label: t.label,
+                  hint: t.title,
+                }))}
+              />
             </div>
 
             <div className="p-4 space-y-2">

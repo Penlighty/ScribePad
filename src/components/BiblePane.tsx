@@ -40,6 +40,7 @@ import {
   NoteIcon,
   QuoteIcon,
 } from '@/components/icons/ScribeIcons';
+import { AppSelect } from '@/components/ui/AppSelect';
 
 export interface BibleJumpTarget {
   bookId: number;
@@ -668,18 +669,22 @@ export function BiblePane({
               {getTranslationLabel(activeVersion)}
             </button>
           ) : (
-            <select
+            <AppSelect
               value={activeVersion}
-              onChange={(e) => handleVersionSelect(e.target.value)}
-              className="px-2.5 py-1.5 rounded-full bg-surface-low hover:bg-surface-mid text-xs font-bold tracking-wide outline-none cursor-pointer transition-colors"
+              onChange={handleVersionSelect}
+              ariaLabel="Bible translation"
               title="Bible translation"
-            >
-              {BIBLE_TRANSLATIONS.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.label}
-                </option>
-              ))}
-            </select>
+              searchable
+              searchPlaceholder="Search translation…"
+              align="left"
+              menuMinWidth={240}
+              triggerClassName="px-2.5 py-1.5 text-xs font-bold tracking-wide"
+              options={BIBLE_TRANSLATIONS.map((t) => ({
+                value: t.id,
+                label: t.label,
+                hint: t.title,
+              }))}
+            />
           )}
         </div>
 

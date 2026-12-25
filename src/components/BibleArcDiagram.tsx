@@ -17,6 +17,7 @@ import {
   type ChapterArcEdge,
   lookupBookVerseConnections,
 } from '@/services/study-data';
+import { AppSelect } from '@/components/ui/AppSelect';
 import { cn } from '@/lib/utils';
 
 interface BibleArcDiagramProps {
@@ -430,36 +431,36 @@ export function BibleArcDiagram({
     <div className="space-y-3">
       {/* Book Selector + Focus Pills */}
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="relative inline-flex items-center">
-          <select
-            value={selectedBookId}
-            onChange={(e) => {
-              const id = Number(e.target.value);
-              setSelectedBookId(id);
-              setTargetBookFilter(null);
-              if (focusMode === 'all') setFocusMode('book');
-              setSelectedEdge(null);
-            }}
-            aria-label="Select book for connection map"
-            className="appearance-none pl-3.5 pr-8 py-1.5 rounded-full bg-card border border-border/70 text-xs font-extrabold tracking-tight text-foreground outline-none focus:ring-2 focus:ring-secondary/40 cursor-pointer"
-          >
-            <optgroup label="Old Testament">
-              {otBooks.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label="New Testament">
-              {ntBooks.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                </option>
-              ))}
-            </optgroup>
-          </select>
-          <ChevronDown className="w-3.5 h-3.5 text-muted-foreground pointer-events-none absolute right-2.5" />
-        </div>
+        <AppSelect
+          value={String(selectedBookId)}
+          onChange={(val) => {
+            const id = Number(val);
+            setSelectedBookId(id);
+            setTargetBookFilter(null);
+            if (focusMode === 'all') setFocusMode('book');
+            setSelectedEdge(null);
+          }}
+          ariaLabel="Select book for connection map"
+          searchable
+          searchPlaceholder="Filter Bible book…"
+          align="left"
+          menuMinWidth={230}
+          triggerClassName="px-3.5 py-1.5 bg-card border-border/70 text-xs font-extrabold tracking-tight"
+          options={[
+            ...otBooks.map((b) => ({
+              value: String(b.id),
+              label: b.name,
+              group: 'Old Testament',
+              hint: `${b.chapters} ch`,
+            })),
+            ...ntBooks.map((b) => ({
+              value: String(b.id),
+              label: b.name,
+              group: 'New Testament',
+              hint: `${b.chapters} ch`,
+            })),
+          ]}
+        />
 
         <div className="flex items-center gap-1">
           {(

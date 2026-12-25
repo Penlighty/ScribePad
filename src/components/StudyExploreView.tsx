@@ -45,6 +45,7 @@ import {
 import { BibleMapsTab } from '@/components/BibleMapsTab';
 import { BibleTimelineTab } from '@/components/BibleTimelineTab';
 import { BibleArcDiagram } from '@/components/BibleArcDiagram';
+import { AppSelect } from '@/components/ui/AppSelect';
 import { cn } from '@/lib/utils';
 
 const AdamsChartTab = lazy(() =>
@@ -693,27 +694,28 @@ export function StudyExploreView({
         </div>
 
         {searchScope === 'words' && (
-          <div className="relative inline-flex items-center shrink-0">
-            <select
-              value={activeDict}
-              onChange={(e) => {
-                const next = e.target.value as DictionaryId;
-                setActiveDict(next);
-                if (activeTerm || query.trim()) {
-                  void runSearch(activeTerm || query, 'words', next);
-                }
-              }}
-              aria-label="Select word lexicon"
-              className="appearance-none pl-2.5 pr-6 py-1 rounded-full bg-card border border-border/60 text-[11px] font-bold outline-none cursor-pointer"
-            >
-              {lexicons.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.shortLabel}
-                </option>
-              ))}
-            </select>
-            <ChevronDown className="w-3 h-3 text-muted-foreground pointer-events-none absolute right-2" />
-          </div>
+          <AppSelect
+            value={activeDict}
+            onChange={(val) => {
+              const next = val as DictionaryId;
+              setActiveDict(next);
+              if (activeTerm || query.trim()) {
+                void runSearch(activeTerm || query, 'words', next);
+              }
+            }}
+            ariaLabel="Select word lexicon"
+            menuTitle="Lexicon"
+            align="right"
+            menuMinWidth={268}
+            triggerClassName="px-2.5 py-1 bg-card border-border/60 text-[11px]"
+            options={lexicons.map((d) => ({
+              value: d.id,
+              label: d.shortLabel,
+              triggerLabel: `${d.shortLabel}${downloadedDictMeta[d.id] ? ' ✓' : ''}`,
+              hint: d.name,
+              badge: downloadedDictMeta[d.id] ? 'Offline' : undefined,
+            }))}
+          />
         )}
       </div>
 
