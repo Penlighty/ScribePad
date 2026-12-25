@@ -31,6 +31,7 @@ import {
   ThemeMode,
 } from '@/types';
 import { cn } from '@/lib/utils';
+import { setKeepScreenOn } from '@/services/wake-lock';
 import {
   AnnotateIcon,
   BibleIcon,
@@ -251,6 +252,14 @@ export function BiblePane({
       onImmersiveChange?.(false);
     };
   }, [onImmersiveChange]);
+
+  // Keep the screen awake while reading the Bible page
+  useEffect(() => {
+    void setKeepScreenOn(true);
+    return () => {
+      void setKeepScreenOn(false);
+    };
+  }, []);
 
   const getTopVisibleVerse = (): number | null => {
     const container = scrollContainerRef.current;

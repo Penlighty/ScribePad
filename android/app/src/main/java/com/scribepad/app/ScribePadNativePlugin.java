@@ -17,6 +17,7 @@ import android.provider.Settings;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
+import android.view.WindowManager;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -159,6 +160,25 @@ public class ScribePadNativePlugin extends Plugin {
         ret.put("bubbleEnabled", bubbleEnabled);
         ret.put("widgetActive", widgetActive);
         call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void setKeepScreenOn(PluginCall call) {
+        boolean enabled = call.getBoolean("enabled", false);
+        if (getActivity() != null) {
+            getActivity().runOnUiThread(() -> {
+                try {
+                    if (enabled) {
+                        getActivity().getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    } else {
+                        getActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    }
+                } catch (Exception ignored) {}
+                call.resolve();
+            });
+        } else {
+            call.resolve();
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -708,12 +728,17 @@ public class ScribePadNativePlugin extends Plugin {
         unmuteRestartChimes(0);
         cancelDownloadFlag.set(true);
         downloadExecutor.shutdownNow();
-        if (getActivity() != null && speechRecognizer != null) {
+        if (getActivity() != null) {
             getActivity().runOnUiThread(() -> {
                 try {
-                    speechRecognizer.destroy();
+                    getActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                 } catch (Exception ignored) {}
-                speechRecognizer = null;
+                if (speechRecognizer != null) {
+                    try {
+                        speechRecognizer.destroy();
+                    } catch (Exception ignored) {}
+                    speechRecognizer = null;
+                }
             });
         }
         super.handleOnDestroy();
