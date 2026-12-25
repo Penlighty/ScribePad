@@ -498,14 +498,17 @@ export async function fetchVerseStrongsTokens(
     .trim();
 
   const tokens: StrongsWordToken[] = [];
-  const re = /([^<>\s]+)(?:<S>(\d+)<\/S>)?/gi;
+  const re = /(?:<S>(\d+)<\/S>)|([^<>\s]+)((?:<S>\d+<\/S>)*)/gi;
   let match: RegExpExecArray | null;
   while ((match = re.exec(raw)) !== null) {
-    const word = match[1].replace(/<[^>]+>/g, '').trim();
-    if (!word) continue;
+    // Standalone extra <S>1234</S> tag: skip rendering raw "S 1234 /S"
+    if (match[1]) continue;
+    const word = (match[2] || '').replace(/<[^>]+>/g, '').trim();
+    if (!word || word === 'S' || word === '/S') continue;
+    const firstCodeMatch = (match[3] || '').match(/<S>(\d+)<\/S>/i);
     tokens.push({
       word,
-      strongs: match[2] ? `${prefix}${match[2]}` : undefined,
+      strongs: firstCodeMatch ? `${prefix}${firstCodeMatch[1]}` : undefined,
     });
   }
   return tokens;

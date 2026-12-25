@@ -283,6 +283,48 @@ export function DictionaryPage({
           </section>
         )}
 
+        {/* Search Input (pinned at top for quick lookups) */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void runLookup(activeDict, query);
+          }}
+          className="flex items-center gap-2"
+        >
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-muted-foreground absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Word, Strong’s (G25, H157), or topic…"
+              className="w-full pl-9 pr-8 py-2.5 rounded-2xl bg-card border border-border/60 text-sm outline-none focus:ring-2 focus:ring-primary/50"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery('');
+                  setActiveTerm('');
+                  setEntries([]);
+                  setError('');
+                }}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                aria-label="Clear search"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+          <button
+            type="submit"
+            className="w-11 h-11 rounded-2xl btn-honey flex items-center justify-center shrink-0 transition-transform active:scale-95"
+            aria-label="Search dictionary"
+          >
+            <Search className="w-4 h-4" />
+          </button>
+        </form>
+
         {/* Interactive Strong's Word-by-Word Chips (when opened from a Bible verse) */}
         {initialVerse && (
           <section className="rounded-2xl bg-card border border-border/60 p-4 space-y-3">
@@ -331,53 +373,11 @@ export function DictionaryPage({
               </div>
             ) : (
               <p className="text-xs text-muted-foreground italic leading-relaxed">
-                “{initialVerse.text}” — search any word or Strong’s code below.
+                “{initialVerse.text}” — search any word or Strong’s code above.
               </p>
             )}
           </section>
         )}
-
-        {/* Search Input */}
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void runLookup(activeDict, query);
-          }}
-          className="flex items-center gap-2"
-        >
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-muted-foreground absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Word, Strong’s (G25, H157), or topic…"
-              className="w-full pl-9 pr-8 py-2.5 rounded-2xl bg-card border border-border/60 text-sm outline-none focus:ring-2 focus:ring-primary/50"
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => {
-                  setQuery('');
-                  setActiveTerm('');
-                  setEntries([]);
-                  setError('');
-                }}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                aria-label="Clear search"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-          <button
-            type="submit"
-            className="w-11 h-11 rounded-2xl btn-honey flex items-center justify-center shrink-0 transition-transform active:scale-95"
-            aria-label="Search dictionary"
-          >
-            <Search className="w-4 h-4" />
-          </button>
-        </form>
 
         {/* Dictionary Tabs */}
         <div className="flex items-center gap-2 overflow-x-auto hide-scrollbar pb-0.5">
