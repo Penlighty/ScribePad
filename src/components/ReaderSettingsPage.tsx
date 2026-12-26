@@ -3,6 +3,7 @@ import {
   AlignCenter,
   AlignLeft,
   ArrowLeft,
+  Contrast,
   Moon,
   Sun,
 } from 'lucide-react';
@@ -42,6 +43,7 @@ const ALIGN_OPTIONS: { id: ReaderAlign; label: string; icon: React.ElementType }
 const THEME_OPTIONS: { id: ThemeMode; label: string; swatch: string; icon: React.ElementType }[] = [
   { id: 'light', label: 'Light', swatch: 'bg-[#faf8f4] border-[#ded8ce] text-[#28231f]', icon: Sun },
   { id: 'sepia', label: 'Sepia', swatch: 'bg-[#f8f0df] border-[#d8c4a0] text-[#3d2814]', icon: BibleIcon },
+  { id: 'grayscale', label: 'Grayscale', swatch: 'bg-[#f5f5f5] border-[#bdbdbd] text-[#1a1a1a]', icon: Contrast },
   { id: 'dark', label: 'Dark', swatch: 'bg-[#191614] border-[#332d29] text-[#f3f0ec]', icon: Moon },
 ];
 
@@ -264,7 +266,7 @@ export function ReaderSettingsPage({
           <h2 className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground px-1">
             Reading Surface
           </h2>
-          <div className="grid grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             {THEME_OPTIONS.map((t) => {
               const active = settings.theme === t.id;
               const Icon = t.icon;

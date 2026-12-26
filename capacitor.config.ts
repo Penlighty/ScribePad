@@ -11,6 +11,10 @@ const config = {
       backgroundColor: '#f9f9f8',
       showSpinner: false,
     },
+    LocalNotifications: {
+      smallIcon: 'ic_stat_scribepad',
+      iconColor: '#FBC341',
+    },
   },
 };
 

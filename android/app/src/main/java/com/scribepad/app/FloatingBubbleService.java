@@ -65,7 +65,8 @@ public class FloatingBubbleService extends Service {
             Notification notification = new Notification.Builder(this, CHANNEL_ID)
                 .setContentTitle("ScribePad Quick Note active")
                 .setContentText("Tap the floating icon anytime to capture a note.")
-                .setSmallIcon(android.R.drawable.ic_menu_edit)
+                .setSmallIcon(R.drawable.ic_stat_scribepad)
+                .setColor(Color.parseColor("#FBC341"))
                 .setOngoing(true)
                 .build();
 
@@ -93,10 +94,10 @@ public class FloatingBubbleService extends Service {
         if (windowManager == null) return;
 
         int sizePx = Math.round(56 * getResources().getDisplayMetrics().density);
-        int padPx = Math.round(14 * getResources().getDisplayMetrics().density);
+        int padPx = Math.round(12 * getResources().getDisplayMetrics().density);
 
         ImageView icon = new ImageView(this);
-        icon.setImageResource(android.R.drawable.ic_menu_edit);
+        icon.setImageResource(R.drawable.ic_scribe_book_s);
         icon.setColorFilter(Color.parseColor("#3F3328"));
         icon.setPadding(padPx, padPx, padPx, padPx);
         icon.setElevation(12f);
@@ -104,7 +105,7 @@ public class FloatingBubbleService extends Service {
         GradientDrawable circle = new GradientDrawable();
         circle.setShape(GradientDrawable.OVAL);
         circle.setColor(Color.parseColor("#FBC341"));
-        circle.setStroke(Math.round(2 * getResources().getDisplayMetrics().density), Color.parseColor("#3F3328"));
+        circle.setStroke(Math.round(2.5f * getResources().getDisplayMetrics().density), Color.parseColor("#3F3328"));
         icon.setBackground(circle);
 
         bubbleView = icon;

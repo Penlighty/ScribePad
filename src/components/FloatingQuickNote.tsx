@@ -7,6 +7,7 @@ import {
 } from '@/services/bible';
 import { parseScriptureReference } from '@/lib/scripture-utils';
 import { HIGHLIGHT_COLORS, HighlightColor, ScriptureAnchor, SermonNote } from '@/types';
+import { ScribeBookSIcon } from '@/components/icons/ScribeIcons';
 import { AppSelect } from '@/components/ui/AppSelect';
 import { cn } from '@/lib/utils';
 
@@ -65,11 +66,11 @@ export function FloatingBubble({ enabled, onTap }: FloatingBubbleProps) {
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       style={{ right: `${pos.right}px`, bottom: `${pos.bottom}px`, touchAction: 'none' }}
-      className="fixed z-40 w-11 h-11 rounded-full btn-honey shadow-[0_8px_22px_rgba(25,28,28,0.22)] flex items-center justify-center cursor-grab active:cursor-grabbing hover:scale-105 transition-transform border-2 border-card opacity-95"
+      className="fixed z-40 w-11 h-11 rounded-full btn-honey shadow-[0_8px_22px_rgba(25,28,28,0.22)] flex items-center justify-center cursor-grab active:cursor-grabbing hover:scale-105 transition-transform border-2 border-[#3F3328] text-[#3F3328] opacity-95"
       title="ScribePad Quick Note (drag to move, tap to jot)"
       aria-label="Quick Scripture Note"
     >
-      <PenLine className="w-5 h-5" />
+      <ScribeBookSIcon className="w-5 h-5" />
     </button>
   );
 }

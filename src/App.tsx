@@ -141,9 +141,24 @@ export function App() {
   // Sync theme class on document root
   useEffect(() => {
     const root = document.documentElement;
-    root.classList.remove('dark', 'sepia');
+    root.classList.remove('dark', 'sepia', 'grayscale');
     if (settings.theme === 'dark') root.classList.add('dark');
     if (settings.theme === 'sepia') root.classList.add('sepia');
+    if (settings.theme === 'grayscale') root.classList.add('grayscale');
+
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute(
+        'content',
+        settings.theme === 'dark'
+          ? '#292623'
+          : settings.theme === 'grayscale'
+            ? '#f5f5f5'
+            : settings.theme === 'sepia'
+              ? '#f8f0df'
+              : '#FBC341'
+      );
+    }
   }, [settings.theme]);
 
   // Sync global app font size (--sp-ui-scale) & global font family (--sp-app-font-family)

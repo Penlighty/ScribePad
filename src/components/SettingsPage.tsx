@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
-  Bell,
   Check,
+  Contrast,
   Download,
   FolderOpen,
   HardDrive,
@@ -42,7 +42,7 @@ import {
   type VoiceModelStatus,
 } from '@/services/speech-to-text';
 import { SCRIBERA_URL } from '@/services/daily-thoughts';
-import { BibleIcon } from '@/components/icons/ScribeIcons';
+import { BibleIcon, ScribeAppIcon } from '@/components/icons/ScribeIcons';
 import { AppSelect } from '@/components/ui/AppSelect';
 import { M3Slider } from '@/components/ui/M3Slider';
 import { cn } from '@/lib/utils';
@@ -278,12 +278,13 @@ export function SettingsPage({
             Appearance · Global App
           </h2>
           <div className="rounded-2xl bg-card border border-border/50 divide-y divide-border/50">
-            <div className="p-4 flex items-center justify-between gap-4">
+            <div className="p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
               <span className="text-sm font-semibold">Theme</span>
-              <div className="flex items-center gap-1 bg-surface-low p-0.5 rounded-full">
+              <div className="grid grid-cols-2 sm:flex sm:items-center gap-1 bg-surface-low p-1 rounded-2xl">
                 {([
                   { id: 'light', label: 'Light', icon: Sun },
                   { id: 'sepia', label: 'Sepia', icon: BibleIcon },
+                  { id: 'grayscale', label: 'Grayscale', icon: Contrast },
                   { id: 'dark', label: 'Dark', icon: Moon },
                 ] as { id: ThemeMode; label: string; icon: React.ElementType }[]).map((m) => {
                   const Icon = m.icon;
@@ -292,14 +293,14 @@ export function SettingsPage({
                       key={m.id}
                       onClick={() => onUpdate({ theme: m.id })}
                       className={cn(
-                        'flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold transition-colors',
+                        'flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition-colors',
                         settings.theme === m.id
                           ? 'bg-card shadow-sm text-foreground'
                           : 'text-muted-foreground hover:text-foreground'
                       )}
                     >
-                      <Icon className="w-3 h-3" />
-                      {m.label}
+                      <Icon className="w-3.5 h-3.5 shrink-0" />
+                      <span>{m.label}</span>
                     </button>
                   );
                 })}
@@ -681,7 +682,12 @@ export function SettingsPage({
           <div className="rounded-2xl bg-card border border-border/50 divide-y divide-border/50">
             <div className="p-4 flex items-center justify-between gap-4">
               <div className="flex items-center gap-3 min-w-0">
-                <Bell className="w-4 h-4 text-muted-foreground shrink-0" />
+                <span
+                  className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 bg-[#FAF8F4] text-[#3F3328] border border-[#3F3328]/25 dark:bg-[#292623] dark:text-[#FBC341] dark:border-[#FBC341]/35 transition-colors"
+                  aria-hidden="true"
+                >
+                  <ScribeAppIcon className="w-[18px] h-[18px]" />
+                </span>
                 <div className="min-w-0">
                   <p className="text-sm font-semibold">Daily Thought Reminder</p>
                   <p className="text-xs text-muted-foreground">Gentle daily alert for reflection</p>

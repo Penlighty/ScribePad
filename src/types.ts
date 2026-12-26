@@ -1,4 +1,4 @@
-export type ThemeMode = 'light' | 'sepia' | 'dark';
+export type ThemeMode = 'light' | 'sepia' | 'grayscale' | 'dark';
 
 export type HighlightColor = 'yellow' | 'green' | 'blue' | 'purple' | 'pink' | 'orange';
 

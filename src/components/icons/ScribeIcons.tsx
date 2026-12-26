@@ -4,16 +4,55 @@ interface IconProps {
   className?: string;
 }
 
-/** Custom ScribePad brand mark: stylized nib + open page leaf */
-export function ScribeMark({ className = 'w-5 h-5' }: IconProps) {
+/** Scribe book mark: Book silhouette with inscribed S (for ScribePad) */
+export function ScribeBookSIcon({ className = 'w-5 h-5' }: IconProps) {
   return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M5 19.5C5 17 7 15.5 9.5 15.5H19V5.5C19 4.4 18.1 3.5 17 3.5H8.5C6.6 3.5 5 5.1 5 7V19.5Z" />
-      <path d="M9 8.5H15" />
-      <path d="M9 12H13" />
-      <circle cx="16.5" cy="18.5" r="1.5" fill="currentColor" stroke="none" />
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a2.5 2.5 0 0 1 0-5H20" />
+      <path d="M14.3 7.25C13.75 6.05 10.35 5.95 9.85 7.6c-.45 1.5 4.8 1.75 4.5 3.8-.3 1.7-4.1 1.75-4.7.4" />
     </svg>
   );
+}
+
+/** ScribePad App Icon mark: Book with inscribed S enclosed cleanly inside a circle */
+export function ScribeAppIcon({ className = 'w-5 h-5' }: IconProps) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="10" strokeWidth="1.65" />
+      <g transform="translate(5.34 5.34) scale(0.555)">
+        <path
+          d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a2.5 2.5 0 0 1 0-5H20"
+          strokeWidth="2.1"
+        />
+        <path
+          d="M14.3 7.25C13.75 6.05 10.35 5.95 9.85 7.6c-.45 1.5 4.8 1.75 4.5 3.8-.3 1.7-4.1 1.75-4.7.4"
+          strokeWidth="2.25"
+        />
+      </g>
+    </svg>
+  );
+}
+
+/** Custom ScribePad brand mark */
+export function ScribeMark({ className = 'w-5 h-5' }: IconProps) {
+  return <ScribeAppIcon className={className} />;
 }
 
 /** Custom Note icon: soft page with gentle folded corner & ruled lines */

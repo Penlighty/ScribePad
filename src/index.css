@@ -12,6 +12,7 @@
 
 @layer base {
   :root {
+    color-scheme: light;
     --background: 36 33% 97%;         /* #faf8f4 warm alabaster */
     --foreground: 26 16% 14%;         /* #28231f soft espresso charcoal */
     --muted: 35 24% 93%;              /* #f1ede6 */
@@ -36,6 +37,7 @@
   }
 
   .sepia {
+    color-scheme: light;
     --background: 40 60% 93%;         /* #f8f0df warm parchment */
     --foreground: 28 48% 16%;         /* #3d2814 deep sepia ink */
     --muted: 38 45% 88%;
@@ -58,7 +60,36 @@
     --surface-container-high: 37 36% 81%;
   }
 
+  .grayscale {
+    color-scheme: light;
+    --background: 0 0% 96%;           /* #f5f5f5 monochrome paper */
+    --foreground: 0 0% 10%;           /* #1a1a1a crisp neutral ink */
+    --muted: 0 0% 90%;                /* #e6e6e6 */
+    --muted-foreground: 0 0% 39%;     /* #636363 */
+    --card: 0 0% 100%;                /* #ffffff pure crisp card */
+    --card-foreground: 0 0% 10%;
+    --border: 0 0% 82%;               /* #d1d1d1 */
+    --input: 0 0% 82%;
+    --primary: 0 0% 24%;              /* #3d3d3d monochrome slate accent */
+    --primary-foreground: 0 0% 98%;
+    --secondary: 0 0% 15%;            /* #262626 deep charcoal */
+    --secondary-foreground: 0 0% 98%;
+    --accent: 0 0% 88%;               /* #e0e0e0 */
+    --accent-foreground: 0 0% 12%;
+    --destructive: 0 0% 24%;
+    --destructive-foreground: 0 0% 98%;
+    --ring: 0 0% 22%;
+    --surface-container-low: 0 0% 93%;
+    --surface-container: 0 0% 89%;
+    --surface-container-high: 0 0% 84%;
+  }
+
+  html.grayscale {
+    filter: grayscale(1);
+  }
+
   .dark {
+    color-scheme: dark;
     --background: 26 8% 15%;          /* #292623 soft washed-out warm charcoal */
     --foreground: 34 14% 86%;         /* #dfd9d2 gentle low-glare off-white */
     --muted: 26 7% 20%;               /* #363330 */
@@ -184,11 +215,21 @@ details[open] > summary .study-disclosure-chevron {
     radial-gradient(55% 90% at 52% 0%, rgba(246, 186, 160, 0.28) 0%, transparent 72%),
     radial-gradient(60% 95% at 88% 0%, rgba(205, 224, 168, 0.28) 0%, transparent 72%);
 }
+.grayscale .note-ambient-card::before {
+  background:
+    radial-gradient(65% 95% at 14% 0%, rgba(163, 163, 163, 0.24) 0%, transparent 70%),
+    radial-gradient(55% 90% at 52% 0%, rgba(180, 180, 180, 0.22) 0%, transparent 72%),
+    radial-gradient(60% 95% at 88% 0%, rgba(150, 150, 150, 0.2) 0%, transparent 72%);
+}
 
 /* Warm honey primary action button (Samples 1 & 2) */
 .btn-honey {
   background: linear-gradient(135deg, #ffd15c 0%, #f9bd3b 100%);
   color: #312109;
+}
+.grayscale .btn-honey {
+  background: linear-gradient(135deg, #3a3a3a 0%, #1f1f1f 100%);
+  color: #fafafa;
 }
 .btn-honey:hover {
   filter: brightness(0.97);
@@ -198,6 +239,10 @@ details[open] > summary .study-disclosure-chevron {
 .hero-amber-card {
   background: linear-gradient(135deg, #ffe08a 0%, #ffcf5c 100%);
   color: #2b2113;
+}
+.grayscale .hero-amber-card {
+  background: linear-gradient(135deg, #e5e5e5 0%, #d4d4d4 100%);
+  color: #171717;
 }
 .dark .hero-amber-card {
   background: linear-gradient(135deg, #4f3b16 0%, #3d2c0f 100%);
@@ -270,6 +315,10 @@ details[open] > summary .study-disclosure-chevron {
   background-color: #d5ecff;
   color: #143754;
 }
+.grayscale .scribepad-ref-pill {
+  background-color: #e4e4e4;
+  color: #171717;
+}
 .dark .scribepad-ref-pill {
   background-color: rgba(56, 189, 248, 0.22);
   color: #bae6fd;
@@ -335,6 +384,10 @@ details[open] > summary .study-disclosure-chevron {
   text-underline-offset: 3px;
   font-weight: 600;
   cursor: pointer;
+}
+.grayscale .scribepad-editor a {
+  color: #262626;
+  text-decoration-color: rgba(64, 64, 64, 0.7);
 }
 .dark .scribepad-editor a {
   color: #fbc341;

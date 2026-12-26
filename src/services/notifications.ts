@@ -112,7 +112,8 @@ export async function scheduleDailyThoughtReminder(
             repeats: true,
             allowWhileIdle: true,
           },
-          smallIcon: 'ic_launcher',
+          smallIcon: 'ic_stat_scribepad',
+          iconColor: '#FBC341',
         },
       ],
     });
@@ -139,6 +140,8 @@ export async function sendTestNotification(): Promise<{ sent: boolean; message: 
             title: 'ScribePad Reminder',
             body: "Notifications are working! You're ready for Daily Thoughts.",
             schedule: { at: new Date(Date.now() + 800) },
+            smallIcon: 'ic_stat_scribepad',
+            iconColor: '#FBC341',
           },
         ],
       });
@@ -161,6 +164,7 @@ export async function sendTestNotification(): Promise<{ sent: boolean; message: 
     new Notification('ScribePad Reminder', {
       body: "Notifications are working! You're ready for Daily Thoughts.",
       icon: '/icon-192.png',
+      badge: '/notif-badge.png',
     });
     return { sent: true, message: 'Test notification sent!' };
   } catch {

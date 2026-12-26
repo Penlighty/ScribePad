@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   BookOpen,
+  Contrast,
   Download,
   Moon,
   PenLine,
@@ -11,6 +12,7 @@ import {
 import { AppSettings, SermonNote, ThemeMode } from '@/types';
 import { BIBLE_TRANSLATIONS } from '@/services/bible';
 import { exportNotesAsJSON } from '@/services/storage';
+import { ScribeBookSIcon } from '@/components/icons/ScribeIcons';
 import { AppSelect } from '@/components/ui/AppSelect';
 import { cn } from '@/lib/utils';
 
@@ -69,10 +71,11 @@ export function SettingsModal({
             <label className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
               Reading Theme
             </label>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {([
                 { id: 'light', label: 'Light', icon: Sun },
                 { id: 'sepia', label: 'Sepia', icon: BookOpen },
+                { id: 'grayscale', label: 'Grayscale', icon: Contrast },
                 { id: 'dark', label: 'Dark', icon: Moon },
               ] as { id: ThemeMode; label: string; icon: React.ElementType }[]).map((t) => {
                 const Icon = t.icon;
@@ -141,7 +144,7 @@ export function SettingsModal({
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-2xl btn-honey flex items-center justify-center shrink-0">
-                  <PenLine className="w-5 h-5" />
+                  <ScribeBookSIcon className="w-5 h-5" />
                 </div>
                 <div>
                   <p className="text-sm font-bold">Floating Quick-Note Widget</p>
