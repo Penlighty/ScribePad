@@ -1,14 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  ArrowDown,
   ArrowLeft,
   ArrowUp,
+  ArrowUpDown,
   Bold,
   BookOpen,
   ChevronDown,
   ChevronUp,
   Eraser,
   ExternalLink,
+  GripVertical,
   Hash,
   Heading1,
   Heading2,
@@ -120,6 +123,59 @@ export function buildScriptureRefHTML(anchor: ScriptureAnchor): string {
   const ref = escapeHTML(anchor.reference);
   const ver = escapeHTML(anchor.version);
   return `<span class="sp-inline-ref" contenteditable="false" style="text-decoration-color:${hex};" data-anchor-id="${escapeHTML(anchor.id)}" data-book-id="${anchor.bookId}" data-chapter="${anchor.chapter}" data-verses="${anchor.verses.join(',')}" data-version="${ver}" data-ref="${ref}">${ref} (${ver})</span>&nbsp;`;
+}
+
+export interface QuotedBlockEntry {
+  uid: string;
+  blockIndex: number;
+  anchorId: string;
+  reference: string;
+  version: string;
+  quoteText: string;
+  color: ScriptureAnchor['color'];
+}
+
+interface ScriptureCardMenuState {
+  blockIndex: number;
+  anchorId: string;
+  reference: string;
+  version: string;
+  quoteText: string;
+  totalBlocks: number;
+  x: number;
+  y: number;
+}
+
+export function attachScriptureBlockMenus(root: HTMLElement): void {
+  const blocks = root.querySelectorAll<HTMLElement>('.sp-scripture-block');
+  blocks.forEach((block) => {
+    if (block.getAttribute('contenteditable') === 'false') {
+      block.removeAttribute('contenteditable');
+    }
+    const label = block.querySelector<HTMLElement>('.sp-scripture-label');
+    if (label && label.getAttribute('contenteditable') !== 'false') {
+      label.setAttribute('contenteditable', 'false');
+    }
+    if (!block.querySelector(':scope > .sp-scripture-menu-btn')) {
+      const refLabel = (block.getAttribute('data-ref') || label?.textContent?.trim() || 'quoted scripture').trim();
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'sp-scripture-menu-btn';
+      btn.setAttribute('contenteditable', 'false');
+      btn.setAttribute('data-sp-menu-trigger', 'true');
+      btn.setAttribute('aria-label', `Options for ${refLabel}`);
+      btn.title = 'Scripture options';
+      btn.innerHTML =
+        '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>';
+      block.prepend(btn);
+    }
+  });
+}
+
+export function extractCleanEditorHTML(root: HTMLElement): string {
+  const clone = root.cloneNode(true) as HTMLElement;
+  clone.querySelectorAll('.sp-scripture-menu-btn').forEach((btn) => btn.remove());
+  return sanitizeNoteHTML(clone.innerHTML);
 }
 
 /**
@@ -293,6 +349,37 @@ export function NoteEditorPane({
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [showVersesList, setShowVersesList] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [cardMenu, setCardMenu] = useState<ScriptureCardMenuState | null>(null);
+  const cardMenuRef = useRef<HTMLDivElement | null>(null);
+  const cardMenuBtnRef = useRef<HTMLElement | null>(null);
+  const [deleteBlockTarget, setDeleteBlockTarget] = useState<{
+    blockIndex: number;
+    anchorId: string;
+    reference: string;
+    version: string;
+    quoteText: string;
+  } | null>(null);
+  const deleteDialogRef = useRef<HTMLDialogElement | null>(null);
+  const deleteBackdropPressRef = useRef(false);
+  const [reorderModalOpen, setReorderModalOpen] = useState(false);
+  const reorderDialogRef = useRef<HTMLDialogElement | null>(null);
+  const reorderBackdropPressRef = useRef(false);
+  const reorderListRef = useRef<HTMLDivElement | null>(null);
+  const [reorderItems, setReorderItems] = useState<QuotedBlockEntry[]>([]);
+  const [selectedReorderUid, setSelectedReorderUid] = useState<string | null>(null);
+  const [reorderStatusMsg, setReorderStatusMsg] = useState('');
+  const [draggingUid, setDraggingUid] = useState<string | null>(null);
+  const [dragDeltaY, setDragDeltaY] = useState(0);
+  const [dropSlotIndex, setDropSlotIndex] = useState<number | null>(null);
+  const dragStateRef = useRef<{
+    pointerId: number;
+    uid: string;
+    startIndex: number;
+    startY: number;
+    lastY: number;
+    startScrollTop: number;
+    dropIndex: number;
+  } | null>(null);
 
   // Voice typing state (90s max per recording, editable capture box before sending to note)
   const MAX_VOICE_SECONDS = 90;
@@ -524,9 +611,22 @@ export function NoteEditorPane({
       if (showLinkModal) {
         e.preventDefault();
         setShowLinkModal(false);
+      } else if (deleteBlockTarget) {
+        e.preventDefault();
+        setDeleteBlockTarget(null);
+      } else if (reorderModalOpen) {
+        e.preventDefault();
+        dragStateRef.current = null;
+        setDraggingUid(null);
+        setDragDeltaY(0);
+        setDropSlotIndex(null);
+        setReorderModalOpen(false);
       } else if (showDeleteConfirm) {
         e.preventDefault();
         setShowDeleteConfirm(false);
+      } else if (cardMenu) {
+        e.preventDefault();
+        setCardMenu(null);
       } else if (showVersesList) {
         e.preventDefault();
         setShowVersesList(false);
@@ -537,7 +637,15 @@ export function NoteEditorPane({
     };
     window.addEventListener('scribepad-back', onBack);
     return () => window.removeEventListener('scribepad-back', onBack);
-  }, [showLinkModal, showDeleteConfirm, showVersesList, showMoreMenu]);
+  }, [
+    showLinkModal,
+    deleteBlockTarget,
+    reorderModalOpen,
+    showDeleteConfirm,
+    cardMenu,
+    showVersesList,
+    showMoreMenu,
+  ]);
 
   const availableTags = useMemo(() => {
     const seen = new Set<string>();
@@ -613,16 +721,7 @@ export function NoteEditorPane({
 
     if (isNewNote || isExternalAppend) {
       el.innerHTML = incomingHTML;
-      // Upgrade previously saved quote blocks so quoted text responds to formatting tools
-      el.querySelectorAll('.sp-scripture-block').forEach((block) => {
-        if (block.getAttribute('contenteditable') === 'false') {
-          block.removeAttribute('contenteditable');
-        }
-        const label = block.querySelector('.sp-scripture-label');
-        if (label) {
-          label.setAttribute('contenteditable', 'false');
-        }
-      });
+      attachScriptureBlockMenus(el);
       if (autoDetectRefs) {
         autoLinkScriptureInElement(el, note.defaultVersion);
       }
@@ -630,6 +729,8 @@ export function NoteEditorPane({
       lastNoteIdRef.current = note.id;
       lastRichLenRef.current = (note.richContent ?? el.innerHTML).length;
       if (isNewNote) savedRangeRef.current = null;
+    } else {
+      attachScriptureBlockMenus(el);
     }
   }, [note.id, note.richContent, pendingInsert]);
 
@@ -700,8 +801,9 @@ export function NoteEditorPane({
       }
     }
 
+    attachScriptureBlockMenus(el);
     captureQuoteTextSnapshots(el);
-    const cleanHTML = sanitizeNoteHTML(el.innerHTML);
+    const cleanHTML = extractCleanEditorHTML(el);
     const plainText = (el.innerText || '').trim();
     lastRichLenRef.current = cleanHTML.length;
     onUpdateNote({
@@ -733,7 +835,7 @@ export function NoteEditorPane({
   const emitEditorContent = () => {
     const el = editorRef.current;
     if (!el) return;
-    const cleanHTML = sanitizeNoteHTML(el.innerHTML);
+    const cleanHTML = extractCleanEditorHTML(el);
     const plainText = (el.innerText || '').trim();
     lastRichLenRef.current = cleanHTML.length;
     onUpdateNote({
@@ -771,6 +873,362 @@ export function NoteEditorPane({
     });
     quoteTextSnapshotRef.current = next;
   };
+
+  const readQuotedBlocks = (): QuotedBlockEntry[] => {
+    const el = editorRef.current;
+    if (!el) return [];
+    const blocks = Array.from(el.querySelectorAll('.sp-scripture-block')) as HTMLElement[];
+    return blocks.map((block, idx) => {
+      const anchorId = block.getAttribute('data-anchor-id') || '';
+      const matchedAnchor = anchorId ? note.anchors.find((a) => a.id === anchorId) : undefined;
+      const labelText = (block.querySelector('.sp-scripture-label')?.textContent || '').trim();
+      const [parsedRef, parsedVer] = labelText.split('·').map((s) => s.trim());
+      const reference =
+        block.getAttribute('data-ref') ||
+        parsedRef ||
+        matchedAnchor?.reference ||
+        `Scripture ${idx + 1}`;
+      const version =
+        block.getAttribute('data-version') ||
+        parsedVer ||
+        matchedAnchor?.version ||
+        note.defaultVersion;
+      const quoteText = (block.querySelector('.sp-scripture-text')?.textContent || '')
+        .replace(/^[\s“"]+|[\s”"]+$/g, '')
+        .trim();
+      return {
+        uid: anchorId ? `${anchorId}__${idx}` : `quote__${idx}`,
+        blockIndex: idx,
+        anchorId,
+        reference,
+        version,
+        quoteText: quoteText || matchedAnchor?.textSnapshot || '',
+        color: matchedAnchor?.color || 'yellow',
+      };
+    });
+  };
+
+  const openReorderForBlock = (initialIndex: number) => {
+    setCardMenu(null);
+    const items = readQuotedBlocks();
+    if (items.length < 2) return;
+    const clampedIdx = Math.max(0, Math.min(items.length - 1, initialIndex));
+    setReorderItems(items);
+    setSelectedReorderUid(items[clampedIdx]?.uid || items[0].uid);
+    setReorderStatusMsg('');
+    setReorderModalOpen(true);
+  };
+
+  const confirmDeleteQuotedBlock = () => {
+    const target = deleteBlockTarget;
+    const el = editorRef.current;
+    setDeleteBlockTarget(null);
+    if (!target || !el) return;
+
+    const blocks = Array.from(el.querySelectorAll('.sp-scripture-block'));
+    const blockEl = blocks[target.blockIndex] as HTMLElement | undefined;
+    if (blockEl) {
+      // Remove the blank spacer <p><br></p> directly trailing a quoted card if other nodes remain
+      const next = blockEl.nextElementSibling as HTMLElement | null;
+      blockEl.remove();
+      if (
+        next &&
+        next.tagName === 'P' &&
+        next.innerHTML.replace(/<br\s*\/?>/gi, '').replace(/&nbsp;|\u00a0/gi, '').trim() === '' &&
+        el.children.length > 1
+      ) {
+        next.remove();
+      }
+      if (!el.innerHTML.trim()) {
+        el.innerHTML = '<p><br></p>';
+      }
+    }
+
+    attachScriptureBlockMenus(el);
+    captureQuoteTextSnapshots(el);
+    const cleanHTML = extractCleanEditorHTML(el);
+    const plainText = (el.innerText || '').trim();
+    lastRichLenRef.current = cleanHTML.length;
+
+    let nextAnchors = note.anchors;
+    if (target.anchorId) {
+      const stillReferenced = Boolean(
+        el.querySelector(`[data-anchor-id="${CSS.escape(target.anchorId)}"]`)
+      );
+      if (!stillReferenced) {
+        nextAnchors = note.anchors.filter((a) => a.id !== target.anchorId);
+      }
+    }
+
+    onUpdateNote({
+      ...note,
+      richContent: cleanHTML,
+      body: plainText,
+      anchors: nextAnchors,
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  const applyScriptureOrder = (nextEntries: QuotedBlockEntry[]) => {
+    const el = editorRef.current;
+    if (!el) return;
+    const domBlocks = Array.from(el.querySelectorAll('.sp-scripture-block')) as HTMLElement[];
+    if (domBlocks.length < 2 || domBlocks.length !== nextEntries.length) return;
+
+    // Preserve each card's prose slot in the rich editor using comment placeholders
+    const slots = domBlocks.map((b) => {
+      const ph = document.createComment('sp-slot');
+      b.parentNode?.insertBefore(ph, b);
+      return ph;
+    });
+
+    const reorderedDomBlocks: HTMLElement[] = [];
+    const updatedEntries = nextEntries.map((entry, newIdx) => {
+      const domNode = domBlocks[entry.blockIndex];
+      reorderedDomBlocks.push(domNode);
+      return { ...entry, blockIndex: newIdx };
+    });
+
+    slots.forEach((ph, slotIdx) => {
+      const nodeToPlace = reorderedDomBlocks[slotIdx];
+      if (nodeToPlace && ph.parentNode) {
+        ph.parentNode.replaceChild(nodeToPlace, ph);
+      } else {
+        ph.remove();
+      }
+    });
+
+    attachScriptureBlockMenus(el);
+    captureQuoteTextSnapshots(el);
+    const cleanHTML = extractCleanEditorHTML(el);
+    const plainText = (el.innerText || '').trim();
+    lastRichLenRef.current = cleanHTML.length;
+
+    // Keep note.anchors order synced with quoted block order (followed by any inline-only anchors)
+    const orderedAnchorIds: string[] = [];
+    const seenAnchorIds = new Set<string>();
+    for (const blk of reorderedDomBlocks) {
+      const id = blk.getAttribute('data-anchor-id');
+      if (id && !seenAnchorIds.has(id)) {
+        seenAnchorIds.add(id);
+        orderedAnchorIds.push(id);
+      }
+    }
+    const anchorById = new Map(note.anchors.map((a) => [a.id, a]));
+    const reorderedAnchors: ScriptureAnchor[] = [];
+    for (const id of orderedAnchorIds) {
+      const found = anchorById.get(id);
+      if (found) reorderedAnchors.push(found);
+    }
+    for (const a of note.anchors) {
+      if (!seenAnchorIds.has(a.id)) reorderedAnchors.push(a);
+    }
+
+    setReorderItems(updatedEntries);
+    onUpdateNote({
+      ...note,
+      richContent: cleanHTML,
+      body: plainText,
+      anchors: reorderedAnchors,
+      updatedAt: new Date().toISOString(),
+    });
+  };
+
+  const moveScriptureItem = (
+    fromIdx: number,
+    toIdx: number,
+    focusSource?: 'up' | 'down' | 'handle'
+  ) => {
+    if (
+      fromIdx === toIdx ||
+      fromIdx < 0 ||
+      toIdx < 0 ||
+      fromIdx >= reorderItems.length ||
+      toIdx >= reorderItems.length
+    ) {
+      return;
+    }
+    const next = [...reorderItems];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    setSelectedReorderUid(moved.uid);
+    applyScriptureOrder(next);
+    setReorderStatusMsg(`Moved ${moved.reference} to position ${toIdx + 1} of ${next.length}`);
+
+    requestAnimationFrame(() => {
+      const listEl = reorderListRef.current;
+      if (!listEl) return;
+      const card = listEl.querySelector<HTMLElement>(`[data-reorder-uid="${CSS.escape(moved.uid)}"]`);
+      card?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+
+      if (focusSource === 'up') {
+        const targetBtn =
+          toIdx === 0
+            ? listEl.querySelector<HTMLButtonElement>(`[data-reorder-down="${CSS.escape(moved.uid)}"]`)
+            : listEl.querySelector<HTMLButtonElement>(`[data-reorder-up="${CSS.escape(moved.uid)}"]`);
+        targetBtn?.focus({ preventScroll: true });
+      } else if (focusSource === 'down') {
+        const targetBtn =
+          toIdx === next.length - 1
+            ? listEl.querySelector<HTMLButtonElement>(`[data-reorder-up="${CSS.escape(moved.uid)}"]`)
+            : listEl.querySelector<HTMLButtonElement>(`[data-reorder-down="${CSS.escape(moved.uid)}"]`);
+        targetBtn?.focus({ preventScroll: true });
+      }
+    });
+  };
+
+  const computeDropSlot = (clientY: number): number => {
+    const listEl = reorderListRef.current;
+    if (!listEl) return 0;
+    const cards = Array.from(listEl.querySelectorAll<HTMLElement>('[data-reorder-uid]'));
+    const listRect = listEl.getBoundingClientRect();
+    const pointerY = clientY - listRect.top + listEl.scrollTop;
+    for (let i = 0; i < cards.length; i++) {
+      const mid = cards[i].offsetTop + cards[i].offsetHeight / 2;
+      if (pointerY < mid) return i;
+    }
+    return cards.length;
+  };
+
+  const startReorderDrag = (
+    e: React.PointerEvent<HTMLButtonElement>,
+    uid: string,
+    index: number
+  ) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const listEl = reorderListRef.current;
+    if (!listEl) return;
+    e.preventDefault();
+    e.stopPropagation();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore on synthetic events
+    }
+    dragStateRef.current = {
+      pointerId: e.pointerId,
+      uid,
+      startIndex: index,
+      startY: e.clientY,
+      lastY: e.clientY,
+      startScrollTop: listEl.scrollTop,
+      dropIndex: index,
+    };
+    setSelectedReorderUid(uid);
+    setDraggingUid(uid);
+    setDragDeltaY(0);
+    setDropSlotIndex(index);
+  };
+
+  const handleReorderPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragStateRef.current;
+    const listEl = reorderListRef.current;
+    if (!drag || !listEl || e.pointerId !== drag.pointerId) return;
+    drag.lastY = e.clientY;
+    const nextSlot = computeDropSlot(e.clientY);
+    drag.dropIndex = nextSlot;
+    setDropSlotIndex(nextSlot);
+    setDragDeltaY(e.clientY - drag.startY + (listEl.scrollTop - drag.startScrollTop));
+  };
+
+  const handleReorderPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragStateRef.current;
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    dragStateRef.current = null;
+    const targetIdx =
+      drag.dropIndex > drag.startIndex ? drag.dropIndex - 1 : drag.dropIndex;
+    setDraggingUid(null);
+    setDragDeltaY(0);
+    setDropSlotIndex(null);
+    if (targetIdx !== drag.startIndex) {
+      moveScriptureItem(drag.startIndex, targetIdx);
+    }
+  };
+
+  const handleReorderPointerCancel = () => {
+    if (!dragStateRef.current) return;
+    dragStateRef.current = null;
+    setDraggingUid(null);
+    setDragDeltaY(0);
+    setDropSlotIndex(null);
+  };
+
+  // Native <dialog> open/close synchronization & edge auto-scroll during drag
+  useEffect(() => {
+    const dlg = deleteDialogRef.current;
+    if (!dlg) return;
+    if (deleteBlockTarget) {
+      if (!dlg.open) dlg.showModal();
+    } else if (dlg.open) {
+      dlg.close();
+    }
+  }, [deleteBlockTarget]);
+
+  useEffect(() => {
+    const dlg = reorderDialogRef.current;
+    if (!dlg) return;
+    if (reorderModalOpen) {
+      if (!dlg.open) {
+        dlg.showModal();
+        requestAnimationFrame(() => {
+          if (!selectedReorderUid || !reorderListRef.current) return;
+          const card = reorderListRef.current.querySelector<HTMLElement>(
+            `[data-reorder-uid="${CSS.escape(selectedReorderUid)}"]`
+          );
+          card?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        });
+      }
+    } else if (dlg.open) {
+      dlg.close();
+    }
+  }, [reorderModalOpen, selectedReorderUid]);
+
+  useEffect(() => {
+    if (!cardMenu) return;
+    requestAnimationFrame(() => {
+      const firstBtn = cardMenuRef.current?.querySelector<HTMLButtonElement>(
+        'button[role="menuitem"]:not(:disabled)'
+      );
+      firstBtn?.focus();
+    });
+  }, [cardMenu]);
+
+  useEffect(() => {
+    if (!draggingUid) return;
+    let rafId = 0;
+    let lastTime = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(48, now - lastTime);
+      lastTime = now;
+      const drag = dragStateRef.current;
+      const listEl = reorderListRef.current;
+      if (drag && listEl) {
+        const rect = listEl.getBoundingClientRect();
+        const edgeZone = Math.min(48, rect.height / 3);
+        let speed = 0;
+        if (drag.lastY < rect.top + edgeZone) {
+          const factor = Math.min(1.8, (rect.top + edgeZone - drag.lastY) / edgeZone);
+          speed = -0.35 * factor;
+        } else if (drag.lastY > rect.bottom - edgeZone) {
+          const factor = Math.min(1.8, (drag.lastY - (rect.bottom - edgeZone)) / edgeZone);
+          speed = 0.35 * factor;
+        }
+        if (speed !== 0) {
+          const prevScroll = listEl.scrollTop;
+          listEl.scrollTop += speed * dt;
+          if (listEl.scrollTop !== prevScroll) {
+            const nextSlot = computeDropSlot(drag.lastY);
+            drag.dropIndex = nextSlot;
+            setDropSlotIndex(nextSlot);
+            setDragDeltaY(drag.lastY - drag.startY + (listEl.scrollTop - drag.startScrollTop));
+          }
+        }
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [draggingUid]);
 
   const runWithQuoteFormatAllowed = (fn: () => void) => {
     allowQuoteFormatRef.current = true;
@@ -906,6 +1364,61 @@ export function NoteEditorPane({
 
   const handleEditorClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const eventTarget = e.target as HTMLElement;
+
+    // 0. Quoted scripture card three-dots menu button
+    const menuBtn = eventTarget.closest('.sp-scripture-menu-btn') as HTMLElement | null;
+    if (menuBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const blockEl = menuBtn.closest('.sp-scripture-block') as HTMLElement | null;
+      const el = editorRef.current;
+      if (!blockEl || !el) return;
+      const allBlocks = Array.from(el.querySelectorAll('.sp-scripture-block'));
+      const blockIndex = allBlocks.indexOf(blockEl);
+      if (blockIndex === -1) return;
+
+      const anchorId = blockEl.getAttribute('data-anchor-id') || '';
+      const matchedAnchor = anchorId ? note.anchors.find((a) => a.id === anchorId) : undefined;
+      const labelText = (blockEl.querySelector('.sp-scripture-label')?.textContent || '').trim();
+      const [parsedRef, parsedVer] = labelText.split('·').map((s) => s.trim());
+      const reference =
+        blockEl.getAttribute('data-ref') ||
+        parsedRef ||
+        matchedAnchor?.reference ||
+        'Quoted scripture';
+      const version =
+        blockEl.getAttribute('data-version') ||
+        parsedVer ||
+        matchedAnchor?.version ||
+        note.defaultVersion;
+      const quoteText = (blockEl.querySelector('.sp-scripture-text')?.textContent || '')
+        .replace(/^[\s“"]+|[\s”"]+$/g, '')
+        .trim();
+
+      const rect = menuBtn.getBoundingClientRect();
+      const menuWidth = 212;
+      const menuHeight = 112;
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const x = Math.max(12, Math.min(vw - menuWidth - 12, rect.right - menuWidth));
+      const y =
+        rect.bottom + menuHeight + 12 <= vh
+          ? rect.bottom + 6
+          : Math.max(12, rect.top - menuHeight - 6);
+
+      cardMenuBtnRef.current = menuBtn;
+      setCardMenu({
+        blockIndex,
+        anchorId,
+        reference,
+        version,
+        quoteText: quoteText || matchedAnchor?.textSnapshot || '',
+        totalBlocks: allBlocks.length,
+        x,
+        y,
+      });
+      return;
+    }
 
     // Never jump away when user is selecting text to format/highlight
     const sel = window.getSelection();
@@ -1239,6 +1752,12 @@ export function NoteEditorPane({
             ref={editorRef}
             contentEditable
             suppressContentEditableWarning
+            onMouseDown={(e) => {
+              const target = e.target as HTMLElement | null;
+              if (target?.closest('.sp-scripture-menu-btn')) {
+                e.preventDefault();
+              }
+            }}
             onBeforeInput={(e) => {
               if (allowQuoteFormatRef.current) return;
               if (isSelectionInsideQuote()) {
@@ -1281,10 +1800,13 @@ export function NoteEditorPane({
                     mutated = true;
                   }
                 });
+                attachScriptureBlockMenus(el);
                 if (mutated) {
                   emitEditorContent();
                   return;
                 }
+              } else if (el) {
+                attachScriptureBlockMenus(el);
               }
               if (autoDetectRefs && el) {
                 const sel = window.getSelection();
@@ -1753,7 +2275,7 @@ export function NoteEditorPane({
               className="w-full sm:max-w-md max-h-[75vh] rounded-t-[28px] sm:rounded-[28px] bg-card border border-border/70 shadow-2xl flex flex-col overflow-hidden sheet-enter"
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="px-5 py-4 border-b border-border/50 flex items-center justify-between">
+              <div className="px-5 py-4 border-b border-border/50 flex items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-extrabold tracking-tight">
                     Verses in This Note
@@ -1762,13 +2284,28 @@ export function NoteEditorPane({
                     {note.anchors.length} linked {note.anchors.length === 1 ? 'passage' : 'passages'}
                   </p>
                 </div>
-                <button
-                  onClick={() => setShowVersesList(false)}
-                  className="p-2 rounded-full hover:bg-surface-low text-muted-foreground"
-                  aria-label="Close verses list"
-                >
-                  <X className="w-4 h-4" />
-                </button>
+                <div className="flex items-center gap-1.5">
+                  {readQuotedBlocks().length >= 2 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowVersesList(false);
+                        openReorderForBlock(0);
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-surface-low hover:bg-surface-mid text-[11px] font-bold text-foreground transition-colors"
+                    >
+                      <ArrowUpDown className="w-3 h-3" />
+                      <span>Reorder</span>
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setShowVersesList(false)}
+                    className="p-2 rounded-full hover:bg-surface-low text-muted-foreground"
+                    aria-label="Close verses list"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
 
               <div className="flex-1 overflow-y-auto p-4 space-y-2.5">
@@ -1819,6 +2356,350 @@ export function NoteEditorPane({
           </div>,
           document.body
         )}
+
+      {/* Quoted Scripture Card 3-Dots Action Menu (Portal) */}
+      {cardMenu &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <>
+            <div
+              className="fixed inset-0 z-[110]"
+              onClick={() => setCardMenu(null)}
+            />
+            <div
+              ref={cardMenuRef}
+              role="menu"
+              aria-label={`Actions for ${cardMenu.reference}`}
+              style={{ left: `${cardMenu.x}px`, top: `${cardMenu.y}px` }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setCardMenu(null);
+                  cardMenuBtnRef.current?.focus();
+                  return;
+                }
+                const items = Array.from(
+                  e.currentTarget.querySelectorAll<HTMLButtonElement>(
+                    'button[role="menuitem"]:not(:disabled)'
+                  )
+                );
+                if (items.length === 0) return;
+                const cur = items.indexOf(document.activeElement as HTMLButtonElement);
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  items[(cur + 1) % items.length]?.focus();
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  items[(cur - 1 + items.length) % items.length]?.focus();
+                } else if (e.key === 'Home') {
+                  e.preventDefault();
+                  items[0]?.focus();
+                } else if (e.key === 'End') {
+                  e.preventDefault();
+                  items[items.length - 1]?.focus();
+                }
+              }}
+              className="fixed z-[120] w-[212px] rounded-2xl bg-card border border-border/80 shadow-[0_14px_34px_rgba(40,35,31,0.18)] p-1.5 space-y-0.5 sheet-enter"
+            >
+              <div className="px-2.5 py-1 border-b border-border/40 mb-0.5">
+                <p className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground truncate">
+                  {cardMenu.reference} · {cardMenu.version}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={cardMenu.totalBlocks < 2}
+                onClick={() => openReorderForBlock(cardMenu.blockIndex)}
+                className="w-full px-2.5 py-2 rounded-xl hover:bg-surface-low focus-visible:bg-surface-low focus-visible:outline-none flex items-center justify-between gap-2 text-left text-xs font-semibold text-foreground transition-colors disabled:opacity-45 disabled:pointer-events-none"
+              >
+                <span className="inline-flex items-center gap-2 min-w-0">
+                  <ArrowUpDown className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />
+                  <span>Reposition</span>
+                </span>
+                <span className="text-[10px] text-muted-foreground shrink-0">
+                  {cardMenu.totalBlocks < 2 ? 'Need 2+' : 'Move'}
+                </span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const target = cardMenu;
+                  setCardMenu(null);
+                  setDeleteBlockTarget({
+                    blockIndex: target.blockIndex,
+                    anchorId: target.anchorId,
+                    reference: target.reference,
+                    version: target.version,
+                    quoteText: target.quoteText,
+                  });
+                }}
+                className="w-full px-2.5 py-2 rounded-xl hover:bg-destructive/10 focus-visible:bg-destructive/10 focus-visible:outline-none flex items-center gap-2 text-left text-xs font-semibold text-destructive transition-colors"
+              >
+                <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                <span>Delete</span>
+              </button>
+            </div>
+          </>,
+          document.body
+        )}
+
+      {/* Delete Quoted Scripture Confirmation Dialog (Native top-layer modal) */}
+      <dialog
+        ref={deleteDialogRef}
+        className="sp-dialog w-full max-w-sm"
+        aria-labelledby="delete-quote-title"
+        onClose={() => {
+          setDeleteBlockTarget(null);
+        }}
+        onPointerDown={(e) => {
+          const dlg = deleteDialogRef.current;
+          if (!dlg) return;
+          const rect = dlg.getBoundingClientRect();
+          deleteBackdropPressRef.current =
+            e.clientX < rect.left ||
+            e.clientX > rect.right ||
+            e.clientY < rect.top ||
+            e.clientY > rect.bottom;
+        }}
+        onPointerUp={(e) => {
+          const dlg = deleteDialogRef.current;
+          if (!dlg || !deleteBackdropPressRef.current) return;
+          deleteBackdropPressRef.current = false;
+          const rect = dlg.getBoundingClientRect();
+          if (
+            e.clientX < rect.left ||
+            e.clientX > rect.right ||
+            e.clientY < rect.top ||
+            e.clientY > rect.bottom
+          ) {
+            setDeleteBlockTarget(null);
+          }
+        }}
+      >
+        {deleteBlockTarget && (
+          <div className="w-full rounded-[28px] bg-card text-card-foreground border border-border/70 shadow-2xl p-6 space-y-4 sheet-enter">
+            <div className="flex items-start gap-3.5">
+              <div className="w-10 h-10 rounded-full bg-destructive/10 text-destructive flex items-center justify-center shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div className="space-y-1 min-w-0">
+                <h1 id="delete-quote-title" className="text-base font-extrabold tracking-tight">
+                  Remove quoted scripture?
+                </h1>
+                <p className="text-xs font-semibold text-foreground/85">
+                  {deleteBlockTarget.reference} · {deleteBlockTarget.version}
+                </p>
+                {deleteBlockTarget.quoteText && (
+                  <p className="text-xs font-serif italic text-muted-foreground leading-relaxed line-clamp-3">
+                    &ldquo;{deleteBlockTarget.quoteText}&rdquo;
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2.5 pt-1">
+              <button
+                type="button"
+                autoFocus
+                onClick={() => setDeleteBlockTarget(null)}
+                className="flex-1 py-2.5 rounded-full bg-surface-low hover:bg-surface-mid text-xs font-bold transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={confirmDeleteQuotedBlock}
+                className="flex-1 py-2.5 rounded-full bg-destructive text-destructive-foreground hover:opacity-90 text-xs font-bold transition-opacity"
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        )}
+      </dialog>
+
+      {/* Reorder Quoted Scriptures Dialog (Drag Handle + Up/Down controls) */}
+      <dialog
+        ref={reorderDialogRef}
+        className="sp-dialog w-full max-w-md"
+        aria-labelledby="reorder-quotes-title"
+        onClose={() => {
+          dragStateRef.current = null;
+          setDraggingUid(null);
+          setDropSlotIndex(null);
+          setReorderModalOpen(false);
+        }}
+        onPointerDown={(e) => {
+          const dlg = reorderDialogRef.current;
+          if (!dlg) return;
+          const rect = dlg.getBoundingClientRect();
+          reorderBackdropPressRef.current =
+            e.clientX < rect.left ||
+            e.clientX > rect.right ||
+            e.clientY < rect.top ||
+            e.clientY > rect.bottom;
+        }}
+        onPointerUp={(e) => {
+          const dlg = reorderDialogRef.current;
+          if (!dlg || !reorderBackdropPressRef.current) return;
+          reorderBackdropPressRef.current = false;
+          const rect = dlg.getBoundingClientRect();
+          if (
+            e.clientX < rect.left ||
+            e.clientX > rect.right ||
+            e.clientY < rect.top ||
+            e.clientY > rect.bottom
+          ) {
+            setReorderModalOpen(false);
+          }
+        }}
+      >
+        {reorderModalOpen && (
+          <div className="w-full max-h-[82dvh] rounded-[28px] bg-card text-card-foreground border border-border/70 shadow-2xl flex flex-col overflow-hidden sheet-enter">
+            <div className="px-5 py-4 border-b border-border/50 flex items-center justify-between gap-3 shrink-0">
+              <div className="min-w-0">
+                <h1 id="reorder-quotes-title" className="text-sm font-extrabold tracking-tight">
+                  Reorder Quoted Scriptures
+                </h1>
+                <p className="text-[11px] text-muted-foreground">
+                  Drag handles or tap arrows to change passage order
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReorderModalOpen(false)}
+                className="px-3.5 py-1.5 rounded-full btn-honey text-xs font-extrabold shrink-0"
+              >
+                Done
+              </button>
+            </div>
+
+            <div aria-live="polite" className="sr-only">
+              {reorderStatusMsg}
+            </div>
+
+            <div
+              ref={reorderListRef}
+              onPointerMove={handleReorderPointerMove}
+              onPointerUp={handleReorderPointerUp}
+              onPointerCancel={handleReorderPointerCancel}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && draggingUid) {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  handleReorderPointerCancel();
+                }
+              }}
+              className={cn(
+                'relative flex-1 overflow-y-auto p-4 space-y-2.5',
+                draggingUid && 'cursor-grabbing select-none'
+              )}
+            >
+              {reorderItems.map((item, idx) => {
+                const isSelected = selectedReorderUid === item.uid;
+                const isDragging = draggingUid === item.uid;
+                const colorMeta = HIGHLIGHT_COLORS[item.color];
+                const showDropBefore = draggingUid && dropSlotIndex === idx;
+                return (
+                  <React.Fragment key={item.uid}>
+                    {showDropBefore && (
+                      <div className="h-1 rounded-full bg-primary/80 transition-all" />
+                    )}
+                    <div
+                      data-reorder-uid={item.uid}
+                      style={
+                        isDragging
+                          ? { transform: `translateY(${dragDeltaY}px) scale(1.015)` }
+                          : undefined
+                      }
+                      className={cn(
+                        'rounded-2xl border p-3 flex items-center gap-2.5 transition-shadow',
+                        isDragging
+                          ? 'relative z-20 bg-card border-primary shadow-xl opacity-95'
+                          : isSelected
+                            ? 'bg-surface-low/95 border-primary/80 ring-2 ring-primary/25'
+                            : 'bg-surface-low/65 border-border/60 hover:border-border'
+                      )}
+                    >
+                      {/* Drag Handle (touch-action: none scoped strictly to handle) */}
+                      <button
+                        type="button"
+                        aria-label={`Drag ${item.reference} to reposition`}
+                        onPointerDown={(e) => startReorderDrag(e, item.uid, idx)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'ArrowUp' && idx > 0) {
+                            e.preventDefault();
+                            moveScriptureItem(idx, idx - 1, 'handle');
+                          } else if (e.key === 'ArrowDown' && idx < reorderItems.length - 1) {
+                            e.preventDefault();
+                            moveScriptureItem(idx, idx + 1, 'handle');
+                          }
+                        }}
+                        className="p-1.5 rounded-xl text-muted-foreground hover:text-foreground hover:bg-surface-mid cursor-grab active:cursor-grabbing shrink-0 touch-none select-none [-webkit-user-select:none]"
+                        title="Drag up or down"
+                      >
+                        <GripVertical className="w-4 h-4" />
+                      </button>
+
+                      {/* Quoted Scripture Message Card Preview */}
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="px-1.5 py-0.5 rounded-md bg-card border border-border/60 text-[10px] font-extrabold tabular-nums text-muted-foreground shrink-0">
+                            #{idx + 1}
+                          </span>
+                          <span className={cn('w-2 h-2 rounded-full shrink-0', colorMeta.dot)} />
+                          <span className="text-xs font-extrabold truncate">
+                            {item.reference}
+                          </span>
+                          <span className="text-[10px] font-bold text-muted-foreground shrink-0">
+                            {item.version}
+                          </span>
+                        </div>
+                        {item.quoteText && (
+                          <p className="text-xs font-serif italic text-foreground/85 leading-snug line-clamp-2">
+                            &ldquo;{item.quoteText}&rdquo;
+                          </p>
+                        )}
+                      </div>
+
+                      {/* Accessible Step Up / Down Buttons */}
+                      <div className="flex flex-col gap-1 shrink-0">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          data-reorder-up={item.uid}
+                          onClick={() => moveScriptureItem(idx, idx - 1, 'up')}
+                          aria-label={`Move ${item.reference} up`}
+                          title="Move up"
+                          className="w-7 h-7 rounded-full bg-card border border-border/70 hover:bg-surface-mid flex items-center justify-center text-foreground transition-colors disabled:opacity-30 disabled:pointer-events-none"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === reorderItems.length - 1}
+                          data-reorder-down={item.uid}
+                          onClick={() => moveScriptureItem(idx, idx + 1, 'down')}
+                          aria-label={`Move ${item.reference} down`}
+                          title="Move down"
+                          className="w-7 h-7 rounded-full bg-card border border-border/70 hover:bg-surface-mid flex items-center justify-center text-foreground transition-colors disabled:opacity-30 disabled:pointer-events-none"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </React.Fragment>
+                );
+              })}
+              {draggingUid && dropSlotIndex === reorderItems.length && (
+                <div className="h-1 rounded-full bg-primary/80 transition-all" />
+              )}
+            </div>
+          </div>
+        )}
+      </dialog>
 
       {/* Delete Note Confirmation Modal (Portal to viewport to prevent transform clipping) */}
       {showDeleteConfirm &&

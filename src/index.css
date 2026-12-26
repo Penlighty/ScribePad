@@ -444,6 +444,7 @@ details[open] > summary .study-disclosure-chevron {
   opacity: 0.72;
 }
 .scribepad-editor .sp-scripture-block {
+  position: relative;
   margin: 1em 0;
   padding: 0.75em 0.95em;
   border-radius: 0.85rem;
@@ -465,6 +466,7 @@ details[open] > summary .study-disclosure-chevron {
   display: inline-flex;
   align-items: center;
   gap: 0.35em;
+  padding-right: 2rem;
   font-family: "Plus Jakarta Sans", system-ui, sans-serif;
   font-style: normal;
   font-size: 0.78em;
@@ -474,6 +476,51 @@ details[open] > summary .study-disclosure-chevron {
   text-decoration: underline;
   text-underline-offset: 3px;
   cursor: pointer;
+}
+.scribepad-editor .sp-scripture-menu-btn {
+  position: absolute;
+  top: 0.45rem;
+  right: 0.45rem;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: hsl(var(--muted-foreground));
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.scribepad-editor .sp-scripture-menu-btn:hover,
+.scribepad-editor .sp-scripture-menu-btn:focus-visible {
+  background-color: hsl(var(--surface-container-high));
+  color: hsl(var(--foreground));
+  outline: none;
+}
+
+/* Native <dialog> scroll containment & backdrop styling */
+dialog.sp-dialog {
+  margin: auto;
+  border: none;
+  background: transparent;
+  padding: 0;
+  max-width: calc(100vw - 1.5rem);
+  max-height: calc(100dvh - 1.5rem);
+  overflow: visible;
+}
+dialog.sp-dialog:modal {
+  overscroll-behavior: contain;
+}
+dialog.sp-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(2px);
+  overflow: hidden;
+  overscroll-behavior: contain;
 }
 .scribepad-editor mark,
 .scribepad-editor span[style*="background-color"]:not([style*="transparent"]):not([style*="rgba(0, 0, 0, 0)"]) {
