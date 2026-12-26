@@ -335,7 +335,9 @@ async function polishSegmentWithAI(pipe: any, rawSeg: string): Promise<string> {
   // Preserve scripture references across model editing
   const refMatches = rawSeg.match(/\b(?:[123]\s+)?[A-Z][a-z]+(?:\s+of\s+[A-Z][a-z]+)?\s+\d{1,3}:\d{1,3}(?:-\d{1,3})?\b/g) || [];
 
-  const prompt = `Fix the grammar and punctuation: ${rawSeg}`;
+  const promptSeg = rawSeg.trim();
+  const cappedInput = promptSeg.charAt(0).toUpperCase() + promptSeg.slice(1);
+  const prompt = `Fix the grammar and punctuation: ${cappedInput}`;
   const out = await pipe(prompt, {
     max_new_tokens: Math.min(96, Math.max(36, inputWords * 2 + 12)),
   });

@@ -9,7 +9,6 @@ import {
   LayoutGrid,
   Mic,
   Moon,
-  Sparkles,
   Sun,
   Trash2,
   Upload,
@@ -762,8 +761,7 @@ export function SettingsPage({
         {/* Offline AI & Smart Search */}
         <section id="ai-models-section" className="space-y-2.5">
           <div className="flex items-center justify-between px-1">
-            <h2 className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-primary" />
+            <h2 className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
               Offline AI &amp; Smart Search
             </h2>
             <span className="text-[10px] font-semibold text-muted-foreground">
@@ -887,7 +885,7 @@ export function SettingsPage({
             <p className="px-4 py-2.5 text-[11px] text-muted-foreground leading-relaxed">
               Models stay outside the APK in{' '}
               <span className="font-mono">
-                {searchPack?.locationLabel || 'Documents/ScribePad/ai-packs'}
+                {searchPack?.locationLabel?.replace(/\/search-semantic$/, '') || 'Documents/ScribePad/ai-packs'}
               </span>{' '}
               so ScribePad stays ~5 MB while you only install what you use.
             </p>

@@ -58,9 +58,9 @@ const VOICE_ASR_REPO = 'onnx-community/moonshine-tiny-ONNX';
 
 export const AI_RUNTIME_FILES: AiPackFileSpec[] = [
   {
-    path: 'transformers.web.min.js',
-    url: `${CDN_DIST_BASE}/transformers.web.min.js`,
-    size: 431291,
+    path: 'transformers.min.js',
+    url: `${CDN_DIST_BASE}/transformers.min.js`,
+    size: 849533,
   },
   {
     path: 'ort-wasm-simd-threaded.jsep.mjs',
@@ -141,7 +141,6 @@ export const AI_PACKS: Record<'search-semantic' | 'voice-edit', AiPackDefinition
         size: 2543,
         repoId: VOICE_EDIT_MODEL_REPO,
       },
-      { path: 'spiece.model', url: `${VOICE_EDIT_HF_BASE}/spiece.model`, size: 791656, repoId: VOICE_EDIT_MODEL_REPO },
       { path: 'tokenizer.json', url: `${VOICE_EDIT_HF_BASE}/tokenizer.json`, size: 2422234, repoId: VOICE_EDIT_MODEL_REPO },
       {
         path: 'tokenizer_config.json',
@@ -167,7 +166,7 @@ export const AI_PACKS: Record<'search-semantic' | 'voice-edit', AiPackDefinition
       'onnx/decoder_model_merged_quantized.onnx',
       'tokenizer.json',
     ],
-    expectedBytes: 1506 + 112 + 2543 + 791656 + 2422234 + 20833 + 35612462 + 59041810,
+    expectedBytes: 1506 + 112 + 2543 + 2422234 + 20833 + 35612462 + 59041810,
   },
 };
 
@@ -217,8 +216,8 @@ async function isRuntimeDownloaded(): Promise<boolean> {
   try {
     if (typeof caches !== 'undefined') {
       const cache = await caches.open(WEB_CACHE_NAME);
-      const hit = await cache.match(AI_RUNTIME_FILES[2].url);
-      if (hit) return true;
+      const hits = await Promise.all(AI_RUNTIME_FILES.map((f) => cache.match(f.url)));
+      if (hits.every(Boolean)) return true;
     }
   } catch {
     // ignore
@@ -626,15 +625,15 @@ export async function loadTransformersRuntime(): Promise<any> {
       }
     }
 
-    // 1. Load transformers.web.min.js from local Android vault, Web CacheStorage blob, or CDN
-    let modUrl = `${CDN_DIST_BASE}/transformers.web.min.js`;
+    // 1. Load standalone transformers.min.js (includes onnxruntime-web) from Android vault, Web CacheStorage, or CDN
+    let modUrl = `${CDN_DIST_BASE}/transformers.min.js`;
     let createdBlobUrl: string | null = null;
     if (packPaths['ai-runtime']) {
-      modUrl = toWebViewSrc(`${packPaths['ai-runtime']}/transformers.web.min.js`);
+      modUrl = toWebViewSrc(`${packPaths['ai-runtime']}/transformers.min.js`);
     } else if (typeof caches !== 'undefined') {
       try {
         const cache = await caches.open(WEB_CACHE_NAME);
-        const hit = await cache.match(`${CDN_DIST_BASE}/transformers.web.min.js`);
+        const hit = await cache.match(`${CDN_DIST_BASE}/transformers.min.js`);
         if (hit) {
           const blob = await hit.blob();
           createdBlobUrl = URL.createObjectURL(
@@ -650,6 +649,8 @@ export async function loadTransformersRuntime(): Promise<any> {
     let transformers: any;
     try {
       transformers = await import(/* @vite-ignore */ modUrl);
+    } catch {
+      transformers = await import(/* @vite-ignore */ `${CDN_DIST_BASE}/transformers.min.js`);
     } finally {
       if (createdBlobUrl) URL.revokeObjectURL(createdBlobUrl);
     }
