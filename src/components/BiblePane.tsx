@@ -252,6 +252,7 @@ export function BiblePane({
 
   const verseRefs = useRef<Record<number, HTMLDivElement | null>>({});
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const bibleSearchInputRef = useRef<HTMLInputElement | null>(null);
   const pendingScrollVerses = useRef<number[] | null>(null);
   const spotlightLockUntilRef = useRef<number>(0);
   const prevBookChapRef = useRef<string>(`${bookId}_${chapter}`);
@@ -1067,21 +1068,40 @@ export function BiblePane({
       {/* Search Keyword Drawer */}
       {showSearch && (
         <div className="absolute top-[56px] left-0 right-0 border-b border-border bg-card shadow-lg p-3 space-y-2.5 z-30 max-h-[60%] overflow-y-auto">
-          <form onSubmit={handleSearchSubmit} className="flex gap-2">
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                if (!e.target.value.trim()) {
-                  setHasSearched(false);
-                  setSearchResults([]);
-                }
-              }}
-              placeholder='Search "John 3:16", keyword, or phrase from any translation…'
-              className="flex-1 px-3 py-2 rounded-full bg-surface-low text-sm outline-none focus:ring-2 focus:ring-primary/50"
-              autoFocus
-            />
+          <form onSubmit={handleSearchSubmit} className="flex items-center gap-2">
+            <div className="relative flex-1 min-w-0">
+              <input
+                ref={bibleSearchInputRef}
+                type="search"
+                enterKeyHint="search"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  if (!e.target.value.trim()) {
+                    setHasSearched(false);
+                    setSearchResults([]);
+                  }
+                }}
+                placeholder='Search "John 3:16", keyword, or phrase from any translation…'
+                className="w-full pl-3.5 pr-8 py-2 rounded-full bg-surface-low text-sm outline-none focus:ring-2 focus:ring-primary/50 [&::-webkit-search-cancel-button]:hidden"
+                autoFocus
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setHasSearched(false);
+                    setSearchResults([]);
+                    bibleSearchInputRef.current?.focus();
+                  }}
+                  aria-label="Clear search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-full hover:bg-card text-muted-foreground hover:text-foreground transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
             <button
               type="submit"
               disabled={isSearching}

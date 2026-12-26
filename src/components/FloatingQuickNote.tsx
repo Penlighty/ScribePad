@@ -201,14 +201,26 @@ export function QuickNoteOverlay({
 
         <div className="p-5 space-y-4">
           <div className="flex gap-2">
-            <input
-              type="text"
-              value={reference}
-              onChange={(e) => setReference(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && handleLookup()}
-              placeholder="e.g. John 3:16 or Psalm 23:1-3"
-              className="flex-1 px-3.5 py-2.5 rounded-xl bg-surface-low text-sm outline-none focus:ring-2 focus:ring-primary/50"
-            />
+            <div className="relative flex-1 min-w-0">
+              <input
+                type="search"
+                value={reference}
+                onChange={(e) => setReference(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && handleLookup()}
+                placeholder="e.g. John 3:16 or Psalm 23:1-3"
+                className="w-full pl-3.5 pr-8 py-2.5 rounded-xl bg-surface-low text-sm outline-none focus:ring-2 focus:ring-primary/50 [&::-webkit-search-cancel-button]:hidden"
+              />
+              {reference && (
+                <button
+                  type="button"
+                  onClick={() => setReference('')}
+                  aria-label="Clear reference search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-full hover:bg-card text-muted-foreground hover:text-foreground transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
             <AppSelect
               value={version}
               onChange={setVersion}

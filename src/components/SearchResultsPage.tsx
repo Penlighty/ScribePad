@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, BookOpen, Loader2, Search, Sparkles, X } from 'lucide-react';
 import { HIGHLIGHT_COLORS, HighlightColor, SermonNote } from '@/types';
 import { cn, formatRelativeDate } from '@/lib/utils';
@@ -50,6 +50,7 @@ export function SearchResultsPage({
   const [bibleMatches, setBibleMatches] = useState<BibleSearchResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [usedSemantic, setUsedSemantic] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -113,6 +114,7 @@ export function SearchResultsPage({
             className="flex-1 min-w-0 flex items-center gap-1.5 rounded-2xl bg-card border border-border/70 shadow-sm pl-3.5 pr-1 py-1 focus-within:ring-2 focus-within:ring-primary/60"
           >
             <input
+              ref={searchInputRef}
               type="search"
               enterKeyHint="search"
               value={draft}
@@ -123,7 +125,10 @@ export function SearchResultsPage({
             {draft && (
               <button
                 type="button"
-                onClick={() => setDraft('')}
+                onClick={() => {
+                  setDraft('');
+                  searchInputRef.current?.focus();
+                }}
                 className="p-1.5 rounded-full hover:bg-surface-low text-muted-foreground shrink-0"
                 aria-label="Clear search"
               >
