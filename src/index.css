@@ -615,3 +615,48 @@ dialog.sp-dialog::backdrop {
   .sm\:text-\[22px\] { font-size: calc(22px * min(var(--sp-ui-scale, 1), 1.3)); }
   .sm\:text-\[30px\] { font-size: calc(30px * min(var(--sp-ui-scale, 1), 1.25)); }
 }
+
+/* Native <progress> styling per Modern Web Guidance (ungrouped vendor selectors) */
+.sp-progress {
+  display: block;
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0 solid;
+  border-radius: 9999px;
+  overflow: clip;
+  background-color: hsl(var(--secondary));
+  color: hsl(var(--primary));
+}
+
+.sp-progress::-webkit-progress-bar {
+  background-color: hsl(var(--secondary));
+  border-radius: 9999px;
+}
+
+.sp-progress::-webkit-progress-value {
+  background-color: hsl(var(--primary));
+  border-radius: 9999px;
+  transition: width 0.2s ease;
+}
+
+.sp-progress::-moz-progress-bar {
+  background-color: hsl(var(--primary));
+  border-radius: 9999px;
+}
+
+.sp-progress:indeterminate::-webkit-progress-bar {
+  background: linear-gradient(
+    90deg,
+    hsl(var(--secondary)) 0%,
+    hsl(var(--primary) / 0.55) 50%,
+    hsl(var(--secondary)) 100%
+  );
+  background-size: 200% 100%;
+  animation: sp-progress-indeterminate 1.4s ease-in-out infinite;
+}
+
+@keyframes sp-progress-indeterminate {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+

@@ -9,6 +9,7 @@ import {
   LayoutGrid,
   Mic,
   Moon,
+  Sparkles,
   Sun,
   Trash2,
   Upload,
@@ -41,6 +42,16 @@ import {
   MOONSHINE_EXPECTED_BYTES,
   type VoiceModelStatus,
 } from '@/services/speech-to-text';
+import {
+  AI_PACKS,
+  cancelAiPackDownload,
+  deleteAiPack,
+  downloadAiPack,
+  formatAiBytes,
+  getAiPackStatus,
+  type AiPackId,
+  type AiPackStatus,
+} from '@/services/ai-runtime';
 import { SCRIBERA_URL } from '@/services/daily-thoughts';
 import { BibleIcon, ScribeAppIcon } from '@/components/icons/ScribeIcons';
 import { AppSelect } from '@/components/ui/AppSelect';
@@ -96,13 +107,87 @@ export function SettingsPage({
   const [voiceMsg, setVoiceMsg] = useState<string>('');
   const [voiceBusy, setVoiceBusy] = useState<boolean>(false);
 
+  const [searchPack, setSearchPack] = useState<AiPackStatus | null>(null);
+  const [searchPackProgress, setSearchPackProgress] = useState<number>(0);
+  const [searchPackBusy, setSearchPackBusy] = useState<boolean>(false);
+  const [searchPackMsg, setSearchPackMsg] = useState<string>('');
+
+  const [voiceEditPack, setVoiceEditPack] = useState<AiPackStatus | null>(null);
+  const [voiceEditProgress, setVoiceEditProgress] = useState<number>(0);
+  const [voiceEditBusy, setVoiceEditBusy] = useState<boolean>(false);
+  const [voiceEditMsg, setVoiceEditMsg] = useState<string>('');
+
   useEffect(() => {
     setNameDraft(settings.userName || '');
   }, [settings.userName]);
 
   useEffect(() => {
     getVoiceModelStatus().then(setVoiceModel).catch(() => {});
+    getAiPackStatus('search-semantic').then(setSearchPack).catch(() => {});
+    getAiPackStatus('voice-edit').then(setVoiceEditPack).catch(() => {});
   }, []);
+
+  const handleDownloadAiPack = async (packId: 'search-semantic' | 'voice-edit') => {
+    const isSearch = packId === 'search-semantic';
+    const setBusy = isSearch ? setSearchPackBusy : setVoiceEditBusy;
+    const setProg = isSearch ? setSearchPackProgress : setVoiceEditProgress;
+    const setMsg = isSearch ? setSearchPackMsg : setVoiceEditMsg;
+    const setStatus = isSearch ? setSearchPack : setVoiceEditPack;
+
+    setBusy(true);
+    setProg(0);
+    setMsg('Preparing offline AI runtime and model files...');
+    try {
+      const updated = await downloadAiPack(packId, (p) => {
+        setProg(p.progress);
+        setMsg(
+          `Downloading ${p.file} (${formatAiBytes(p.downloadedBytes)} / ${formatAiBytes(p.totalBytes)})`,
+        );
+      });
+      setStatus(updated);
+      setProg(100);
+      setMsg(`${AI_PACKS[packId].name} is ready offline.`);
+      getAiPackStatus('search-semantic').then(setSearchPack).catch(() => {});
+      getAiPackStatus('voice-edit').then(setVoiceEditPack).catch(() => {});
+    } catch (err: any) {
+      const msgText = err?.message || 'Download cancelled or failed.';
+      setMsg(msgText.toLowerCase().includes('cancel') ? 'Download cancelled.' : msgText);
+      getAiPackStatus('search-semantic').then(setSearchPack).catch(() => {});
+      getAiPackStatus('voice-edit').then(setVoiceEditPack).catch(() => {});
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCancelAiPack = async (packId: AiPackId) => {
+    const isSearch = packId === 'search-semantic';
+    await cancelAiPackDownload(packId);
+    if (isSearch) {
+      setSearchPackBusy(false);
+      setSearchPackMsg('Download cancelled.');
+    } else {
+      setVoiceEditBusy(false);
+      setVoiceEditMsg('Download cancelled.');
+    }
+  };
+
+  const handleDeleteAiPack = async (packId: 'search-semantic' | 'voice-edit') => {
+    const isSearch = packId === 'search-semantic';
+    const setBusy = isSearch ? setSearchPackBusy : setVoiceEditBusy;
+    const setMsg = isSearch ? setSearchPackMsg : setVoiceEditMsg;
+    const setStatus = isSearch ? setSearchPack : setVoiceEditPack;
+    setBusy(true);
+    try {
+      await deleteAiPack(packId);
+      const updated = await getAiPackStatus(packId);
+      setStatus(updated);
+      setMsg('Removed from ScribePad folder.');
+    } catch (err: any) {
+      setMsg(err?.message || 'Failed to remove AI pack.');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleDownloadVoiceModel = async () => {
     setVoiceBusy(true);
@@ -671,6 +756,141 @@ export function SettingsPage({
             {voiceMsg && (
               <p className="px-4 py-2.5 text-xs font-medium text-muted-foreground">{voiceMsg}</p>
             )}
+          </div>
+        </section>
+
+        {/* Offline AI & Smart Search */}
+        <section id="ai-models-section" className="space-y-2.5">
+          <div className="flex items-center justify-between px-1">
+            <h2 className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-primary" />
+              Offline AI &amp; Smart Search
+            </h2>
+            <span className="text-[10px] font-semibold text-muted-foreground">
+              Optional Packs
+            </span>
+          </div>
+
+          <div className="rounded-2xl border border-border/60 bg-card divide-y divide-border/50 overflow-hidden">
+            {(
+              [
+                {
+                  id: 'search-semantic' as const,
+                  status: searchPack,
+                  progress: searchPackProgress,
+                  busy: searchPackBusy,
+                  msg: searchPackMsg,
+                  detail:
+                    'Matches meanings and KJV/modern phrases across all 66 Bible books & your Notes completely offline.',
+                },
+                {
+                  id: 'voice-edit' as const,
+                  status: voiceEditPack,
+                  progress: voiceEditProgress,
+                  busy: voiceEditBusy,
+                  msg: voiceEditMsg,
+                  detail:
+                    'Lightly edits dictated voice text on-device: fixes punctuation, Scripture refs, grammar, and bullet points.',
+                },
+              ]
+            ).map((item) => {
+              const def = AI_PACKS[item.id];
+              const isDownloaded = Boolean(item.status?.downloaded);
+              const sizeText = isDownloaded
+                ? formatAiBytes(item.status?.totalBytes || def.expectedBytes)
+                : item.status?.runtimeDownloaded
+                  ? `~${formatAiBytes(def.expectedBytes)}`
+                  : `~${formatAiBytes(def.expectedBytes)} (+~21 MB shared runtime)`;
+
+              return (
+                <div key={item.id} className="p-4 space-y-2.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-sm font-semibold text-foreground">
+                          {def.name}
+                        </span>
+                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-secondary text-secondary-foreground">
+                          {sizeText}
+                        </span>
+                      </div>
+                      <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">
+                        {item.detail}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
+                      {item.busy ? (
+                        <button
+                          type="button"
+                          onClick={() => handleCancelAiPack(item.id)}
+                          className="px-3 py-1.5 rounded-full bg-surface-low hover:bg-destructive/15 text-foreground text-[11px] font-bold transition-colors"
+                        >
+                          Cancel
+                        </button>
+                      ) : isDownloaded ? (
+                        <>
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 text-[11px] font-bold">
+                            <Check className="w-3.5 h-3.5" />
+                            Ready
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteAiPack(item.id)}
+                            title={`Delete ${def.name}`}
+                            aria-label={`Delete ${def.name}`}
+                            className="w-8 h-8 rounded-full bg-surface-low hover:bg-destructive/15 text-muted-foreground hover:text-destructive flex items-center justify-center transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadAiPack(item.id)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full btn-honey text-[11px] font-bold transition-colors"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          Download
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {item.busy && (
+                    <div className="space-y-1">
+                      <progress
+                        className="sp-progress w-full h-2"
+                        value={item.progress > 0 ? item.progress : undefined}
+                        max={100}
+                        aria-label={`${def.name} download progress`}
+                      />
+                      <p className="text-[11px] font-medium text-muted-foreground text-right tabular-nums">
+                        {item.progress}%
+                      </p>
+                    </div>
+                  )}
+
+                  {item.msg && (
+                    <p
+                      role="status"
+                      aria-live="polite"
+                      className="text-[11px] font-medium text-muted-foreground leading-relaxed"
+                    >
+                      {item.msg}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+
+            <p className="px-4 py-2.5 text-[11px] text-muted-foreground leading-relaxed">
+              Models stay outside the APK in{' '}
+              <span className="font-mono">
+                {searchPack?.locationLabel || 'Documents/ScribePad/ai-packs'}
+              </span>{' '}
+              so ScribePad stays ~5 MB while you only install what you use.
+            </p>
           </div>
         </section>
 

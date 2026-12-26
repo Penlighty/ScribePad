@@ -13,6 +13,8 @@
  *      when offline dictation is actually triggered (keeps base APK at ~5 MB).
  */
 
+import { ensureAiRuntimeDownloaded, loadTransformersRuntime } from './ai-runtime';
+
 export type VoiceEngine = 'native' | 'offline';
 export type SpeechState = 'idle' | 'listening' | 'processing' | 'loading';
 
@@ -132,6 +134,18 @@ let activeAbortController: AbortController | null = null;
 export async function downloadVoiceModel(
   onProgress?: (p: VoiceDownloadProgress) => void
 ): Promise<VoiceModelStatus> {
+  await ensureAiRuntimeDownloaded(
+    onProgress
+      ? (p) =>
+          onProgress({
+            file: `runtime/${p.file}`,
+            progress: Math.min(35, Math.round(p.progress * 0.35)),
+            downloadedBytes: p.downloadedBytes,
+            totalBytes: p.totalBytes + MOONSHINE_EXPECTED_BYTES,
+          })
+      : undefined
+  );
+
   const bridge = getNativeBridge();
   if (bridge?.downloadVoiceModel) {
     let listener: any = null;
@@ -280,12 +294,7 @@ async function loadMoonshinePipeline(): Promise<any> {
   if (moonshineLoadPromise) return moonshineLoadPromise;
 
   moonshineLoadPromise = (async () => {
-    // Dynamically import Transformers.js from CDN (not bundled into base APK to keep it ~5 MB)
-    const modUrl = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.2';
-    const transformers = await import(/* @vite-ignore */ modUrl);
-    const { pipeline, env } = transformers;
-    env.allowLocalModels = false;
-    env.useBrowserCache = true;
+    const { pipeline } = await loadTransformersRuntime();
 
     const transcriber = await pipeline(
       'automatic-speech-recognition',

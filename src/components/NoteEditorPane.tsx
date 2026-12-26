@@ -29,6 +29,8 @@ import {
   Plus,
   Quote,
   Redo2,
+  RotateCcw,
+  Sparkles,
   Square,
   Strikethrough,
   Tag,
@@ -47,6 +49,7 @@ import {
   startVoiceTypingSession,
   type VoiceEngine,
 } from '@/services/speech-to-text';
+import { enhanceVoiceDraft } from '@/services/voice-cleanup';
 import { cn, formatRelativeDate } from '@/lib/utils';
 import { BibleIcon } from '@/components/icons/ScribeIcons';
 
@@ -385,6 +388,8 @@ export function NoteEditorPane({
   const MAX_VOICE_SECONDS = 90;
   const [voiceBoxOpen, setVoiceBoxOpen] = useState(false);
   const [voiceDraft, setVoiceDraft] = useState('');
+  const [voiceRawBeforeEnhance, setVoiceRawBeforeEnhance] = useState<string | null>(null);
+  const [isEnhancingVoice, setIsEnhancingVoice] = useState(false);
   const [voiceSecondsLeft, setVoiceSecondsLeft] = useState(MAX_VOICE_SECONDS);
   const [speechState, setSpeechState] = useState<SpeechState>('idle');
   const [speechPartial, setSpeechPartial] = useState('');
@@ -444,6 +449,37 @@ export function NoteEditorPane({
     return `${mins}:${rem.toString().padStart(2, '0')}`;
   };
 
+  const buildDictatedFragmentHTML = (text: string): string | null => {
+    const lines = text
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const hasBulletsOrBreaks = lines.length > 1 || /^[-•*]\s+/.test(text);
+    if (!hasBulletsOrBreaks) return null;
+
+    const chunks: string[] = [];
+    let listItems: string[] = [];
+    const flushList = () => {
+      if (listItems.length > 0) {
+        chunks.push(`<ul>${listItems.map((li) => `<li>${escapeHTML(li)}</li>`).join('')}</ul>`);
+        listItems = [];
+      }
+    };
+
+    for (const line of lines) {
+      const bulletMatch = line.match(/^[-•*]\s+(.+)$/);
+      if (bulletMatch) {
+        listItems.push(bulletMatch[1].trim());
+      } else {
+        flushList();
+        chunks.push(`<p>${escapeHTML(line)}</p>`);
+      }
+    }
+    flushList();
+    chunks.push('<p><br></p>');
+    return chunks.join('');
+  };
+
   const insertDictatedText = (spoken: string) => {
     const clean = spoken.trim();
     if (!clean) return false;
@@ -452,42 +488,79 @@ export function NoteEditorPane({
 
     el.focus();
     const sel = window.getSelection();
+    const structuredHtml = buildDictatedFragmentHTML(clean);
     let inserted = false;
 
-    try {
-      const hasValidSavedRange =
-        savedRangeRef.current &&
-        el.contains(savedRangeRef.current.startContainer);
-
-      if (hasValidSavedRange && sel && savedRangeRef.current) {
-        const range = savedRangeRef.current.cloneRange();
-        range.collapse(false);
-        const precedingText = el.innerText.trim().length > 0 ? ' ' : '';
-        const textNode = document.createTextNode(`${precedingText}${clean} `);
-        range.insertNode(textNode);
-        range.setStartAfter(textNode);
-        range.collapse(true);
-        sel.removeAllRanges();
-        sel.addRange(range);
-        savedRangeRef.current = range.cloneRange();
-        inserted = true;
+    if (structuredHtml) {
+      const temp = document.createElement('div');
+      temp.innerHTML = sanitizeNoteHTML(structuredHtml);
+      const frag = document.createDocumentFragment();
+      let lastNode: Node | null = null;
+      while (temp.firstChild) {
+        lastNode = frag.appendChild(temp.firstChild);
       }
-    } catch {
-      inserted = false;
-    }
 
-    if (!inserted) {
-      // Guaranteed fallback: append cleanly at the end of the note editor
-      const hasExisting = el.innerText.trim().length > 0;
-      const textNode = document.createTextNode(`${hasExisting ? ' ' : ''}${clean} `);
-      el.appendChild(textNode);
-      if (sel) {
-        const endRange = document.createRange();
-        endRange.setStartAfter(textNode);
-        endRange.collapse(true);
+      try {
+        const hasValidSavedRange =
+          savedRangeRef.current &&
+          el.contains(savedRangeRef.current.startContainer);
+        if (hasValidSavedRange && sel && savedRangeRef.current) {
+          const range = savedRangeRef.current.cloneRange();
+          range.collapse(false);
+          range.insertNode(frag);
+          inserted = true;
+        }
+      } catch {
+        inserted = false;
+      }
+
+      if (!inserted) {
+        el.appendChild(frag);
+      }
+
+      if (lastNode && sel) {
+        const after = document.createRange();
+        after.setStartAfter(lastNode);
+        after.collapse(true);
         sel.removeAllRanges();
-        sel.addRange(endRange);
-        savedRangeRef.current = endRange.cloneRange();
+        sel.addRange(after);
+        savedRangeRef.current = after.cloneRange();
+      }
+    } else {
+      try {
+        const hasValidSavedRange =
+          savedRangeRef.current &&
+          el.contains(savedRangeRef.current.startContainer);
+
+        if (hasValidSavedRange && sel && savedRangeRef.current) {
+          const range = savedRangeRef.current.cloneRange();
+          range.collapse(false);
+          const precedingText = el.innerText.trim().length > 0 ? ' ' : '';
+          const textNode = document.createTextNode(`${precedingText}${clean} `);
+          range.insertNode(textNode);
+          range.setStartAfter(textNode);
+          range.collapse(true);
+          sel.removeAllRanges();
+          sel.addRange(range);
+          savedRangeRef.current = range.cloneRange();
+          inserted = true;
+        }
+      } catch {
+        inserted = false;
+      }
+
+      if (!inserted) {
+        const hasExisting = el.innerText.trim().length > 0;
+        const textNode = document.createTextNode(`${hasExisting ? ' ' : ''}${clean} `);
+        el.appendChild(textNode);
+        if (sel) {
+          const endRange = document.createRange();
+          endRange.setStartAfter(textNode);
+          endRange.collapse(true);
+          sel.removeAllRanges();
+          sel.addRange(endRange);
+          savedRangeRef.current = endRange.cloneRange();
+        }
       }
     }
 
@@ -519,6 +592,7 @@ export function NoteEditorPane({
       onFinal: (text) => {
         const trimmed = text.trim();
         if (!trimmed) return;
+        setVoiceRawBeforeEnhance(null);
         setVoiceDraft((prev) => (prev.trim() ? `${prev.trim()} ${trimmed}` : trimmed));
         setSpeechPartial('');
       },
@@ -545,6 +619,7 @@ export function NoteEditorPane({
     }
     // Safety net: ensure any visible partial text is preserved in voiceDraft if native hasn't flushed it
     if (pendingPartial) {
+      setVoiceRawBeforeEnhance(null);
       setVoiceDraft((prev) => {
         const cleanPrev = prev.trim();
         if (cleanPrev.endsWith(pendingPartial)) return cleanPrev;
@@ -562,6 +637,41 @@ export function NoteEditorPane({
     await startVoiceCapture(!voiceBoxOpen || voiceSecondsLeft <= 0);
   };
 
+  const handleEnhanceVoiceDraft = async () => {
+    if (isEnhancingVoice) return;
+    if (speechState === 'listening' || speechState === 'loading') {
+      await handleStopVoice();
+    }
+    const rawCombined = [voiceDraft.trim(), speechPartial.trim()].filter(Boolean).join(' ').trim();
+    if (!rawCombined) return;
+
+    setIsEnhancingVoice(true);
+    setSpeechNotice('Cleaning punctuation & organizing points…');
+    try {
+      const res = await enhanceVoiceDraft(rawCombined, { organizeAsPoints: true });
+      setVoiceRawBeforeEnhance((prev) => prev ?? rawCombined);
+      setVoiceDraft(res.text);
+      setSpeechPartial('');
+      const engineTag = res.modeUsed === 'ai' ? 'Voice AI' : 'Smart format';
+      const pointInfo = res.bulletCount > 0 ? ` · ${res.bulletCount} points` : '';
+      setSpeechNotice(`${engineTag} applied${pointInfo}. Review or tap ↑ to insert.`);
+      window.setTimeout(() => setSpeechNotice(''), 4200);
+    } catch {
+      setSpeechNotice('Could not format voice draft.');
+      window.setTimeout(() => setSpeechNotice(''), 3000);
+    } finally {
+      setIsEnhancingVoice(false);
+    }
+  };
+
+  const handleRevertEnhance = () => {
+    if (voiceRawBeforeEnhance === null) return;
+    setVoiceDraft(voiceRawBeforeEnhance);
+    setVoiceRawBeforeEnhance(null);
+    setSpeechNotice('Restored original voice text.');
+    window.setTimeout(() => setSpeechNotice(''), 2400);
+  };
+
   const handleSendVoiceToNote = async () => {
     if (speechState === 'listening' || speechState === 'loading') {
       await handleStopVoice();
@@ -576,6 +686,7 @@ export function NoteEditorPane({
     if (ok) {
       clearVoiceTimer();
       setVoiceDraft('');
+      setVoiceRawBeforeEnhance(null);
       setSpeechPartial('');
       setSpeechNotice('');
       setVoiceSecondsLeft(MAX_VOICE_SECONDS);
@@ -593,6 +704,7 @@ export function NoteEditorPane({
     setSpeechState('idle');
     setSpeechPartial('');
     setVoiceDraft('');
+    setVoiceRawBeforeEnhance(null);
     setSpeechNotice('');
     setVoiceSecondsLeft(MAX_VOICE_SECONDS);
     setVoiceBoxOpen(false);
@@ -1970,7 +2082,7 @@ export function NoteEditorPane({
               <div className="px-3.5 pt-2.5 pb-2">
                 <textarea
                   ref={voiceTextareaRef}
-                  rows={3}
+                  rows={voiceDraft.includes('\n') ? 5 : 3}
                   value={
                     speechPartial
                       ? voiceDraft.trim()
@@ -1980,25 +2092,26 @@ export function NoteEditorPane({
                   }
                   onChange={(e) => {
                     setSpeechPartial('');
+                    setVoiceRawBeforeEnhance(null);
                     setVoiceDraft(e.target.value);
                   }}
                   placeholder={
                     speechState === 'listening'
                       ? 'Speak now — your words appear here and can be edited…'
-                      : 'Tap Record to speak, or edit your text before inserting…'
+                      : 'Tap Record to speak, tap Enhance to punctuate & organize, or edit before inserting…'
                   }
                   className="w-full resize-none rounded-xl bg-surface-low/70 border border-border/50 px-3 py-2 text-sm leading-relaxed text-foreground placeholder:text-muted-foreground/70 outline-none focus:border-primary/60"
                 />
                 {speechNotice && (
-                  <p className="mt-1.5 text-[11px] font-medium text-muted-foreground">
+                  <p role="status" aria-live="polite" className="mt-1.5 text-[11px] font-medium text-muted-foreground">
                     {speechNotice}
                   </p>
                 )}
               </div>
 
-              {/* Controls: Stop / Record More + ArrowUp Insert Button */}
-              <div className="px-3.5 pb-2.5 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+              {/* Controls: Stop / Record More + Enhance + Revert + ArrowUp Insert Button */}
+              <div className="px-3.5 pb-2.5 flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-1.5 flex-wrap">
                   {speechState === 'listening' || speechState === 'loading' ? (
                     <button
                       type="button"
@@ -2013,7 +2126,7 @@ export function NoteEditorPane({
                     <button
                       type="button"
                       onClick={() => void startVoiceCapture(voiceSecondsLeft <= 0)}
-                      disabled={speechState === 'processing'}
+                      disabled={speechState === 'processing' || isEnhancingVoice}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-low hover:bg-surface-mid text-foreground text-xs font-bold transition-colors active:scale-95 disabled:opacity-50"
                       title={voiceSecondsLeft <= 0 ? 'Start a new 1:30 recording' : 'Continue recording'}
                     >
@@ -2021,10 +2134,34 @@ export function NoteEditorPane({
                       <span>{voiceSecondsLeft <= 0 ? 'Record again' : voiceDraft ? 'Continue' : 'Record'}</span>
                     </button>
                   )}
-                  {(voiceDraft || speechPartial) && (
-                    <span className="text-[10px] font-medium text-muted-foreground">
-                      Editable before sending
-                    </span>
+
+                  {(voiceDraft.trim() || speechPartial.trim()) && (
+                    <button
+                      type="button"
+                      onClick={handleEnhanceVoiceDraft}
+                      disabled={isEnhancingVoice || speechState === 'loading' || speechState === 'processing'}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-primary/15 hover:bg-primary/25 text-foreground border border-primary/35 text-xs font-bold transition-colors active:scale-95 disabled:opacity-50"
+                      title="Clean punctuation, Bible citations, and organize into points"
+                    >
+                      {isEnhancingVoice ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-primary" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5 text-primary" />
+                      )}
+                      <span>{isEnhancingVoice ? 'Polishing…' : 'Enhance'}</span>
+                    </button>
+                  )}
+
+                  {voiceRawBeforeEnhance !== null && !isEnhancingVoice && (
+                    <button
+                      type="button"
+                      onClick={handleRevertEnhance}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-surface-low hover:bg-surface-mid text-muted-foreground hover:text-foreground text-[11px] font-bold transition-colors"
+                      title="Restore original raw voice text"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>Original</span>
+                    </button>
                   )}
                 </div>
 
@@ -2032,10 +2169,10 @@ export function NoteEditorPane({
                 <button
                   type="button"
                   onClick={handleSendVoiceToNote}
-                  disabled={!voiceDraft.trim() && !speechPartial.trim()}
+                  disabled={isEnhancingVoice || (!voiceDraft.trim() && !speechPartial.trim())}
                   className={cn(
                     'w-9 h-9 rounded-full flex items-center justify-center transition-all active:scale-90 shrink-0',
-                    voiceDraft.trim() || speechPartial.trim()
+                    !isEnhancingVoice && (voiceDraft.trim() || speechPartial.trim())
                       ? 'btn-honey shadow-sm'
                       : 'bg-surface-low text-muted-foreground/50 cursor-not-allowed'
                   )}

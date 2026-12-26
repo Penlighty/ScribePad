@@ -973,12 +973,25 @@ export function App() {
             <SearchResultsPage
               initialQuery={searchResultsQuery}
               notes={notes}
+              activeVersion={activeVersion}
               onBack={() => setSearchResultsQuery(null)}
               onOpenNote={(noteId) => {
                 setSearchResultsQuery(null);
                 setShowNotesPage(false);
                 setBibleOnlyMode(false);
                 handleOpenNote(noteId);
+              }}
+              onJumpToBible={(target) => {
+                setSearchResultsQuery(null);
+                setShowNotesPage(false);
+                setJumpTarget({ ...target, ts: Date.now() });
+                setIsBibleOpen(true);
+                if (activeNote) {
+                  setPrimaryTab('bible');
+                  setCompanionOpen(false);
+                } else {
+                  setBibleOnlyMode(true);
+                }
               }}
             />
           </Suspense>

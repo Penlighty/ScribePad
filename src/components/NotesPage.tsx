@@ -28,6 +28,7 @@ import {
   SettingsIcon,
 } from '@/components/icons/ScribeIcons';
 import { AppSelect } from '@/components/ui/AppSelect';
+import { expandBibleSearchQuery } from '@/services/semantic-search';
 
 interface NotesPageProps {
   notes: SermonNote[];
@@ -251,18 +252,17 @@ export function NotesPage({
         if (!hasTag) return false;
       }
       if (!q) return true;
-      return (
-        (n.title || '').toLowerCase().includes(q) ||
-        (n.body || '').toLowerCase().includes(q) ||
-        (n.speaker || '').toLowerCase().includes(q) ||
-        (n.series || '').toLowerCase().includes(q) ||
-        (n.tags || []).some((t) => t.toLowerCase().includes(q)) ||
-        n.anchors.some(
-          (a) =>
-            a.reference.toLowerCase().includes(q) ||
-            (a.textSnapshot || '').toLowerCase().includes(q)
-        )
-      );
+      const hay = `${n.title || ''} ${n.body || ''} ${n.speaker || ''} ${n.series || ''} ${(n.tags || []).join(' ')} ${n.anchors.map((a) => `${a.reference} ${a.textSnapshot || ''}`).join(' ')}`.toLowerCase();
+      if (hay.includes(q)) return true;
+      const expanded = expandBibleSearchQuery(q);
+      if (expanded.variants.some((v) => hay.includes(v.toLowerCase()))) return true;
+      if (expanded.expandedGroups.length > 0) {
+        const hits = expanded.expandedGroups.filter((grp) => grp.some((t) => hay.includes(t))).length;
+        if (hits >= (expanded.expandedGroups.length <= 2 ? expanded.expandedGroups.length : Math.ceil(expanded.expandedGroups.length * 0.65))) {
+          return true;
+        }
+      }
+      return false;
     });
 
     return [...filtered].sort((a, b) => {

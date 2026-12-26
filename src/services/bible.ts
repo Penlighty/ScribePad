@@ -249,6 +249,8 @@ export interface BibleSearchResult {
   chapter: number;
   verse: number;
   text: string;
+  matchType?: 'exact' | 'cross-translation' | 'semantic';
+  score?: number;
 }
 
 function cleanVerseText(raw: string): string {
@@ -399,7 +401,9 @@ export async function fetchPassage(
 }
 
 /**
- * Searches Bible text locally (if downloaded for offline) or via Bolls.life keyword endpoint.
+ * Searches Bible text locally (offline IndexedDB + semantic index) or via Bolls.life keyword endpoint,
+ * enriching results with cross-translation phrase expansion and neural semantic matches rendered in
+ * the requested active translation.
  */
 export async function searchBible(
   query: string,
@@ -409,23 +413,59 @@ export async function searchBible(
   if (!trimmed) return [];
   const ver = translation.toUpperCase();
 
+  const { expandBibleSearchQuery, searchBibleSmart } = await import('./semantic-search');
+
   const localResults = await searchOfflineTranslation(ver, trimmed, 40);
-  if (localResults.length > 0) {
-    return localResults;
-  }
-
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    return [];
-  }
-
-  const data = await fetchBollsJSON(
-    `/v2/find/${ver}?search=${encodeURIComponent(trimmed)}&match_case=false&match_whole=false`
-  );
-  const results = Array.isArray(data.results) ? data.results : [];
-  return results.slice(0, 40).map((r: BibleSearchResult) => ({
+  const literalHits: BibleSearchResult[] = localResults.map((r) => ({
     ...r,
-    text: cleanVerseText(r.text),
+    matchType: 'exact',
   }));
+
+  const isOnline = typeof navigator === 'undefined' || navigator.onLine;
+  if (literalHits.length === 0 && isOnline) {
+    try {
+      const data = await fetchBollsJSON(
+        `/v2/find/${ver}?search=${encodeURIComponent(trimmed)}&match_case=false&match_whole=false`
+      );
+      const raw = Array.isArray(data.results) ? data.results : [];
+      for (const r of raw.slice(0, 30)) {
+        literalHits.push({
+          ...r,
+          translation: ver,
+          text: cleanVerseText(r.text),
+          matchType: 'exact',
+        });
+      }
+
+      // If literal wording didn't match this translation, try normalized/cross-translation phrasing online
+      if (literalHits.length < 4) {
+        const expanded = expandBibleSearchQuery(trimmed);
+        for (const variant of expanded.variants.slice(1, 3)) {
+          try {
+            const vData = await fetchBollsJSON(
+              `/v2/find/${ver}?search=${encodeURIComponent(variant)}&match_case=false&match_whole=false`
+            );
+            const vRaw = Array.isArray(vData.results) ? vData.results : [];
+            for (const r of vRaw.slice(0, 12)) {
+              literalHits.push({
+                ...r,
+                translation: ver,
+                text: cleanVerseText(r.text),
+                matchType: 'cross-translation',
+              });
+            }
+          } catch {
+            // ignore variant error
+          }
+        }
+      }
+    } catch {
+      // fall through gracefully to offline/semantic enrichment
+    }
+  }
+
+  const { results } = await searchBibleSmart(trimmed, ver, literalHits);
+  return results;
 }
 
 export function getTranslationTitle(id: string): string {

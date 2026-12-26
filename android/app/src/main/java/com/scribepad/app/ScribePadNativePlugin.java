@@ -721,13 +721,279 @@ public class ScribePadNativePlugin extends Plugin {
         });
     }
 
+    // -------------------------------------------------------------------------
+    // Shared Offline AI Model Vault (Documents/ScribePad/ai-packs/<packId>/)
+    // -------------------------------------------------------------------------
+
+    private final java.util.concurrent.ConcurrentHashMap<String, AtomicBoolean> aiPackDownloading =
+        new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentHashMap<String, AtomicBoolean> aiPackCancelled =
+        new java.util.concurrent.ConcurrentHashMap<>();
+    private final ExecutorService aiPackExecutor = Executors.newCachedThreadPool();
+
+    private String sanitizePackId(String raw) {
+        if (raw == null) return "";
+        return raw.replaceAll("[^a-zA-Z0-9_-]", "");
+    }
+
+    private File getAiPackDir(String packId) {
+        String safe = sanitizePackId(packId);
+        if ("voice-model".equals(safe)) {
+            return getVoiceModelDir();
+        }
+        try {
+            File docs = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS);
+            File dir = new File(docs, "ScribePad/ai-packs/" + safe);
+            if (!dir.exists()) {
+                dir.mkdirs();
+            }
+            if (dir.exists() && dir.canWrite()) {
+                return dir;
+            }
+        } catch (Exception ignored) {}
+        File fallback = new File(getContext().getFilesDir(), "ScribePad/ai-packs/" + safe);
+        if (!fallback.exists()) {
+            fallback.mkdirs();
+        }
+        return fallback;
+    }
+
+    private boolean isPackReady(File dir, JSArray requiredFiles) {
+        if (dir == null || !dir.exists()) return false;
+        File marker = new File(dir, ".ready");
+        if (!marker.exists()) return false;
+        if (requiredFiles != null) {
+            for (int i = 0; i < requiredFiles.length(); i++) {
+                String rel = requiredFiles.optString(i, "");
+                if (rel.isEmpty() || rel.contains("..")) continue;
+                File target = new File(dir, rel);
+                if (!target.exists() || target.length() <= 0) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    @PluginMethod
+    public void getAiPackStatus(PluginCall call) {
+        String packId = sanitizePackId(call.getString("packId", ""));
+        if (packId.isEmpty()) {
+            call.reject("Invalid packId.");
+            return;
+        }
+        JSArray requiredFiles = call.getArray("requiredFiles");
+        File dir = getAiPackDir(packId);
+        boolean ready = isPackReady(dir, requiredFiles);
+        AtomicBoolean active = aiPackDownloading.get(packId);
+        boolean downloading = active != null && active.get();
+        long totalBytes = ready ? getFolderSize(dir) : 0;
+
+        JSObject ret = new JSObject();
+        ret.put("packId", packId);
+        ret.put("downloaded", ready);
+        ret.put("downloading", downloading);
+        ret.put("totalBytes", totalBytes);
+        ret.put("path", dir.getAbsolutePath());
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void listAiPackPaths(PluginCall call) {
+        JSArray packIds = call.getArray("packIds");
+        JSObject paths = new JSObject();
+        if (packIds != null) {
+            for (int i = 0; i < packIds.length(); i++) {
+                String pid = sanitizePackId(packIds.optString(i, ""));
+                if (pid.isEmpty()) continue;
+                File dir = getAiPackDir(pid);
+                if (new File(dir, ".ready").exists()) {
+                    paths.put(pid, dir.getAbsolutePath());
+                }
+            }
+        }
+        JSObject ret = new JSObject();
+        ret.put("paths", paths);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void cancelAiPackDownload(PluginCall call) {
+        String packId = sanitizePackId(call.getString("packId", ""));
+        if (!packId.isEmpty()) {
+            AtomicBoolean cancelFlag = aiPackCancelled.get(packId);
+            if (cancelFlag != null) {
+                cancelFlag.set(true);
+            }
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void deleteAiPack(PluginCall call) {
+        String packId = sanitizePackId(call.getString("packId", ""));
+        if (packId.isEmpty()) {
+            call.reject("Invalid packId.");
+            return;
+        }
+        AtomicBoolean cancelFlag = aiPackCancelled.get(packId);
+        if (cancelFlag != null) cancelFlag.set(true);
+        File dir = getAiPackDir(packId);
+        deleteRecursive(dir);
+        JSObject ret = new JSObject();
+        ret.put("packId", packId);
+        ret.put("deleted", true);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void downloadAiPack(PluginCall call) {
+        String packId = sanitizePackId(call.getString("packId", ""));
+        if (packId.isEmpty()) {
+            call.reject("Invalid packId.");
+            return;
+        }
+        JSArray files = call.getArray("files");
+        if (files == null || files.length() == 0) {
+            call.reject("No pack files specified.");
+            return;
+        }
+
+        AtomicBoolean downloadingFlag = aiPackDownloading.computeIfAbsent(packId, k -> new AtomicBoolean(false));
+        if (!downloadingFlag.compareAndSet(false, true)) {
+            call.reject("Download is already in progress for " + packId);
+            return;
+        }
+        AtomicBoolean cancelFlag = aiPackCancelled.computeIfAbsent(packId, k -> new AtomicBoolean(false));
+        cancelFlag.set(false);
+
+        File dir = getAiPackDir(packId);
+
+        aiPackExecutor.execute(() -> {
+            long totalExpected = 0;
+            try {
+                for (int i = 0; i < files.length(); i++) {
+                    JSONObject item = files.getJSONObject(i);
+                    totalExpected += item.optLong("size", 0);
+                }
+
+                long totalRead = 0;
+                for (int i = 0; i < files.length(); i++) {
+                    if (cancelFlag.get()) {
+                        downloadingFlag.set(false);
+                        call.reject("Download cancelled.");
+                        return;
+                    }
+                    JSONObject item = files.getJSONObject(i);
+                    String relPath = item.getString("path");
+                    if (relPath.contains("..")) {
+                        throw new Exception("Invalid file path: " + relPath);
+                    }
+                    String urlStr = item.getString("url");
+
+                    File dest = new File(dir, relPath);
+                    long expectedFileSize = item.optLong("size", 0);
+                    // Skip files that already exist with matching size when resuming/retrying
+                    if (dest.exists() && expectedFileSize > 0 && dest.length() == expectedFileSize) {
+                        totalRead += dest.length();
+                        continue;
+                    }
+
+                    File parent = dest.getParentFile();
+                    if (parent != null && !parent.exists()) {
+                        parent.mkdirs();
+                    }
+                    File tmp = new File(dest.getAbsolutePath() + ".part");
+
+                    HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+                    conn.setConnectTimeout(15000);
+                    conn.setReadTimeout(45000);
+                    conn.setInstanceFollowRedirects(true);
+                    int code = conn.getResponseCode();
+                    if (code < 200 || code >= 300) {
+                        conn.disconnect();
+                        throw new Exception("HTTP " + code + " downloading " + relPath);
+                    }
+
+                    long lastEmit = 0;
+                    try (InputStream in = new BufferedInputStream(conn.getInputStream());
+                         FileOutputStream out = new FileOutputStream(tmp)) {
+                        byte[] buf = new byte[16384];
+                        int n;
+                        while ((n = in.read(buf)) != -1) {
+                            if (cancelFlag.get()) {
+                                tmp.delete();
+                                conn.disconnect();
+                                downloadingFlag.set(false);
+                                call.reject("Download cancelled.");
+                                return;
+                            }
+                            out.write(buf, 0, n);
+                            totalRead += n;
+
+                            long now = System.currentTimeMillis();
+                            if (now - lastEmit > 180) {
+                                lastEmit = now;
+                                int pct = totalExpected > 0
+                                    ? (int) Math.min(99, (totalRead * 100L) / totalExpected)
+                                    : 0;
+                                JSObject prog = new JSObject();
+                                prog.put("packId", packId);
+                                prog.put("file", relPath);
+                                prog.put("progress", pct);
+                                prog.put("downloadedBytes", totalRead);
+                                prog.put("totalBytes", totalExpected);
+                                notifyListeners("aiPackProgress", prog);
+                            }
+                        }
+                    } finally {
+                        conn.disconnect();
+                    }
+
+                    if (dest.exists()) dest.delete();
+                    if (!tmp.renameTo(dest)) {
+                        throw new Exception("Failed to save " + relPath);
+                    }
+                }
+
+                try (FileOutputStream mark = new FileOutputStream(new File(dir, ".ready"))) {
+                    mark.write((packId + ":" + System.currentTimeMillis()).getBytes());
+                }
+
+                long diskSize = getFolderSize(dir);
+                JSObject doneProg = new JSObject();
+                doneProg.put("packId", packId);
+                doneProg.put("file", "complete");
+                doneProg.put("progress", 100);
+                doneProg.put("downloadedBytes", diskSize);
+                doneProg.put("totalBytes", diskSize);
+                notifyListeners("aiPackProgress", doneProg);
+
+                downloadingFlag.set(false);
+                JSObject ret = new JSObject();
+                ret.put("packId", packId);
+                ret.put("downloaded", true);
+                ret.put("totalBytes", diskSize);
+                ret.put("path", dir.getAbsolutePath());
+                call.resolve(ret);
+            } catch (Exception e) {
+                downloadingFlag.set(false);
+                call.reject("AI pack download failed (" + packId + "): " + e.getMessage());
+            }
+        });
+    }
+
     @Override
     protected void handleOnDestroy() {
         keepListening = false;
         cancelPendingRestart();
         unmuteRestartChimes(0);
         cancelDownloadFlag.set(true);
+        for (AtomicBoolean flag : aiPackCancelled.values()) {
+            flag.set(true);
+        }
         downloadExecutor.shutdownNow();
+        aiPackExecutor.shutdownNow();
         if (getActivity() != null) {
             getActivity().runOnUiThread(() -> {
                 try {

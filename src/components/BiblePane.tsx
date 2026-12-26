@@ -7,6 +7,7 @@ import {
   GitCompareArrows,
   Loader2,
   Search,
+  Sparkles,
   X,
 } from 'lucide-react';
 import {
@@ -240,11 +241,12 @@ export function BiblePane({
     ];
   });
 
-  // Keyword search state
+  // Keyword + semantic search state
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<BibleSearchResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+  const [hasSearched, setHasSearched] = useState(false);
 
   const [showPrefs, setShowPrefs] = useState(false);
 
@@ -528,11 +530,13 @@ export function BiblePane({
       }
     }
 
-    // 3. Keyword search via Bolls.life API
+    // 3. Keyword + semantic/cross-translation search
     setIsSearching(true);
+    setHasSearched(false);
     try {
       const results = await searchBible(q, activeVersion);
       setSearchResults(results);
+      setHasSearched(true);
     } finally {
       setIsSearching(false);
     }
@@ -1062,13 +1066,19 @@ export function BiblePane({
 
       {/* Search Keyword Drawer */}
       {showSearch && (
-        <div className="absolute top-[56px] left-0 right-0 border-b border-border bg-card shadow-lg p-3 space-y-2.5 z-30 max-h-[55%] overflow-y-auto">
+        <div className="absolute top-[56px] left-0 right-0 border-b border-border bg-card shadow-lg p-3 space-y-2.5 z-30 max-h-[60%] overflow-y-auto">
           <form onSubmit={handleSearchSubmit} className="flex gap-2">
             <input
               type="text"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder='Type "John 3:16" or keyword like "grace"…'
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                if (!e.target.value.trim()) {
+                  setHasSearched(false);
+                  setSearchResults([]);
+                }
+              }}
+              placeholder='Search "John 3:16", keyword, or phrase from any translation…'
               className="flex-1 px-3 py-2 rounded-full bg-surface-low text-sm outline-none focus:ring-2 focus:ring-primary/50"
               autoFocus
             />
@@ -1081,30 +1091,43 @@ export function BiblePane({
             </button>
           </form>
 
-          {searchResults.length > 0 && (
-            <div className="space-y-1 max-h-52 overflow-y-auto">
+          {searchResults.length > 0 ? (
+            <div className="space-y-1 max-h-60 overflow-y-auto">
               {searchResults.map((r) => {
                 const bk = getBookById(r.book);
                 return (
                   <button
                     key={r.pk}
-                      onClick={() => {
-                        applyJump(r.book, r.chapter, [r.verse]);
-                        setShowSearch(false);
-                        setSearchResults([]);
-                      }}
+                    onClick={() => {
+                      applyJump(r.book, r.chapter, [r.verse]);
+                      setShowSearch(false);
+                      setSearchResults([]);
+                      setHasSearched(false);
+                    }}
                     className="w-full text-left p-2.5 rounded-xl hover:bg-surface-low transition-colors"
                   >
-                    <p className="text-xs font-bold text-secondary dark:text-primary">
-                      {bk.name} {r.chapter}:{r.verse}{' '}
-                      <span className="text-[10px] font-normal text-muted-foreground">({activeVersion})</span>
-                    </p>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-bold text-secondary dark:text-primary">
+                        {bk.name} {r.chapter}:{r.verse}{' '}
+                        <span className="text-[10px] font-normal text-muted-foreground">({activeVersion})</span>
+                      </p>
+                      {r.matchType && r.matchType !== 'exact' && (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-primary/15 text-[9px] font-bold text-foreground/80 shrink-0">
+                          <Sparkles className="w-2.5 h-2.5 text-primary" />
+                          {r.matchType === 'semantic' ? 'Meaning Match' : 'Cross-Translation'}
+                        </span>
+                      )}
+                    </div>
                     <p className="text-xs text-muted-foreground line-clamp-2 mt-0.5">{r.text}</p>
                   </button>
                 );
               })}
             </div>
-          )}
+          ) : hasSearched && !isSearching ? (
+            <p className="text-xs text-muted-foreground px-1 py-2">
+              No matching verses found. Tip: download <span className="font-semibold text-foreground">Smart Cross-Translation Search</span> in Settings to search by meaning across all translations offline.
+            </p>
+          ) : null}
         </div>
       )}
 
