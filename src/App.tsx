@@ -857,6 +857,7 @@ export function App() {
         noteLineHeight={settings.noteLineHeight ?? 1.7}
         noteFont={settings.noteFont ?? 'sans'}
         voiceEngine={settings.voiceEngine ?? 'native'}
+        offlineSpeechModel={settings.offlineSpeechModel}
         pendingInsert={pendingInsert}
         onInsertConsumed={() => setPendingInsert(null)}
         customTags={settings.customTags}

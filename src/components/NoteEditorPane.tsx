@@ -69,6 +69,7 @@ interface NoteEditorPaneProps {
   noteLineHeight?: number;
   noteFont?: NoteFont;
   voiceEngine?: VoiceEngine;
+  offlineSpeechModel?: 'moonshine-tiny' | 'whisper-base';
   pendingInsert?: PendingScriptureInsert | null;
   onInsertConsumed?: () => void;
   customTags?: string[];
@@ -323,6 +324,7 @@ export function NoteEditorPane({
   noteLineHeight = 1.7,
   noteFont = 'sans',
   voiceEngine = 'native',
+  offlineSpeechModel,
   pendingInsert,
   onInsertConsumed,
   customTags = [],
@@ -588,6 +590,7 @@ export function NoteEditorPane({
     }
     const session = await startVoiceTypingSession({
       engine: voiceEngine,
+      preferredOfflineModel: offlineSpeechModel,
       onPartial: (text) => setSpeechPartial(text),
       onFinal: (text) => {
         const trimmed = text.trim();
@@ -646,16 +649,38 @@ export function NoteEditorPane({
     if (!rawCombined) return;
 
     setIsEnhancingVoice(true);
-    setSpeechNotice('Cleaning punctuation & organizing points…');
+    setSpeechNotice('Cleaning punctuation & checking note flow…');
     try {
-      const res = await enhanceVoiceDraft(rawCombined, { organizeAsPoints: true });
+      const contextSet = new Set<string>();
+      for (const a of note.anchors || []) {
+        if (a.textSnapshot?.trim()) contextSet.add(a.textSnapshot.trim());
+      }
+      editorRef.current?.querySelectorAll('.sp-scripture-text').forEach((el) => {
+        const txt = el.textContent?.trim();
+        if (txt) contextSet.add(txt);
+      });
+
+      const res = await enhanceVoiceDraft(rawCombined, {
+        organizeAsPoints: true,
+        contextTexts: Array.from(contextSet),
+      });
       setVoiceRawBeforeEnhance((prev) => prev ?? rawCombined);
       setVoiceDraft(res.text);
       setSpeechPartial('');
-      const engineTag = res.modeUsed === 'ai' ? 'Voice AI' : 'Smart format';
-      const pointInfo = res.bulletCount > 0 ? ` · ${res.bulletCount} points` : '';
-      setSpeechNotice(`${engineTag} applied${pointInfo}. Review or tap ↑ to insert.`);
-      window.setTimeout(() => setSpeechNotice(''), 4200);
+      if (res.usedContextRecovery) {
+        setSpeechNotice('Matched note Scripture & polished clarity. Review or tap ↑ to insert.');
+      } else if (res.needsReview) {
+        setSpeechNotice(
+          voiceEngine === 'offline'
+            ? 'Tidied punctuation · Audio sounded unclear in places — review text or try Native / Whisper Base.'
+            : 'Tidied punctuation · Some words sounded unclear — review before inserting.'
+        );
+      } else {
+        const engineTag = res.modeUsed === 'ai' ? 'Voice AI' : 'Smart format';
+        const pointInfo = res.bulletCount > 0 ? ` · ${res.bulletCount} points` : '';
+        setSpeechNotice(`${engineTag} applied${pointInfo}. Review or tap ↑ to insert.`);
+      }
+      window.setTimeout(() => setSpeechNotice(''), 5200);
     } catch {
       setSpeechNotice('Could not format voice draft.');
       window.setTimeout(() => setSpeechNotice(''), 3000);
@@ -2316,7 +2341,7 @@ export function NoteEditorPane({
                 )}
                 title={
                   voiceEngine === 'offline'
-                    ? 'Voice typing (Offline Moonshine Tiny)'
+                    ? `Voice typing (Offline ${offlineSpeechModel === 'whisper-base' ? 'Whisper Base' : 'Speech'})`
                     : 'Voice typing (Native)'
                 }
                 aria-label="Toggle voice typing"

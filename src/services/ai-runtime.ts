@@ -7,7 +7,12 @@
  * - Web / PWA: CacheStorage ('scribepad-ai-packs-v1')
  */
 
-export type AiPackId = 'ai-runtime' | 'search-semantic' | 'voice-edit' | 'voice-model';
+export type AiPackId =
+  | 'ai-runtime'
+  | 'search-semantic'
+  | 'voice-edit'
+  | 'voice-model'
+  | 'voice-whisper';
 
 export interface AiPackFileSpec {
   path: string;
@@ -44,8 +49,10 @@ export interface AiPackProgress {
   totalBytes: number;
 }
 
-const TRANSFORMERS_VERSION = '3.5.2';
+const TRANSFORMERS_VERSION = '4.3.2';
 const CDN_DIST_BASE = `https://cdn.jsdelivr.net/npm/@huggingface/transformers@${TRANSFORMERS_VERSION}/dist`;
+const ORT_WEB_BASE =
+  'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.0-dev.20260914-8d85527a0/dist';
 const WEB_CACHE_NAME = 'scribepad-ai-packs-v1';
 const WEB_META_PREFIX = 'scribepad_ai_pack_meta_v1_';
 
@@ -54,23 +61,24 @@ export const SEARCH_INDEX_URL =
 
 export const SEARCH_MODEL_REPO = 'Snowflake/snowflake-arctic-embed-xs';
 export const VOICE_EDIT_MODEL_REPO = 'vikasghodke/quietchip-grammar-coedit-small-onnx';
+export const VOICE_WHISPER_REPO = 'onnx-community/whisper-base.en';
 const VOICE_ASR_REPO = 'onnx-community/moonshine-tiny-ONNX';
 
 export const AI_RUNTIME_FILES: AiPackFileSpec[] = [
   {
     path: 'transformers.min.js',
     url: `${CDN_DIST_BASE}/transformers.min.js`,
-    size: 849533,
+    size: 587917,
   },
   {
-    path: 'ort-wasm-simd-threaded.jsep.mjs',
-    url: `${CDN_DIST_BASE}/ort-wasm-simd-threaded.jsep.mjs`,
-    size: 44484,
+    path: 'ort-wasm-simd-threaded.asyncify.mjs',
+    url: `${ORT_WEB_BASE}/ort-wasm-simd-threaded.asyncify.mjs`,
+    size: 53057,
   },
   {
-    path: 'ort-wasm-simd-threaded.jsep.wasm',
-    url: `${CDN_DIST_BASE}/ort-wasm-simd-threaded.jsep.wasm`,
-    size: 21596019,
+    path: 'ort-wasm-simd-threaded.asyncify.wasm',
+    url: `${ORT_WEB_BASE}/ort-wasm-simd-threaded.asyncify.wasm`,
+    size: 26861777,
   },
 ];
 
@@ -78,8 +86,9 @@ export const AI_RUNTIME_EXPECTED_BYTES = AI_RUNTIME_FILES.reduce((s, f) => s + f
 
 const SEARCH_HF_BASE = `https://huggingface.co/${SEARCH_MODEL_REPO}/resolve/main`;
 const VOICE_EDIT_HF_BASE = `https://huggingface.co/${VOICE_EDIT_MODEL_REPO}/resolve/main`;
+const VOICE_WHISPER_HF_BASE = `https://huggingface.co/${VOICE_WHISPER_REPO}/resolve/main`;
 
-export const AI_PACKS: Record<'search-semantic' | 'voice-edit', AiPackDefinition> = {
+export const AI_PACKS: Record<'search-semantic' | 'voice-edit' | 'voice-whisper', AiPackDefinition> = {
   'search-semantic': {
     id: 'search-semantic',
     name: 'Smart Cross-Translation Search',
@@ -168,6 +177,31 @@ export const AI_PACKS: Record<'search-semantic' | 'voice-edit', AiPackDefinition
     ],
     expectedBytes: 1506 + 112 + 2543 + 2422234 + 20833 + 35612462 + 59041810,
   },
+  'voice-whisper': {
+    id: 'voice-whisper',
+    name: 'Whisper Base (.en · Better Accents)',
+    shortDesc: 'Higher-accuracy offline English & Scripture voice recognition',
+    hfRepo: VOICE_WHISPER_REPO,
+    files: [
+      { path: 'added_tokens.json', url: `${VOICE_WHISPER_HF_BASE}/added_tokens.json`, size: 34604, repoId: VOICE_WHISPER_REPO },
+      { path: 'config.json', url: `${VOICE_WHISPER_HF_BASE}/config.json`, size: 2197, repoId: VOICE_WHISPER_REPO },
+      { path: 'generation_config.json', url: `${VOICE_WHISPER_HF_BASE}/generation_config.json`, size: 1556, repoId: VOICE_WHISPER_REPO },
+      { path: 'normalizer.json', url: `${VOICE_WHISPER_HF_BASE}/normalizer.json`, size: 52666, repoId: VOICE_WHISPER_REPO },
+      { path: 'preprocessor_config.json', url: `${VOICE_WHISPER_HF_BASE}/preprocessor_config.json`, size: 339, repoId: VOICE_WHISPER_REPO },
+      { path: 'special_tokens_map.json', url: `${VOICE_WHISPER_HF_BASE}/special_tokens_map.json`, size: 2173, repoId: VOICE_WHISPER_REPO },
+      { path: 'tokenizer.json', url: `${VOICE_WHISPER_HF_BASE}/tokenizer.json`, size: 2405679, repoId: VOICE_WHISPER_REPO },
+      { path: 'tokenizer_config.json', url: `${VOICE_WHISPER_HF_BASE}/tokenizer_config.json`, size: 282662, repoId: VOICE_WHISPER_REPO },
+      { path: 'vocab.json', url: `${VOICE_WHISPER_HF_BASE}/vocab.json`, size: 999186, repoId: VOICE_WHISPER_REPO },
+      { path: 'onnx/encoder_model_int8.onnx', url: `${VOICE_WHISPER_HF_BASE}/onnx/encoder_model_int8.onnx`, size: 23201297, repoId: VOICE_WHISPER_REPO },
+      { path: 'onnx/decoder_model_merged_int8.onnx', url: `${VOICE_WHISPER_HF_BASE}/onnx/decoder_model_merged_int8.onnx`, size: 53692803, repoId: VOICE_WHISPER_REPO },
+    ],
+    requiredFiles: [
+      'onnx/encoder_model_int8.onnx',
+      'onnx/decoder_model_merged_int8.onnx',
+      'tokenizer.json',
+    ],
+    expectedBytes: 34604 + 2197 + 1556 + 52666 + 339 + 2173 + 2405679 + 282662 + 999186 + 23201297 + 53692803,
+  },
 };
 
 function getNativeBridge(): any | null {
@@ -225,7 +259,7 @@ async function isRuntimeDownloaded(): Promise<boolean> {
   return false;
 }
 
-export async function getAiPackStatus(packId: 'search-semantic' | 'voice-edit'): Promise<AiPackStatus> {
+export async function getAiPackStatus(packId: 'search-semantic' | 'voice-edit' | 'voice-whisper'): Promise<AiPackStatus> {
   const def = AI_PACKS[packId];
   const runtimeDownloaded = await isRuntimeDownloaded();
   const bridge = getNativeBridge();
@@ -434,7 +468,7 @@ export async function ensureAiRuntimeDownloaded(
 }
 
 export async function downloadAiPack(
-  packId: 'search-semantic' | 'voice-edit',
+  packId: 'search-semantic' | 'voice-edit' | 'voice-whisper',
   onProgress?: (p: AiPackProgress) => void
 ): Promise<AiPackStatus> {
   const def = AI_PACKS[packId];
@@ -507,7 +541,7 @@ export async function cancelAiPackDownload(packId: AiPackId): Promise<void> {
   activeWebControllers.delete('ai-runtime');
 }
 
-export async function deleteAiPack(packId: 'search-semantic' | 'voice-edit'): Promise<void> {
+export async function deleteAiPack(packId: 'search-semantic' | 'voice-edit' | 'voice-whisper'): Promise<void> {
   const def = AI_PACKS[packId];
   const bridge = getNativeBridge();
   if (bridge?.deleteAiPack) {
@@ -590,6 +624,7 @@ function mapUrlToLocalPackPath(url: string, packPaths: Record<string, string>): 
 
   return (
     matchRepo(VOICE_ASR_REPO, 'voice-model') ||
+    matchRepo(VOICE_WHISPER_REPO, 'voice-whisper') ||
     matchRepo(SEARCH_MODEL_REPO, 'search-semantic') ||
     matchRepo(VOICE_EDIT_MODEL_REPO, 'voice-edit')
   );
@@ -601,11 +636,12 @@ export async function loadTransformersRuntime(): Promise<any> {
 
   transformersLoadPromise = (async () => {
     const bridge = getNativeBridge();
+    const runtimeVerified = await isRuntimeDownloaded();
     let packPaths: Record<string, string> = {};
     if (bridge?.listAiPackPaths) {
       try {
         const res = await bridge.listAiPackPaths({
-          packIds: ['ai-runtime', 'voice-model', 'search-semantic', 'voice-edit'],
+          packIds: ['ai-runtime', 'voice-model', 'voice-whisper', 'search-semantic', 'voice-edit'],
         });
         packPaths = res?.paths || {};
       } catch {
@@ -625,15 +661,15 @@ export async function loadTransformersRuntime(): Promise<any> {
       }
     }
 
-    // 1. Load standalone transformers.min.js (includes onnxruntime-web) from Android vault, Web CacheStorage, or CDN
-    let modUrl = `${CDN_DIST_BASE}/transformers.min.js`;
+    // 1. Load standalone transformers.min.js (4.3.2) from verified offline vault, Web CacheStorage, or CDN
+    let modUrl = AI_RUNTIME_FILES[0].url;
     let createdBlobUrl: string | null = null;
-    if (packPaths['ai-runtime']) {
+    if (runtimeVerified && packPaths['ai-runtime']) {
       modUrl = toWebViewSrc(`${packPaths['ai-runtime']}/transformers.min.js`);
     } else if (typeof caches !== 'undefined') {
       try {
         const cache = await caches.open(WEB_CACHE_NAME);
-        const hit = await cache.match(`${CDN_DIST_BASE}/transformers.min.js`);
+        const hit = await cache.match(AI_RUNTIME_FILES[0].url);
         if (hit) {
           const blob = await hit.blob();
           createdBlobUrl = URL.createObjectURL(
@@ -650,7 +686,7 @@ export async function loadTransformersRuntime(): Promise<any> {
     try {
       transformers = await import(/* @vite-ignore */ modUrl);
     } catch {
-      transformers = await import(/* @vite-ignore */ `${CDN_DIST_BASE}/transformers.min.js`);
+      transformers = await import(/* @vite-ignore */ AI_RUNTIME_FILES[0].url);
     } finally {
       if (createdBlobUrl) URL.revokeObjectURL(createdBlobUrl);
     }
@@ -668,13 +704,13 @@ export async function loadTransformersRuntime(): Promise<any> {
       env.backends.onnx.wasm.numThreads = 1;
     }
 
-    if (packPaths['ai-runtime']) {
+    if (runtimeVerified && packPaths['ai-runtime']) {
       env.backends.onnx.wasm.wasmPaths = `${toWebViewSrc(packPaths['ai-runtime']).replace(/\/+$/, '')}/`;
     } else if (typeof caches !== 'undefined') {
       try {
         const cache = await caches.open(WEB_CACHE_NAME);
-        const mjsHit = await cache.match(`${CDN_DIST_BASE}/ort-wasm-simd-threaded.jsep.mjs`);
-        const wasmHit = await cache.match(`${CDN_DIST_BASE}/ort-wasm-simd-threaded.jsep.wasm`);
+        const mjsHit = await cache.match(AI_RUNTIME_FILES[1].url);
+        const wasmHit = await cache.match(AI_RUNTIME_FILES[2].url);
         if (mjsHit && wasmHit) {
           const mjsUrl = URL.createObjectURL(
             new Blob([await mjsHit.blob()], { type: 'application/javascript' })
@@ -699,7 +735,7 @@ export async function loadTransformersRuntime(): Promise<any> {
         if (bridge?.listAiPackPaths) {
           try {
             const latest = await bridge.listAiPackPaths({
-              packIds: ['voice-model', 'search-semantic', 'voice-edit'],
+              packIds: ['voice-model', 'voice-whisper', 'search-semantic', 'voice-edit'],
             });
             packPaths = { ...packPaths, ...(latest?.paths || {}) };
           } catch {

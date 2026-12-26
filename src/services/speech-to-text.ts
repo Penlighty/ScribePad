@@ -13,7 +13,12 @@
  *      when offline dictation is actually triggered (keeps base APK at ~5 MB).
  */
 
-import { ensureAiRuntimeDownloaded, loadTransformersRuntime } from './ai-runtime';
+import {
+  VOICE_WHISPER_REPO,
+  ensureAiRuntimeDownloaded,
+  getAiPackStatus,
+  loadTransformersRuntime,
+} from './ai-runtime';
 
 export type VoiceEngine = 'native' | 'offline';
 export type SpeechState = 'idle' | 'listening' | 'processing' | 'loading';
@@ -288,6 +293,8 @@ export async function deleteVoiceModel(): Promise<void> {
 
 let cachedMoonshinePipeline: any | null = null;
 let moonshineLoadPromise: Promise<any> | null = null;
+let cachedWhisperPipeline: any | null = null;
+let whisperLoadPromise: Promise<any> | null = null;
 
 async function loadMoonshinePipeline(): Promise<any> {
   if (cachedMoonshinePipeline) return cachedMoonshinePipeline;
@@ -319,6 +326,35 @@ async function loadMoonshinePipeline(): Promise<any> {
   }
 }
 
+async function loadWhisperPipeline(): Promise<any> {
+  if (cachedWhisperPipeline) return cachedWhisperPipeline;
+  if (whisperLoadPromise) return whisperLoadPromise;
+
+  whisperLoadPromise = (async () => {
+    const { pipeline } = await loadTransformersRuntime();
+    const transcriber = await pipeline(
+      'automatic-speech-recognition',
+      VOICE_WHISPER_REPO,
+      {
+        dtype: {
+          encoder_model: 'int8',
+          decoder_model_merged: 'int8',
+        },
+        device: 'wasm',
+      }
+    );
+    cachedWhisperPipeline = transcriber;
+    return transcriber;
+  })();
+
+  try {
+    return await whisperLoadPromise;
+  } catch (err) {
+    whisperLoadPromise = null;
+    throw err;
+  }
+}
+
 function resampleTo16kHz(buffer: Float32Array, sourceRate: number): Float32Array {
   if (sourceRate === 16000) return buffer;
   const ratio = sourceRate / 16000;
@@ -337,6 +373,7 @@ function resampleTo16kHz(buffer: Float32Array, sourceRate: number): Float32Array
 
 export interface SpeechSessionOptions {
   engine: VoiceEngine;
+  preferredOfflineModel?: 'moonshine-tiny' | 'whisper-base';
   onPartial?: (text: string) => void;
   onFinal: (text: string) => void;
   onStateChange?: (state: SpeechState) => void;
@@ -350,22 +387,35 @@ export interface ActiveSpeechSession {
 /**
  * Starts a voice typing session using the selected engine:
  * - 'native': Android SpeechRecognizer (APK) or Web Speech API (browser)
- * - 'offline': Moonshine Tiny ONNX (falls back to native preferOffline if needed)
+ * - 'offline': Whisper Base (.en) or Moonshine Tiny ONNX (falls back to native preferOffline if needed)
  */
 export async function startVoiceTypingSession(
   opts: SpeechSessionOptions
 ): Promise<ActiveSpeechSession> {
   const bridge = getNativeBridge();
 
-  // If offline engine requested, verify model exists
+  // If offline engine requested, verify Whisper Base or Moonshine Tiny exists
   if (opts.engine === 'offline') {
-    const status = await getVoiceModelStatus();
-    if (!status.downloaded) {
+    const [moonshineSt, whisperSt] = await Promise.all([
+      getVoiceModelStatus(),
+      getAiPackStatus('voice-whisper').catch(() => ({ downloaded: false })),
+    ]);
+
+    const useWhisper =
+      whisperSt.downloaded &&
+      (opts.preferredOfflineModel === 'whisper-base' ||
+        !opts.preferredOfflineModel ||
+        !moonshineSt.downloaded);
+    const useMoonshine = !useWhisper && moonshineSt.downloaded;
+
+    if (!useWhisper && !useMoonshine) {
       opts.onError?.('Offline voice model not downloaded yet. Using default voice typing.');
     } else {
       try {
         opts.onStateChange?.('loading');
-        const transcriber = await loadMoonshinePipeline();
+        const transcriber = useWhisper
+          ? await loadWhisperPipeline()
+          : await loadMoonshinePipeline();
 
         if (!navigator?.mediaDevices?.getUserMedia) {
           throw new Error('Microphone recording is not available on this device.');
@@ -410,7 +460,9 @@ export async function startVoiceTypingSession(
                   offset += c.length;
                 }
                 const pcm16k = resampleTo16kHz(merged, sampleRate);
-                const result = await transcriber(pcm16k);
+                const result = useWhisper
+                  ? await transcriber(pcm16k, { chunk_length_s: 30, stride_length_s: 5 })
+                  : await transcriber(pcm16k);
                 const text = String(result?.text || '').trim();
                 if (text) {
                   opts.onFinal(text);

@@ -115,6 +115,10 @@ export function SettingsPage({
   const [voiceEditProgress, setVoiceEditProgress] = useState<number>(0);
   const [voiceEditBusy, setVoiceEditBusy] = useState<boolean>(false);
   const [voiceEditMsg, setVoiceEditMsg] = useState<string>('');
+  const [whisperPack, setWhisperPack] = useState<AiPackStatus | null>(null);
+  const [whisperProgress, setWhisperProgress] = useState<number>(0);
+  const [whisperBusy, setWhisperBusy] = useState<boolean>(false);
+  const [whisperMsg, setWhisperMsg] = useState<string>('');
 
   useEffect(() => {
     setNameDraft(settings.userName || '');
@@ -124,14 +128,42 @@ export function SettingsPage({
     getVoiceModelStatus().then(setVoiceModel).catch(() => {});
     getAiPackStatus('search-semantic').then(setSearchPack).catch(() => {});
     getAiPackStatus('voice-edit').then(setVoiceEditPack).catch(() => {});
+    getAiPackStatus('voice-whisper').then(setWhisperPack).catch(() => {});
   }, []);
 
-  const handleDownloadAiPack = async (packId: 'search-semantic' | 'voice-edit') => {
-    const isSearch = packId === 'search-semantic';
-    const setBusy = isSearch ? setSearchPackBusy : setVoiceEditBusy;
-    const setProg = isSearch ? setSearchPackProgress : setVoiceEditProgress;
-    const setMsg = isSearch ? setSearchPackMsg : setVoiceEditMsg;
-    const setStatus = isSearch ? setSearchPack : setVoiceEditPack;
+  const refreshAllAiPacks = () => {
+    getAiPackStatus('search-semantic').then(setSearchPack).catch(() => {});
+    getAiPackStatus('voice-edit').then(setVoiceEditPack).catch(() => {});
+    getAiPackStatus('voice-whisper').then(setWhisperPack).catch(() => {});
+  };
+
+  const getPackUi = (packId: 'search-semantic' | 'voice-edit' | 'voice-whisper') => {
+    if (packId === 'search-semantic') {
+      return {
+        setBusy: setSearchPackBusy,
+        setProg: setSearchPackProgress,
+        setMsg: setSearchPackMsg,
+        setStatus: setSearchPack,
+      };
+    }
+    if (packId === 'voice-whisper') {
+      return {
+        setBusy: setWhisperBusy,
+        setProg: setWhisperProgress,
+        setMsg: setWhisperMsg,
+        setStatus: setWhisperPack,
+      };
+    }
+    return {
+      setBusy: setVoiceEditBusy,
+      setProg: setVoiceEditProgress,
+      setMsg: setVoiceEditMsg,
+      setStatus: setVoiceEditPack,
+    };
+  };
+
+  const handleDownloadAiPack = async (packId: 'search-semantic' | 'voice-edit' | 'voice-whisper') => {
+    const { setBusy, setProg, setMsg, setStatus } = getPackUi(packId);
 
     setBusy(true);
     setProg(0);
@@ -145,41 +177,51 @@ export function SettingsPage({
       });
       setStatus(updated);
       setProg(100);
-      setMsg(`${AI_PACKS[packId].name} is ready offline.`);
-      getAiPackStatus('search-semantic').then(setSearchPack).catch(() => {});
-      getAiPackStatus('voice-edit').then(setVoiceEditPack).catch(() => {});
+      if (packId === 'voice-whisper') {
+        onUpdate({ voiceEngine: 'offline', offlineSpeechModel: 'whisper-base' });
+        setMsg(`${AI_PACKS[packId].name} is ready and active offline.`);
+      } else {
+        setMsg(`${AI_PACKS[packId].name} is ready offline.`);
+      }
+      refreshAllAiPacks();
     } catch (err: any) {
       const msgText = err?.message || 'Download cancelled or failed.';
       setMsg(msgText.toLowerCase().includes('cancel') ? 'Download cancelled.' : msgText);
-      getAiPackStatus('search-semantic').then(setSearchPack).catch(() => {});
-      getAiPackStatus('voice-edit').then(setVoiceEditPack).catch(() => {});
+      refreshAllAiPacks();
     } finally {
       setBusy(false);
     }
   };
 
   const handleCancelAiPack = async (packId: AiPackId) => {
-    const isSearch = packId === 'search-semantic';
     await cancelAiPackDownload(packId);
-    if (isSearch) {
+    if (packId === 'search-semantic') {
       setSearchPackBusy(false);
       setSearchPackMsg('Download cancelled.');
+    } else if (packId === 'voice-whisper') {
+      setWhisperBusy(false);
+      setWhisperMsg('Download cancelled.');
     } else {
       setVoiceEditBusy(false);
       setVoiceEditMsg('Download cancelled.');
     }
   };
 
-  const handleDeleteAiPack = async (packId: 'search-semantic' | 'voice-edit') => {
-    const isSearch = packId === 'search-semantic';
-    const setBusy = isSearch ? setSearchPackBusy : setVoiceEditBusy;
-    const setMsg = isSearch ? setSearchPackMsg : setVoiceEditMsg;
-    const setStatus = isSearch ? setSearchPack : setVoiceEditPack;
+  const handleDeleteAiPack = async (packId: 'search-semantic' | 'voice-edit' | 'voice-whisper') => {
+    const { setBusy, setProg, setMsg, setStatus } = getPackUi(packId);
     setBusy(true);
     try {
       await deleteAiPack(packId);
       const updated = await getAiPackStatus(packId);
       setStatus(updated);
+      setProg(0);
+      if (packId === 'voice-whisper') {
+        if (voiceModel?.downloaded) {
+          onUpdate({ offlineSpeechModel: 'moonshine-tiny' });
+        } else if (settings.voiceEngine === 'offline') {
+          onUpdate({ voiceEngine: 'native' });
+        }
+      }
       setMsg('Removed from ScribePad folder.');
     } catch (err: any) {
       setMsg(err?.message || 'Failed to remove AI pack.');
@@ -219,6 +261,11 @@ export function SettingsPage({
     setVoiceModel(next);
     setVoiceProgress(0);
     if (settings.voiceEngine === 'offline') {
+      if (whisperPack?.downloaded) {
+        onUpdate({ offlineSpeechModel: 'whisper-base' });
+        setVoiceMsg('Moonshine Tiny removed. Whisper Base remains active offline.');
+        return;
+      }
       onUpdate({ voiceEngine: 'native' });
     }
     setVoiceMsg('Offline voice model removed. Switched back to Native.');
@@ -668,11 +715,16 @@ export function SettingsPage({
                 <button
                   type="button"
                   onClick={() => {
-                    if (!voiceModel.downloaded) {
-                      setVoiceMsg('Download Moonshine Tiny below to enable 100% offline voice typing.');
+                    if (!voiceModel.downloaded && !whisperPack?.downloaded) {
+                      setVoiceMsg('Download Moonshine Tiny or Whisper Base below to enable offline voice typing.');
                       return;
                     }
-                    onUpdate({ voiceEngine: 'offline' });
+                    onUpdate({
+                      voiceEngine: 'offline',
+                      offlineSpeechModel:
+                        settings.offlineSpeechModel ||
+                        (whisperPack?.downloaded ? 'whisper-base' : 'moonshine-tiny'),
+                    });
                   }}
                   className={cn(
                     'py-2 px-2.5 rounded-lg text-xs font-bold transition-colors',
@@ -681,7 +733,7 @@ export function SettingsPage({
                       : 'text-muted-foreground hover:text-foreground'
                   )}
                 >
-                  Offline · Tiny
+                  Offline · Voice
                 </button>
               </div>
             </div>
@@ -689,11 +741,20 @@ export function SettingsPage({
             <div className="p-4 space-y-3">
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="text-sm font-semibold truncate">{voiceModel.modelName}</p>
+                  <div className="flex items-center gap-1.5">
+                    <p className="text-sm font-semibold truncate">{voiceModel.modelName}</p>
+                    {voiceModel.downloaded &&
+                      settings.voiceEngine === 'offline' &&
+                      (settings.offlineSpeechModel ?? (whisperPack?.downloaded ? 'whisper-base' : 'moonshine-tiny')) === 'moonshine-tiny' && (
+                        <span className="px-1.5 py-0.5 rounded bg-primary/15 text-primary text-[10px] font-bold">
+                          Active
+                        </span>
+                      )}
+                  </div>
                   <p className="text-xs text-muted-foreground truncate">
                     {voiceModel.downloaded
                       ? `Ready offline · ${formatModelSize(voiceModel.totalBytes || voiceModel.expectedBytes)}`
-                      : `~${formatModelSize(voiceModel.expectedBytes)} · Saved in ${voiceModel.locationLabel}`}
+                      : `~${formatModelSize(voiceModel.expectedBytes)} · Fast English dictation`}
                   </p>
                 </div>
 
@@ -707,10 +768,25 @@ export function SettingsPage({
                   </button>
                 ) : voiceModel.downloaded ? (
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 text-[11px] font-bold">
-                      <Check className="w-3.5 h-3.5" />
-                      Ready
-                    </span>
+                    {!(
+                      settings.voiceEngine === 'offline' &&
+                      (settings.offlineSpeechModel ?? (whisperPack?.downloaded ? 'whisper-base' : 'moonshine-tiny')) === 'moonshine-tiny'
+                    ) ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdate({ voiceEngine: 'offline', offlineSpeechModel: 'moonshine-tiny' })
+                        }
+                        className="px-2.5 py-1.5 rounded-full bg-surface-low hover:bg-surface-mid text-[11px] font-bold transition-colors"
+                      >
+                        Use
+                      </button>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 text-[11px] font-bold">
+                        <Check className="w-3.5 h-3.5" />
+                        Ready
+                      </span>
+                    )}
                     <button
                       type="button"
                       onClick={handleDeleteVoiceModel}
@@ -735,16 +811,108 @@ export function SettingsPage({
 
               {voiceBusy && (
                 <div className="space-y-1">
-                  <div className="w-full h-2 rounded-full bg-surface-low overflow-hidden">
-                    <div
-                      className="h-full bg-primary transition-all duration-200 rounded-full"
-                      style={{ width: `${Math.max(4, voiceProgress)}%` }}
-                    />
-                  </div>
+                  <progress
+                    className="sp-progress w-full h-2"
+                    value={voiceProgress > 0 ? voiceProgress : undefined}
+                    max={100}
+                    aria-label="Moonshine Tiny download progress"
+                  />
                   <p className="text-[11px] font-medium text-muted-foreground text-right tabular-nums">
                     {voiceProgress}%
                   </p>
                 </div>
+              )}
+            </div>
+
+            <div className="p-4 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <p className="text-sm font-semibold">{AI_PACKS['voice-whisper'].name}</p>
+                    {whisperPack?.downloaded &&
+                      settings.voiceEngine === 'offline' &&
+                      (settings.offlineSpeechModel ?? 'whisper-base') === 'whisper-base' && (
+                        <span className="px-1.5 py-0.5 rounded bg-primary/15 text-primary text-[10px] font-bold">
+                          Active
+                        </span>
+                      )}
+                  </div>
+                  <p className="text-xs text-muted-foreground leading-relaxed mt-0.5">
+                    {whisperPack?.downloaded
+                      ? `Ready offline · ${formatAiBytes(whisperPack.totalBytes || AI_PACKS['voice-whisper'].expectedBytes)}`
+                      : `~${formatAiBytes(AI_PACKS['voice-whisper'].expectedBytes)} · Recommended for accents & Scripture reading`}
+                  </p>
+                </div>
+
+                {whisperBusy ? (
+                  <button
+                    type="button"
+                    onClick={() => handleCancelAiPack('voice-whisper')}
+                    className="px-3 py-1.5 rounded-full bg-surface-low hover:bg-surface-mid text-[11px] font-bold shrink-0 transition-colors"
+                  >
+                    Cancel
+                  </button>
+                ) : whisperPack?.downloaded ? (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {!(
+                      settings.voiceEngine === 'offline' &&
+                      (settings.offlineSpeechModel ?? 'whisper-base') === 'whisper-base'
+                    ) ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdate({ voiceEngine: 'offline', offlineSpeechModel: 'whisper-base' })
+                        }
+                        className="px-2.5 py-1.5 rounded-full bg-surface-low hover:bg-surface-mid text-[11px] font-bold transition-colors"
+                      >
+                        Use
+                      </button>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 text-[11px] font-bold">
+                        <Check className="w-3.5 h-3.5" />
+                        Ready
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteAiPack('voice-whisper')}
+                      className="w-8 h-8 rounded-full bg-surface-low hover:bg-destructive/15 text-muted-foreground hover:text-destructive flex items-center justify-center transition-colors"
+                      title="Delete Whisper Base model"
+                      aria-label="Delete Whisper Base model"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadAiPack('voice-whisper')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full btn-honey text-[11px] font-bold shrink-0 transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Download
+                  </button>
+                )}
+              </div>
+
+              {whisperBusy && (
+                <div className="space-y-1">
+                  <progress
+                    className="sp-progress w-full h-2"
+                    value={whisperProgress > 0 ? whisperProgress : undefined}
+                    max={100}
+                    aria-label="Whisper Base download progress"
+                  />
+                  <p className="text-[11px] font-medium text-muted-foreground text-right tabular-nums">
+                    {whisperProgress}%
+                  </p>
+                </div>
+              )}
+
+              {whisperMsg && (
+                <p role="status" aria-live="polite" className="text-[11px] font-medium text-muted-foreground">
+                  {whisperMsg}
+                </p>
               )}
 
               <p className="text-[11px] text-muted-foreground leading-relaxed">

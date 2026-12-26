@@ -25,6 +25,8 @@ export interface VoiceEnhanceResult {
   modeUsed: 'ai' | 'smart-rules';
   bulletCount: number;
   durationMs: number;
+  usedContextRecovery?: boolean;
+  needsReview?: boolean;
 }
 
 const NUMBER_WORDS_ONES: Record<string, number> = {
@@ -160,11 +162,18 @@ export function normalizeSpokenScriptureRefs(input: string): string {
 
 function fixCommonTermsAndFillers(input: string): string {
   let out = input
-    // Strip oral fillers cleanly
+    // Strip true oral fillers cleanly without deleting genuine opening conjunctions ("So that...", "So then...")
     .replace(/\b(?:um+|uh+|er+|ah+|hmm+)\b[,\s]*/gi, ' ')
-    .replace(/^(?:okay|ok|alright|so|well)[,\s]+(?=[a-z0-9])/i, '')
+    .replace(/^(?:okay|ok|alright|so|well),\s+(?=[a-z0-9])/i, '')
+    .replace(/^(?:okay|ok|alright)\s+(?=(?:pastor|so|we|i|today|let's|god|the)\b)/i, '')
     // Collapse accidental duplicate adjacent words ("the the", "is is")
     .replace(/\b([a-z]{1,10})\s+\1\b/gi, '$1')
+    // Common sermon grammar & speech-to-text slips
+    .replace(/\bfaith without work\b(?=\s+(?:is|are|dead))/gi, 'faith without works')
+    .replace(/\bfaith without works\s+(?:dead|are dead)\b/gi, 'faith without works is dead')
+    .replace(/\b(pastor|preacher|speaker|he|she|david|paul|peter|john|jesus)\s+say\s+(?=(?:yesterday|earlier|last|that|today)\b)/gi, '$1 said ')
+    .replace(/\bgod\s+provide\b(?!\s+(?:for|us|a|the)\b|\s*to\b)/gi, 'God provides')
+    .replace(/\bhe\s+(call|talk|say|pray|walk|love|give|bless)\s+(?=(?:us|to|about|with|through|that)\b)/gi, (_m, v) => `he ${v}s `)
     // Common contractions missed by speech engines
     .replace(/\bdont\b/gi, "don't")
     .replace(/\bcant\b/gi, "can't")
@@ -201,13 +210,12 @@ function fixCommonTermsAndFillers(input: string): string {
 }
 
 const SINGLE_POINT_CUE_ALT =
-  '(?:(?:and|then)\\s+)?(?:' +
-  '(?:also\\s+)?remember\\s+(?:that\\s+)?' +
-  '|and\\s+also\\s+' +
-  '|(?:next|another|first|second|third|fourth|final)\\s+point\\s*[:,]?\\s*' +
+  '(?:(?:and\\s+)?also\\s+|(?:and|then)\\s+)?(?:' +
+  '(?:next|another|first|second|third|fourth|final)\\s+point\\s*[:,]?\\s*' +
   '|(?:point|number)\\s+(?:one|two|three|four|five|six|seven|1|2|3|4|5|6|7)\\s*[:,]?\\s*' +
   '|(?:firstly|secondly|thirdly|fourthly|lastly|finally)\\s*[:,]?\\s*' +
   '|in\\s+addition\\s*[:,]?\\s*' +
+  '|also\\s+remember\\s+(?:that\\s+)?' +
   ')';
 
 const POINT_CUE_RE = new RegExp(
@@ -215,7 +223,10 @@ const POINT_CUE_RE = new RegExp(
   'gi'
 );
 
-function splitIntoDraftSegments(cleaned: string): {
+function splitIntoDraftSegments(
+  cleaned: string,
+  options?: { allowImplicitSentenceBullets?: boolean }
+): {
   intro: string | null;
   points: string[];
 } {
@@ -234,7 +245,15 @@ function splitIntoDraftSegments(cleaned: string): {
     }
   }
 
-  // Also split chunks cleanly by existing sentence delimiters if long (> 18 words & multiple sentences)
+  POINT_CUE_RE.lastIndex = 0;
+  const hasExplicitCues = POINT_CUE_RE.test(cleaned);
+  POINT_CUE_RE.lastIndex = 0;
+
+  if (!hasExplicitCues && options?.allowImplicitSentenceBullets === false && rawChunks.length <= 1) {
+    return { intro: rawChunks[0] || cleaned, points: [] };
+  }
+
+  // Also split chunks cleanly by existing sentence delimiters if multi-sentence prose
   const finalSegments: string[] = [];
   for (const ch of rawChunks) {
     const sentences = ch
@@ -249,10 +268,10 @@ function splitIntoDraftSegments(cleaned: string): {
   }
 
   if (finalSegments.length <= 1) {
-    // If single very long run-on (> 28 words) split politely on natural conjunction clauses ("also", "because" isn't split; "and remember", "and don't")
+    // If single very long run-on (> 28 words) split politely on natural conjunction cues
     const only = finalSegments[0] || cleaned;
     const conjSplit = only
-      .split(/\s+(?=(?:also|then|and remember|and also)\b)/i)
+      .split(/\s+(?=(?:also|then|and also)\b)/i)
       .map((s) => s.replace(/^(?:also|then|and)\s+/i, '').trim())
       .filter((s) => s.split(/\s+/).length >= 3);
     if (conjSplit.length >= 2) {
@@ -261,9 +280,7 @@ function splitIntoDraftSegments(cleaned: string): {
     return { intro: only, points: [] };
   }
 
-  // When speech starts with framing before bullet markers ("Pastor said today... ||PT|| ... ||PT|| ..."), keep first line as concise lead-in if bullet markers split the rest
-  const hasExplicitCues = POINT_CUE_RE.test(cleaned);
-  POINT_CUE_RE.lastIndex = 0;
+  // When speech starts with framing before bullet markers ("Pastor said today... ||PT|| ..."), keep first line as concise lead-in
   if (hasExplicitCues && finalSegments.length >= 3 && !/^(?:point|number|firstly|first)/i.test(cleaned)) {
     return { intro: finalSegments[0], points: finalSegments.slice(1) };
   }
@@ -280,14 +297,276 @@ function finalizeSegmentPolish(seg: string): string {
   if (!s) return '';
   s = s.charAt(0).toUpperCase() + s.slice(1);
   if (!/[.!?…]$/.test(s)) {
-    // Heuristic question detection
-    if (/^(?:what|why|how|who|when|where|did|do|does|is|are|can|could|will|would|have|has)\b/i.test(s) && s.split(/\s+/).length <= 14) {
-      s += '?';
-    } else {
-      s += '.';
-    }
+    // Only apply '?' on clear standalone questions (never mid-clause fragments or statements starting with subordinating conjunctions)
+    const words = s.split(/\s+/);
+    const isClearQuestion =
+      words.length >= 2 &&
+      words.length <= 13 &&
+      /^(?:what|why|how|who|whom|whose|which|where|when|did|do|does|is|are|was|were|can|could|will|would|shall|should|have|has)\b/i.test(s) &&
+      !/^(?:when|where|while)\b[^,]+,\s+/i.test(s) &&
+      !/^(?:that|so|because|if|since|although)\b/i.test(s);
+    s += isClearQuestion ? '?' : '.';
   }
   return s;
+}
+
+// -----------------------------------------------------------------------------
+// Context-Aware Scripture Quote Recovery (anchored quotes / open chapter)
+// -----------------------------------------------------------------------------
+
+function phoneticSkeleton(raw: string): string {
+  let w = raw.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!w) return '';
+  w = w
+    .replace(/ph/g, 'f')
+    .replace(/(?:sh|ch|tion|sion)/g, 'x')
+    .replace(/^kn/, 'n')
+    .replace(/^wr/, 'r')
+    .replace(/[sz]+/g, 's')
+    .replace(/[td]+/g, 't')
+    .replace(/[pb]+/g, 'p')
+    .replace(/[kgqc]+/g, 'k')
+    .replace(/[fv]+/g, 'f');
+  const first = w[0];
+  const rest = w.slice(1).replace(/[aeiouyh]/g, '');
+  return (first + rest).replace(/(.)\1+/g, '$1');
+}
+
+function editDistanceAtMostOneOrTwo(a: string, b: string): boolean {
+  if (a === b) return true;
+  if (Math.abs(a.length - b.length) > 2) return false;
+  if (a.length < 3 || b.length < 3) return a === b;
+  const maxDist = Math.min(a.length, b.length) >= 6 ? 2 : 1;
+  const dp = new Array(b.length + 1);
+  for (let j = 0; j <= b.length; j++) dp[j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    let prev = dp[0];
+    dp[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const temp = dp[j];
+      if (a[i - 1] === b[j - 1]) {
+        dp[j] = prev;
+      } else {
+        dp[j] = 1 + Math.min(prev, dp[j], dp[j - 1]);
+      }
+      prev = temp;
+    }
+  }
+  return dp[b.length] <= maxDist;
+}
+
+function wordSimilarityScore(rawWord: string, candWord: string): number {
+  const a = rawWord.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const b = candWord.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!a || !b) return 0;
+  if (a === b) return 1.0;
+  if (a.length >= 3 && b.length >= 3 && (a.startsWith(b) || b.startsWith(a)) && Math.abs(a.length - b.length) <= 2) {
+    return 0.85;
+  }
+  const pa = phoneticSkeleton(a);
+  const pb = phoneticSkeleton(b);
+  if (pa && pb && pa === pb) return 0.72;
+  if (editDistanceAtMostOneOrTwo(a, b) || (pa.length >= 3 && pb.length >= 3 && editDistanceAtMostOneOrTwo(pa, pb))) {
+    return 0.65;
+  }
+  return 0;
+}
+
+function buildContextCandidates(contextTexts: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  const push = (t: string) => {
+    const c = t.trim().replace(/\s+/g, ' ').replace(/[,;:\s]+$/, '');
+    if (!c) return;
+    const normalized = /[.!?]$/.test(c) ? c : `${c}.`;
+    const wordCount = normalized.split(/\s+/).length;
+    if (wordCount >= 6 && !seen.has(normalized)) {
+      seen.add(normalized);
+      out.push(normalized);
+    }
+  };
+
+  for (const raw of contextTexts) {
+    const cleaned = raw.replace(/\[\d+\]\s*/g, ' ').replace(/[“”"]/g, '').replace(/\s+/g, ' ').trim();
+    if (!cleaned) continue;
+    if (cleaned.split(/\s+/).length <= 90) push(cleaned);
+    const sentences = cleaned.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
+    for (let i = 0; i < sentences.length; i++) {
+      push(sentences[i]);
+      if (i + 1 < sentences.length) {
+        const pair = `${sentences[i]} ${sentences[i + 1]}`;
+        if (pair.split(/\s+/).length <= 85) push(pair);
+      }
+      if (i + 2 < sentences.length) {
+        const triple = `${sentences[i]} ${sentences[i + 1]} ${sentences[i + 2]}`;
+        if (triple.split(/\s+/).length <= 90) push(triple);
+      }
+    }
+
+    // Also include contiguous clause spans ([,;:.!?] boundaries) so stopping at a clause break recovers accurately
+    const clauses = cleaned.split(/(?<=[,;:.!?])\s+/).map((s) => s.trim()).filter(Boolean);
+    if (clauses.length >= 2 && clauses.length <= 16) {
+      for (let start = 0; start < clauses.length; start++) {
+        let combined = clauses[start];
+        if (combined.split(/\s+/).length >= 6) push(combined);
+        for (let end = start + 1; end < Math.min(clauses.length, start + 12); end++) {
+          combined = `${combined} ${clauses[end]}`;
+          const wc = combined.split(/\s+/).length;
+          if (wc > 85) break;
+          if (wc >= 6) push(combined);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+const DISCOURSE_BOUNDARY_RE = /^(?:and|so|then|but|remember|note|also|finally|first|firstly|second|secondly|number|point|therefore)\b/i;
+
+function alignWithNoteContext(
+  input: string,
+  contextTexts?: string[]
+): { text: string; recovered: boolean } {
+  if (!contextTexts || contextTexts.length === 0) {
+    return { text: input, recovered: false };
+  }
+  const rawTokens = input.trim().split(/\s+/).filter(Boolean);
+  if (rawTokens.length < 6 || rawTokens.length > 140) {
+    return { text: input, recovered: false };
+  }
+
+  const candidates = buildContextCandidates(contextTexts);
+  let bestScore = 0;
+  let bestCand = '';
+  let bestRawStart = 0;
+  let bestRawEnd = rawTokens.length - 1;
+
+  for (const cand of candidates) {
+    const candTokens = cand.split(/\s+/).filter(Boolean);
+    if (candTokens.length < 6) continue;
+
+    // Order-preserving alignment (needleman/LCS weighted matrix)
+    const m = rawTokens.length;
+    const n = candTokens.length;
+    const dp: number[][] = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+    for (let i = 1; i <= m; i++) {
+      for (let j = 1; j <= n; j++) {
+        const sim = wordSimilarityScore(rawTokens[i - 1], candTokens[j - 1]);
+        const diag = dp[i - 1][j - 1] + sim;
+        dp[i][j] = Math.max(diag, dp[i - 1][j], dp[i][j - 1]);
+      }
+    }
+
+    const totalAlignedWeight = dp[m][n];
+    // Backtrack aligned pairs to inspect boundary anchors and distinct hits
+    const matchedRawIdx: number[] = [];
+    const matchedCandIdx: number[] = [];
+    let exactHits = 0;
+    let contentHits = 0;
+    let i = m;
+    let j = n;
+    while (i > 0 && j > 0) {
+      const sim = wordSimilarityScore(rawTokens[i - 1], candTokens[j - 1]);
+      if (sim > 0 && Math.abs(dp[i][j] - (dp[i - 1][j - 1] + sim)) < 1e-6) {
+        matchedRawIdx.push(i - 1);
+        matchedCandIdx.push(j - 1);
+        if (sim >= 0.99) exactHits++;
+        const cw = candTokens[j - 1].toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (cw.length >= 4 && !STOPWORDS_KEEP.has(cw)) {
+          contentHits++;
+        }
+        i--;
+        j--;
+      } else if (dp[i - 1][j] >= dp[i][j - 1]) {
+        i--;
+      } else {
+        j--;
+      }
+    }
+
+    if (matchedCandIdx.length < 6 || exactHits < 4 || contentHits < 3) continue;
+    const firstCand = matchedCandIdx[matchedCandIdx.length - 1];
+    const lastCand = matchedCandIdx[0];
+    let firstRaw = matchedRawIdx[matchedRawIdx.length - 1];
+    let lastRaw = matchedRawIdx[0];
+
+    // Absorb trailing/leading garbled raw tokens if the candidate has 1-2 boundary words left
+    const trailingCandLeft = n - 1 - lastCand;
+    const trailingRawLeft = m - 1 - lastRaw;
+    if (
+      trailingCandLeft > 0 &&
+      trailingCandLeft <= 2 &&
+      trailingRawLeft > 0 &&
+      trailingRawLeft <= trailingCandLeft + 1 &&
+      !DISCOURSE_BOUNDARY_RE.test(rawTokens[lastRaw + 1] || '')
+    ) {
+      lastRaw = m - 1;
+    }
+
+    const leadingCandLeft = firstCand;
+    const leadingRawLeft = firstRaw;
+    if (
+      leadingCandLeft > 0 &&
+      leadingCandLeft <= 2 &&
+      leadingRawLeft > 0 &&
+      leadingRawLeft <= leadingCandLeft + 1 &&
+      !DISCOURSE_BOUNDARY_RE.test(rawTokens[0] || '')
+    ) {
+      firstRaw = 0;
+    }
+
+    const rawSpanLen = lastRaw - firstRaw + 1;
+    const candCoverage = totalAlignedWeight / n;
+    const rawCoverage = totalAlignedWeight / Math.max(1, rawSpanLen);
+    const lengthRatio = rawSpanLen / n;
+
+    // Must anchor near start & end of candidate verse window and preserve high ordered content overlap
+    const spansStart = firstCand <= Math.max(4, Math.floor(n * 0.22));
+    const spansEnd = lastCand >= n - 4 || lastCand >= Math.floor(n * 0.78);
+    const passesCoverage =
+      candCoverage >= 0.42 || (candCoverage >= 0.34 && rawCoverage >= 0.5 && contentHits >= 4);
+
+    if (passesCoverage && lengthRatio >= 0.5 && lengthRatio <= 1.35 && spansStart && spansEnd) {
+      const rankScore = totalAlignedWeight * (0.5 + candCoverage * 0.5 + rawCoverage * 0.5);
+      if (rankScore > bestScore) {
+        bestScore = rankScore;
+        bestCand = cand;
+        bestRawStart = firstRaw;
+        bestRawEnd = lastRaw;
+      }
+    }
+  }
+
+  if (!bestCand) {
+    return { text: input, recovered: false };
+  }
+
+  const before = rawTokens.slice(0, bestRawStart).join(' ');
+  const after = rawTokens.slice(bestRawEnd + 1).join(' ');
+  const rebuilt = [before, bestCand, after].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
+  return { text: rebuilt, recovered: true };
+}
+
+function normalizeSpuriousAsrCaps(input: string): string {
+  const preserveRe = /^(?:I|I'm|I've|I'd|I'll|God|Lord|Jesus|Christ|Father|Spirit|Bible|Scripture|Christian|Christians|Amen|Hallelujah|[A-Z]{2,}|[123]?[A-Z][a-z]+(?:\s+\d+:\d+))$/;
+  const bookSet = new Set(BIBLE_BOOKS.map((b) => b.name.toLowerCase()));
+  return input.replace(/([.!?]\s+|^)|(\s+)([A-Z][a-z']{1,15})\b/g, (full, boundary, space, word) => {
+    if (boundary !== undefined) return boundary;
+    if (!word) return full;
+    if (preserveRe.test(word) || bookSet.has(word.toLowerCase())) return full;
+    return `${space}${word.toLowerCase()}`;
+  });
+}
+
+function detectLowCoherenceNoise(text: string): boolean {
+  // Flag classic phonetic ASR breakdown patterns that slip past editing without context
+  const trimmed = text.trim();
+  const words = trimmed.split(/\s+/).filter(Boolean);
+  if (words.length < 7) return false;
+  const commaCount = (trimmed.match(/,/g) || []).length;
+  if (commaCount >= Math.max(4, Math.floor(words.length / 4))) return true;
+  if (/\b(?:sound machine|pay me now|friends,?\s+me\b|you're friends\s+me)\b/i.test(trimmed)) return true;
+  return false;
 }
 
 // -----------------------------------------------------------------------------
@@ -328,6 +607,20 @@ export async function isVoiceAiReady(): Promise<boolean> {
   }
 }
 
+const STOPWORDS_KEEP = new Set([
+  'the', 'a', 'an', 'and', 'or', 'but', 'is', 'are', 'was', 'were', 'be', 'been',
+  'to', 'of', 'in', 'for', 'on', 'with', 'at', 'by', 'from', 'that', 'this', 'it',
+  'as', 'so', 'we', 'he', 'she', 'they', 'you', 'my', 'your', 'our', 'his', 'her',
+]);
+
+function extractContentStems(s: string): string[] {
+  return s
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !STOPWORDS_KEEP.has(w));
+}
+
 async function polishSegmentWithAI(pipe: any, rawSeg: string): Promise<string> {
   const inputWords = rawSeg.trim().split(/\s+/).length;
   if (inputWords < 3) return rawSeg;
@@ -337,7 +630,8 @@ async function polishSegmentWithAI(pipe: any, rawSeg: string): Promise<string> {
 
   const promptSeg = rawSeg.trim();
   const cappedInput = promptSeg.charAt(0).toUpperCase() + promptSeg.slice(1);
-  const prompt = `Fix the grammar and punctuation: ${cappedInput}`;
+  // CoEdIT's exact multi-task instruction works far better than generic instructions
+  const prompt = `Fix grammatical errors in this sentence: ${cappedInput}`;
   const out = await pipe(prompt, {
     max_new_tokens: Math.min(96, Math.max(36, inputWords * 2 + 12)),
   });
@@ -347,7 +641,7 @@ async function polishSegmentWithAI(pipe: any, rawSeg: string): Promise<string> {
   const outWords = candidate.split(/\s+/).length;
   const ratio = outWords / Math.max(1, inputWords);
   // Hallucination / truncation safeguard
-  if (ratio < 0.55 || ratio > 1.65) {
+  if (ratio < 0.72 || ratio > 1.45) {
     return rawSeg;
   }
 
@@ -356,17 +650,38 @@ async function polishSegmentWithAI(pipe: any, rawSeg: string): Promise<string> {
       return rawSeg;
     }
   }
+
+  // Strict content-word retention check (prevents dropping words like "yesterday" or flipping "there" -> "has")
+  const inStems = extractContentStems(cappedInput);
+  if (inStems.length >= 3) {
+    const outLow = candidate.toLowerCase();
+    let kept = 0;
+    for (const stem of inStems) {
+      const prefix = stem.slice(0, Math.min(4, stem.length));
+      if (outLow.includes(prefix)) kept++;
+    }
+    if (kept / inStems.length < 0.8) {
+      return rawSeg;
+    }
+  }
+
+  // Reject excessive comma fragmentation inserted on ambiguous fragments
+  const inCommas = (cappedInput.match(/,/g) || []).length;
+  const outCommas = (candidate.match(/,/g) || []).length;
+  if (outCommas - inCommas >= 3 && outCommas > inputWords / 3.5) {
+    return rawSeg;
+  }
+
   return candidate;
 }
 
 /**
  * Cleans up and organizes voice-typed draft text.
- * Uses CoEdIT Small (~93 MB) when downloaded, or falls back cleanly to instant
- * deterministic grammar/punctuation/Bible-reference formatting.
+ * Uses note Scripture context recovery + deterministic flow polishing + CoEdIT Small (~93 MB) when downloaded.
  */
 export async function enhanceVoiceDraft(
   rawText: string,
-  options?: { organizeAsPoints?: boolean; preferAI?: boolean }
+  options?: { organizeAsPoints?: boolean; preferAI?: boolean; contextTexts?: string[] }
 ): Promise<VoiceEnhanceResult> {
   const t0 = performance.now();
   const original = rawText.trim();
@@ -374,12 +689,19 @@ export async function enhanceVoiceDraft(
     return { text: '', modeUsed: 'smart-rules', bulletCount: 0, durationMs: 0 };
   }
 
-  const normalizedRefs = normalizeSpokenScriptureRefs(original);
-  const preCleaned = fixCommonTermsAndFillers(normalizedRefs);
-  const { intro, points } = splitIntoDraftSegments(preCleaned);
+  // Stage 0: Check if the spoken draft corresponds phonetically to an anchored Scripture card in the current note
+  const ctxAligned = alignWithNoteContext(original, options?.contextTexts);
+  const workingText = ctxAligned.text;
 
-  const shouldTryAI = options?.preferAI !== false && (await isVoiceAiReady());
-  let modeUsed: 'ai' | 'smart-rules' = 'smart-rules';
+  const normalizedRefs = normalizeSpokenScriptureRefs(workingText);
+  const preCleaned = normalizeSpuriousAsrCaps(fixCommonTermsAndFillers(normalizedRefs));
+  const { intro, points } = splitIntoDraftSegments(preCleaned, {
+    allowImplicitSentenceBullets: !ctxAligned.recovered,
+  });
+
+  // If clean exact Scripture context already recovered the whole draft cleanly, no need for noisy CoEdIT rewriting
+  const shouldTryAI = !ctxAligned.recovered && options?.preferAI !== false && (await isVoiceAiReady());
+  let modeUsed: 'ai' | 'smart-rules' = ctxAligned.recovered ? 'ai' : 'smart-rules';
   let pipe: any = null;
 
   if (shouldTryAI) {
@@ -412,6 +734,8 @@ export async function enhanceVoiceDraft(
       modeUsed,
       bulletCount: 0,
       durationMs: Math.round(performance.now() - t0),
+      usedContextRecovery: ctxAligned.recovered,
+      needsReview: !ctxAligned.recovered && detectLowCoherenceNoise(single),
     };
   }
 
@@ -438,5 +762,7 @@ export async function enhanceVoiceDraft(
     modeUsed,
     bulletCount: organizeBullets ? polishedPoints.length : 0,
     durationMs: Math.round(performance.now() - t0),
+    usedContextRecovery: ctxAligned.recovered,
+    needsReview: !ctxAligned.recovered && detectLowCoherenceNoise(combined),
   };
 }

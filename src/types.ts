@@ -80,7 +80,8 @@ export interface AppSettings {
   autoDetectRefs: boolean;
   splitRatio: number;           // 0.35 - 0.65 (Bible width ratio)
   widgetStyle: 'quick' | 'recent' | 'verse';
-  voiceEngine?: 'native' | 'offline'; // Speech-to-text engine: native OS/Web or downloaded Moonshine Tiny
+  voiceEngine?: 'native' | 'offline'; // Speech-to-text engine: native OS/Web or downloaded offline engine
+  offlineSpeechModel?: 'moonshine-tiny' | 'whisper-base';
 }
 
 export const HIGHLIGHT_COLORS: Record<
