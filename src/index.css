@@ -435,13 +435,16 @@ details[open] > summary .study-disclosure-chevron {
   text-decoration-thickness: 2px;
   text-underline-offset: 4px;
   font-weight: 600;
-  cursor: pointer;
+  cursor: text;
   border-radius: 4px;
   padding: 0 2px;
-  transition: opacity 0.15s ease;
+  transition: background-color 0.15s ease;
 }
 .scribepad-editor .sp-inline-ref:hover {
-  opacity: 0.72;
+  background-color: hsl(var(--primary) / 0.14);
+}
+.scribepad-editor .sp-inline-ref[data-sp-active-ref="true"] {
+  background-color: hsl(var(--primary) / 0.22);
 }
 .scribepad-editor .sp-scripture-block {
   position: relative;

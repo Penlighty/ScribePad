@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Search, X } from 'lucide-react';
-import { BIBLE_BOOKS, fetchChapter, getBookById } from '@/services/bible';
+import { BIBLE_BOOKS, fetchChapter, findBookByName, getBookById } from '@/services/bible';
 import { parseScriptureReference } from '@/lib/scripture-utils';
 import { cn } from '@/lib/utils';
 
@@ -62,11 +62,16 @@ export function BibleReferencePicker({
 
   const filteredBooks = useMemo(() => {
     const q = bookFilter.trim().toLowerCase();
+    const aliasMatch = q ? findBookByName(q.replace(/\s+\d.*$/, '')) : undefined;
     return BIBLE_BOOKS.filter((b) => {
       if (testamentFilter === 'OT' && b.id > 39) return false;
       if (testamentFilter === 'NT' && b.id < 40) return false;
       if (!q) return true;
-      return b.name.toLowerCase().includes(q) || b.abbr.toLowerCase().includes(q);
+      return (
+        b.name.toLowerCase().includes(q) ||
+        b.abbr.toLowerCase().includes(q) ||
+        aliasMatch?.id === b.id
+      );
     });
   }, [bookFilter, testamentFilter]);
 
@@ -75,14 +80,10 @@ export function BibleReferencePicker({
     if (!raw || !/\d/.test(raw)) return null;
     const parsed = parseScriptureReference(raw);
     if (!parsed) return null;
-    const b = BIBLE_BOOKS.find(
-      (item) =>
-        item.name.toLowerCase() === parsed.bookName.toLowerCase() ||
-        item.abbr.toLowerCase() === parsed.bookName.toLowerCase()
-    );
+    const b = findBookByName(parsed.bookName);
     if (!b) return null;
     const ch = Math.max(1, Math.min(b.chapters, parsed.chapter));
-    const v = parsed.verses[0] || 1;
+    const v = parsed.startVerse || 1;
     return {
       bookId: b.id,
       chapter: ch,

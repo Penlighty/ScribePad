@@ -518,10 +518,13 @@ export function BiblePane({
       }
     }
 
-    // 2. Check if the user typed just a book + chapter (e.g. "Romans 8")
-    const bookChapMatch = q.match(/^([123]?\s?[a-zA-Z\s]+?)\s+(\d{1,3})$/);
+    // 2. Check if the user typed just a book + chapter (e.g. "Romans 8", "Mat. 5", "1Jn 4")
+    const bookChapMatch = q.match(
+      /^((?:(?:III|II|I|Third|Second|First)\s+|(?:3rd|2nd|1st|[123])\s*)?[a-zA-Z][a-zA-Z.\s]*?)\.?\s*(\d{1,3})$/i
+    );
     if (bookChapMatch) {
-      const book = findBookByName(bookChapMatch[1]);
+      const bookPrefix = `${bookChapMatch[1]}`.replace(/\.+$/, '').trim();
+      const book = findBookByName(bookPrefix);
       if (book) {
         setBookId(book.id);
         setChapter(Math.min(Math.max(parseInt(bookChapMatch[2], 10), 1), book.chapters));
@@ -545,10 +548,15 @@ export function BiblePane({
 
   const filteredBooks = useMemo(() => {
     const q = bookFilter.trim().toLowerCase();
+    const aliasMatch = q ? findBookByName(q.replace(/\s+\d.*$/, '')) : undefined;
     return BIBLE_BOOKS.filter((b) => {
       if (testamentFilter !== 'ALL' && b.testament !== testamentFilter) return false;
       if (!q) return true;
-      return b.name.toLowerCase().includes(q) || b.abbr.toLowerCase().includes(q);
+      return (
+        b.name.toLowerCase().includes(q) ||
+        b.abbr.toLowerCase().includes(q) ||
+        aliasMatch?.id === b.id
+      );
     });
   }, [bookFilter, testamentFilter]);
 
@@ -565,9 +573,11 @@ export function BiblePane({
         return { bookId: bk.id, chapter: ch, verses: list, label: `${bk.name} ${ch}:${parsed.verseSpec}` };
       }
     }
-    const chMatch = q.match(/^([123]?\s?[a-zA-Z\s]+?)\s+(\d{1,3})$/);
+    const chMatch = q.match(
+      /^((?:(?:III|II|I|Third|Second|First)\s+|(?:3rd|2nd|1st|[123])\s*)?[a-zA-Z][a-zA-Z.\s]*?)\.?\s*(\d{1,3})$/i
+    );
     if (chMatch) {
-      const bk = findBookByName(chMatch[1]);
+      const bk = findBookByName(chMatch[1].replace(/\.+$/, '').trim());
       if (bk) {
         const ch = Math.min(Math.max(parseInt(chMatch[2], 10), 1), bk.chapters);
         return { bookId: bk.id, chapter: ch, verses: [], label: `${bk.name} ${ch}` };

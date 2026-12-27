@@ -41,8 +41,8 @@ import {
 } from 'lucide-react';
 import { HIGHLIGHT_COLORS, HighlightColor, NoteFont, PRESET_TAGS, ScriptureAnchor, SermonNote } from '@/types';
 import { sanitizeNoteHTML } from '@/lib/sanitize';
-import { SCRIPTURE_REGEX, parseScriptureReference } from '@/lib/scripture-utils';
-import { findBookByName } from '@/services/bible';
+import { SCRIPTURE_REGEX, expandVerseSpec, parseScriptureReference } from '@/lib/scripture-utils';
+import { BIBLE_TRANSLATIONS, findBookByName } from '@/services/bible';
 import {
   type ActiveSpeechSession,
   type SpeechState,
@@ -126,7 +126,7 @@ export function buildScriptureRefHTML(anchor: ScriptureAnchor): string {
   const hex = UNDERLINE_HEX[anchor.color] || '#e0a82e';
   const ref = escapeHTML(anchor.reference);
   const ver = escapeHTML(anchor.version);
-  return `<span class="sp-inline-ref" contenteditable="false" style="text-decoration-color:${hex};" data-anchor-id="${escapeHTML(anchor.id)}" data-book-id="${anchor.bookId}" data-chapter="${anchor.chapter}" data-verses="${anchor.verses.join(',')}" data-version="${ver}" data-ref="${ref}">${ref} (${ver})</span>&nbsp;`;
+  return `<span class="sp-inline-ref" style="text-decoration-color:${hex};" data-anchor-id="${escapeHTML(anchor.id)}" data-book-id="${anchor.bookId}" data-chapter="${anchor.chapter}" data-verses="${anchor.verses.join(',')}" data-version="${ver}" data-ref="${ref}">${ref} (${ver})</span>&nbsp;`;
 }
 
 export interface QuotedBlockEntry {
@@ -151,6 +151,9 @@ interface ScriptureCardMenuState {
 }
 
 export function attachScriptureBlockMenus(root: HTMLElement): void {
+  root.querySelectorAll<HTMLElement>('.sp-inline-ref[contenteditable="false"]').forEach((span) => {
+    span.removeAttribute('contenteditable');
+  });
   const blocks = root.querySelectorAll<HTMLElement>('.sp-scripture-block');
   blocks.forEach((block) => {
     if (block.getAttribute('contenteditable') === 'false') {
@@ -179,6 +182,10 @@ export function attachScriptureBlockMenus(root: HTMLElement): void {
 export function extractCleanEditorHTML(root: HTMLElement): string {
   const clone = root.cloneNode(true) as HTMLElement;
   clone.querySelectorAll('.sp-scripture-menu-btn').forEach((btn) => btn.remove());
+  clone.querySelectorAll<HTMLElement>('.sp-inline-ref').forEach((span) => {
+    span.removeAttribute('contenteditable');
+    span.removeAttribute('data-sp-active-ref');
+  });
   return sanitizeNoteHTML(clone.innerHTML);
 }
 
@@ -225,9 +232,270 @@ function seedRichContent(note: SermonNote): string {
   return sanitizeNoteHTML(parts.join(''));
 }
 
+function resolveTranslationVersion(rawCode: string, fallback: string): string {
+  const clean = rawCode.trim().toUpperCase();
+  if (!clean) return fallback;
+  const matched = BIBLE_TRANSLATIONS.find(
+    (t) => t.id.toUpperCase() === clean || t.label.toUpperCase() === clean
+  );
+  return matched ? matched.id : clean;
+}
+
+function unwrapElementPreservingChildren(el: HTMLElement): void {
+  const parent = el.parentNode;
+  if (!parent) return;
+  const frag = document.createDocumentFragment();
+  while (el.firstChild) {
+    frag.appendChild(el.firstChild);
+  }
+  parent.replaceChild(frag, el);
+}
+
+const BLOCK_CONTAINER_TAGS = new Set([
+  'P', 'DIV', 'LI', 'BLOCKQUOTE', 'H1', 'H2', 'H3', 'H4', 'UL', 'OL', 'PRE',
+]);
+
+export function getBlockContainer(node: Node | null, editorRoot: HTMLElement): HTMLElement {
+  let cur: Node | null = node;
+  while (cur && cur !== editorRoot) {
+    if (
+      cur.nodeType === Node.ELEMENT_NODE &&
+      cur.parentElement === editorRoot &&
+      BLOCK_CONTAINER_TAGS.has((cur as HTMLElement).tagName)
+    ) {
+      return cur as HTMLElement;
+    }
+    cur = cur.parentNode;
+  }
+  return editorRoot;
+}
+
+export function getCaretCharOffsetIn(container: Node): number | null {
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0 || !sel.isCollapsed) return null;
+  const range = sel.getRangeAt(0);
+  if (!container.contains(range.startContainer)) return null;
+  try {
+    const pre = range.cloneRange();
+    pre.selectNodeContents(container);
+    pre.setEnd(range.startContainer, range.startOffset);
+    return pre.toString().length;
+  } catch {
+    return null;
+  }
+}
+
+export function setCaretCharOffsetIn(container: Node, targetOffset: number): void {
+  const sel = window.getSelection();
+  if (!sel) return;
+  const clamped = Math.max(0, targetOffset);
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      const parent = node.parentElement;
+      if (parent?.closest('.sp-scripture-menu-btn, .sp-scripture-label')) {
+        return NodeFilter.FILTER_REJECT;
+      }
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  });
+
+  let pos = 0;
+  let lastText: Text | null = null;
+  let cur = walker.nextNode();
+  while (cur) {
+    const t = cur as Text;
+    lastText = t;
+    const len = t.nodeValue?.length ?? 0;
+    if (pos + len >= clamped) {
+      const r = document.createRange();
+      r.setStart(t, Math.min(len, clamped - pos));
+      r.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(r);
+      return;
+    }
+    pos += len;
+    cur = walker.nextNode();
+  }
+
+  const r = document.createRange();
+  if (lastText) {
+    const len = lastText.nodeValue?.length ?? 0;
+    r.setStart(lastText, len);
+  } else {
+    r.selectNodeContents(container);
+  }
+  r.collapse(true);
+  sel.removeAllRanges();
+  sel.addRange(r);
+}
+
 /**
- * Converts plain-text scripture references (e.g. "John 3:16", "Rom 8:28-30")
- * inside a contentEditable root into clickable .sp-inline-ref links without
+ * Synchronizes edited .sp-inline-ref elements so users can edit or backspace
+ * annotated references one character at a time while keeping scriptural styling
+ * and up-to-date book/chapter/verse metadata, peeling non-scripture text or
+ * unwrapping when no chapter:verse remains.
+ */
+function syncInlineScriptureRefs(
+  root: HTMLElement,
+  defaultVersion: string,
+  options?: { isBlur?: boolean }
+): boolean {
+  let changed = false;
+  const spans = Array.from(root.querySelectorAll<HTMLElement>('.sp-inline-ref'));
+
+  for (const span of spans) {
+    if (span.getAttribute('contenteditable') !== null) {
+      span.removeAttribute('contenteditable');
+      changed = true;
+    }
+
+    const rawText = span.textContent || '';
+    if (rawText.length === 0) {
+      span.remove();
+      changed = true;
+      continue;
+    }
+    if (span.querySelector('br, p, div, ul, ol, li, blockquote') || /[\r\n]/.test(rawText)) {
+      unwrapElementPreservingChildren(span);
+      changed = true;
+      continue;
+    }
+    if (rawText.replace(/[\u200B\s\u00A0]/g, '').length === 0) {
+      unwrapElementPreservingChildren(span);
+      changed = true;
+      continue;
+    }
+
+    const cleanText = rawText.replace(/\u00A0/g, ' ');
+    const regex = new RegExp(SCRIPTURE_REGEX.source, 'gi');
+    let matched: {
+      start: number;
+      end: number;
+      rawRef: string;
+      parsed: NonNullable<ReturnType<typeof parseScriptureReference>>;
+      book: NonNullable<ReturnType<typeof findBookByName>>;
+    } | null = null;
+
+    let m: RegExpExecArray | null;
+    while ((m = regex.exec(cleanText)) !== null) {
+      const candidateRaw = m[0].trim();
+      const parsed = parseScriptureReference(candidateRaw);
+      const book = parsed ? findBookByName(parsed.bookName) : undefined;
+      if (parsed && book && parsed.chapter >= 1 && parsed.chapter <= book.chapters) {
+        const leadingTrim = m[0].length - m[0].trimStart().length;
+        const start = m.index + leadingTrim;
+        const end = start + candidateRaw.length;
+        matched = { start, end, rawRef: candidateRaw, parsed, book };
+        break;
+      }
+    }
+
+    if (!matched) {
+      unwrapElementPreservingChildren(span);
+      changed = true;
+      continue;
+    }
+
+    const verses = expandVerseSpec(matched.parsed.verseSpec);
+    if (verses.length === 0) {
+      unwrapElementPreservingChildren(span);
+      changed = true;
+      continue;
+    }
+
+    let refEnd = matched.end;
+    const tail = cleanText.slice(matched.end);
+    const existingVer = span.getAttribute('data-version') || defaultVersion;
+    let nextVersion = existingVer;
+
+    const fullVerMatch = tail.match(/^\s*\(([A-Za-z0-9]{2,10})\)/);
+    if (fullVerMatch) {
+      refEnd += fullVerMatch[0].length;
+      nextVersion = resolveTranslationVersion(fullVerMatch[1], existingVer);
+    } else if (!options?.isBlur) {
+      const partialVerMatch = tail.match(/^\s*\([A-Za-z0-9]{0,10}$/);
+      const partialRangeMatch = tail.match(/^\s*(?:[-–—]|,)\s*$/);
+      if (partialVerMatch || partialRangeMatch) {
+        refEnd = cleanText.length;
+      }
+    }
+
+    const prefix = rawText.slice(0, matched.start);
+    const refSlice = rawText.slice(matched.start, refEnd);
+    const suffix = rawText.slice(refEnd);
+
+    if (prefix.length > 0 || suffix.length > 0) {
+      const parent = span.parentNode;
+      if (parent) {
+        if (prefix.length > 0) {
+          parent.insertBefore(document.createTextNode(prefix), span);
+        }
+        span.textContent = refSlice;
+        if (suffix.length > 0) {
+          parent.insertBefore(document.createTextNode(suffix), span.nextSibling);
+        }
+        changed = true;
+      }
+    }
+
+    // Rescue trailing ", 1" / ", 2" / ", 3" if user next typed a numbered book like "Cor. 13:4"
+    const splitNumMatch = (span.textContent || '').match(/^(.+?)(,\s*)([123])$/);
+    const nextNode = span.nextSibling;
+    if (
+      splitNumMatch &&
+      nextNode &&
+      nextNode.nodeType === Node.TEXT_NODE &&
+      /^(?:\s|\u00A0)*(?:Samuel|Sam|Sml|Sa|Sm|Kings|King|Kgs|Kng|Ki|Kg|Chronicles|Chronicle|Chron|Chrn|Chr|Ch|Corinthians|Corinthian|Corinth|Cor|Co|Thessalonians|Thessalonian|Thess|Thes|Ths|Th|Timothy|Tim|Tm|Ti|Peter|Pet|Ptr|Pt|Pe|John|Jhn|Joh|Jno|Jn|Jo)\b(?:\.\s*|\s+)\d{1,3}:\d/i.test(
+        nextNode.nodeValue || ''
+      )
+    ) {
+      const shortenedRaw = splitNumMatch[1].trim();
+      const reParsed = parseScriptureReference(shortenedRaw);
+      const reBook = reParsed ? findBookByName(reParsed.bookName) : undefined;
+      const reVerses = reParsed ? expandVerseSpec(reParsed.verseSpec) : [];
+      if (reParsed && reBook && reVerses.length > 0) {
+        span.textContent = shortenedRaw;
+        nextNode.nodeValue = `${splitNumMatch[2]}${splitNumMatch[3]}${nextNode.nodeValue || ''}`;
+        matched = { start: 0, end: shortenedRaw.length, rawRef: shortenedRaw, parsed: reParsed, book: reBook };
+        verses.splice(0, verses.length, ...reVerses);
+        changed = true;
+      }
+    }
+
+    const nextBookId = String(matched.book.id);
+    const nextChapter = String(matched.parsed.chapter);
+    const nextVerses = verses.join(',');
+    const nextRef = matched.rawRef;
+
+    if (span.getAttribute('data-book-id') !== nextBookId) {
+      span.setAttribute('data-book-id', nextBookId);
+      changed = true;
+    }
+    if (span.getAttribute('data-chapter') !== nextChapter) {
+      span.setAttribute('data-chapter', nextChapter);
+      changed = true;
+    }
+    if (span.getAttribute('data-verses') !== nextVerses) {
+      span.setAttribute('data-verses', nextVerses);
+      changed = true;
+    }
+    if (span.getAttribute('data-version') !== nextVersion) {
+      span.setAttribute('data-version', nextVersion);
+      changed = true;
+    }
+    if (span.getAttribute('data-ref') !== nextRef) {
+      span.setAttribute('data-ref', nextRef);
+      changed = true;
+    }
+  }
+
+  return changed;
+}
+
+/**
+ * Converts plain-text scripture references (e.g. "John 3:16", "Jn 3:16", "Mat. 5:3")
+ * inside a contentEditable root into editable .sp-inline-ref links without
  * touching existing links or scripture quote blocks.
  */
 function autoLinkScriptureInElement(root: HTMLElement, defaultVersion: string): boolean {
@@ -265,30 +533,17 @@ function autoLinkScriptureInElement(root: HTMLElement, defaultVersion: string): 
       const rawRef = m[0].trim();
       const parsed = parseScriptureReference(rawRef);
       const book = parsed ? findBookByName(parsed.bookName) : undefined;
-      if (!parsed || !book) continue;
+      if (!parsed || !book || parsed.chapter < 1 || parsed.chapter > book.chapters) continue;
+
+      const verses = expandVerseSpec(parsed.verseSpec);
+      if (verses.length === 0) continue;
 
       if (m.index > lastIndex) {
         frag.appendChild(document.createTextNode(text.slice(lastIndex, m.index)));
       }
 
-      const versesSet = new Set<number>();
-      const segments = parsed.verseSpec.split(',').map((s) => s.trim()).filter(Boolean);
-      for (const seg of segments) {
-        const rangeParts = seg.split(/[-–—]/).map((n) => parseInt(n.trim(), 10));
-        if (rangeParts.length === 2 && !isNaN(rangeParts[0]) && !isNaN(rangeParts[1])) {
-          const lo = Math.min(rangeParts[0], rangeParts[1]);
-          const hi = Math.min(Math.max(rangeParts[0], rangeParts[1]), lo + 40);
-          for (let v = lo; v <= hi; v++) versesSet.add(v);
-        } else if (!isNaN(rangeParts[0])) {
-          versesSet.add(rangeParts[0]);
-        }
-      }
-      const verses = Array.from(versesSet).sort((a, b) => a - b);
-      if (verses.length === 0) continue;
-
       const span = document.createElement('span');
       span.className = 'sp-inline-ref';
-      span.contentEditable = 'false';
       span.style.textDecorationColor = '#e0a82e';
       span.setAttribute('data-book-id', String(book.id));
       span.setAttribute('data-chapter', String(parsed.chapter));
@@ -337,6 +592,7 @@ export function NoteEditorPane({
   onOpenNoteById,
   onJumpToScripture,
 }: NoteEditorPaneProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<HTMLDivElement | null>(null);
   const lastNoteIdRef = useRef<string | null>(null);
   const lastRichLenRef = useRef<number>(0);
@@ -346,6 +602,17 @@ export function NoteEditorPane({
   const voiceSessionRef = useRef<ActiveSpeechSession | null>(null);
   const allowQuoteFormatRef = useRef(false);
   const quoteTextSnapshotRef = useRef<Map<string, string>>(new Map());
+  const isComposingRef = useRef(false);
+  const autoLinkTimerRef = useRef<number | null>(null);
+  const [activeInlineRef, setActiveInlineRef] = useState<{
+    refLabel: string;
+    bookId: number;
+    chapter: number;
+    verses: number[];
+    version: string;
+    top: number;
+    left: number;
+  } | null>(null);
 
   const [toolbarExpanded, setToolbarExpanded] = useState(true);
   const [showHighlights, setShowHighlights] = useState(false);
@@ -409,6 +676,10 @@ export function NoteEditorPane({
   useEffect(() => {
     return () => {
       clearVoiceTimer();
+      if (autoLinkTimerRef.current !== null) {
+        window.clearTimeout(autoLinkTimerRef.current);
+        autoLinkTimerRef.current = null;
+      }
       voiceSessionRef.current?.stop();
       voiceSessionRef.current = null;
     };
@@ -832,12 +1103,63 @@ export function NoteEditorPane({
     }
   };
 
+  const updateActiveInlineRef = () => {
+    const el = editorRef.current;
+    if (!el) return;
+    el.querySelectorAll('.sp-inline-ref[data-sp-active-ref]').forEach((node) => {
+      node.removeAttribute('data-sp-active-ref');
+    });
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0 || !sel.isCollapsed || !el.contains(sel.anchorNode)) {
+      setActiveInlineRef(null);
+      return;
+    }
+    const anchorEl =
+      sel.anchorNode?.nodeType === Node.ELEMENT_NODE
+        ? (sel.anchorNode as HTMLElement)
+        : sel.anchorNode?.parentElement;
+    const inlineSpan = anchorEl?.closest('.sp-inline-ref') as HTMLElement | null;
+    if (!inlineSpan || inlineSpan.closest('.sp-scripture-block')) {
+      setActiveInlineRef(null);
+      return;
+    }
+    const bookId = Number(inlineSpan.getAttribute('data-book-id'));
+    const chapter = Number(inlineSpan.getAttribute('data-chapter'));
+    const versesStr = inlineSpan.getAttribute('data-verses') || '1';
+    const version = inlineSpan.getAttribute('data-version') || note.defaultVersion;
+    const verses = versesStr
+      .split(',')
+      .map((s) => parseInt(s.trim(), 10))
+      .filter((n) => !isNaN(n));
+    if (!bookId || !chapter || verses.length === 0) {
+      setActiveInlineRef(null);
+      return;
+    }
+    inlineSpan.setAttribute('data-sp-active-ref', 'true');
+    const rect = inlineSpan.getBoundingClientRect();
+    const hostRect = containerRef.current?.getBoundingClientRect();
+    const localTop = hostRect ? rect.top - hostRect.top : rect.top;
+    const localBottom = hostRect ? rect.bottom - hostRect.top : rect.bottom;
+    const localLeft = hostRect ? rect.left - hostRect.left : rect.left;
+    const maxWidth = hostRect ? hostRect.width : window.innerWidth;
+    const top = localTop < 96 ? localBottom + 8 : localTop - 40;
+    const left = Math.max(12, Math.min(maxWidth - 236, localLeft));
+    const refLabel =
+      (inlineSpan.getAttribute('data-ref') || inlineSpan.textContent || '')
+        .replace(/\s*\([^)]+\)\s*$/, '')
+        .trim() || 'Scripture';
+    setActiveInlineRef({ refLabel, bookId, chapter, verses, version, top, left });
+  };
+
   const handleCanvasScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const st = e.currentTarget.scrollTop;
     const delta = st - lastScrollTopRef.current;
     if (delta > 18 && toolbarExpanded) {
       setShowHighlights(false);
       setToolbarExpanded(false);
+    }
+    if (Math.abs(delta) > 4) {
+      setActiveInlineRef(null);
     }
     lastScrollTopRef.current = st;
   };
@@ -859,13 +1181,17 @@ export function NoteEditorPane({
     if (isNewNote || isExternalAppend) {
       el.innerHTML = incomingHTML;
       attachScriptureBlockMenus(el);
+      syncInlineScriptureRefs(el, note.defaultVersion, { isBlur: true });
       if (autoDetectRefs) {
         autoLinkScriptureInElement(el, note.defaultVersion);
       }
       captureQuoteTextSnapshots(el);
       lastNoteIdRef.current = note.id;
       lastRichLenRef.current = (note.richContent ?? el.innerHTML).length;
-      if (isNewNote) savedRangeRef.current = null;
+      if (isNewNote) {
+        savedRangeRef.current = null;
+        setActiveInlineRef(null);
+      }
     } else {
       attachScriptureBlockMenus(el);
     }
@@ -939,6 +1265,7 @@ export function NoteEditorPane({
     }
 
     attachScriptureBlockMenus(el);
+    syncInlineScriptureRefs(el, note.defaultVersion, { isBlur: true });
     captureQuoteTextSnapshots(el);
     const cleanHTML = extractCleanEditorHTML(el);
     const plainText = (el.innerText || '').trim();
@@ -949,6 +1276,7 @@ export function NoteEditorPane({
       body: plainText,
       updatedAt: new Date().toISOString(),
     });
+    updateActiveInlineRef();
     onInsertConsumed?.();
   }, [pendingInsert]);
 
@@ -1561,11 +1889,34 @@ export function NoteEditorPane({
     const sel = window.getSelection();
     if (sel && !sel.isCollapsed) return;
 
-    // 1. Inline scripture reference OR the reference label inside a quote block
+    // 1. Inline scripture reference: regular tap focuses caret for editing & reveals Open pill;
+    //    Ctrl/Cmd+Click (and .sp-scripture-label on quote cards) jump immediately.
     const inlineRef = eventTarget.closest('.sp-inline-ref') as HTMLElement | null;
+    if (inlineRef && !inlineRef.closest('.sp-scripture-block')) {
+      if (e.ctrlKey || e.metaKey) {
+        const bookId = Number(inlineRef.getAttribute('data-book-id'));
+        const chapter = Number(inlineRef.getAttribute('data-chapter'));
+        const versesStr = inlineRef.getAttribute('data-verses') || '1';
+        const version = inlineRef.getAttribute('data-version') || note.defaultVersion;
+        const verses = versesStr
+          .split(',')
+          .map((s) => parseInt(s.trim(), 10))
+          .filter((n) => !isNaN(n));
+        if (bookId && chapter && verses.length > 0) {
+          e.preventDefault();
+          onJumpToScripture({ bookId, chapter, verses, version });
+        }
+      } else {
+        window.setTimeout(() => {
+          saveSelection();
+          updateActiveInlineRef();
+        }, 0);
+      }
+      return;
+    }
+
     const blockLabel = eventTarget.closest('.sp-scripture-label') as HTMLElement | null;
-    const scriptureTarget =
-      inlineRef || (blockLabel?.closest('[data-book-id]') as HTMLElement | null);
+    const scriptureTarget = blockLabel?.closest('[data-book-id]') as HTMLElement | null;
 
     if (scriptureTarget) {
       const bookId = Number(scriptureTarget.getAttribute('data-book-id'));
@@ -1615,6 +1966,91 @@ export function NoteEditorPane({
     }
   };
 
+  const reconcileInlineRefsAtSelection = (options?: {
+    forceAutoLink?: boolean;
+    isBlur?: boolean;
+  }): boolean => {
+    const el = editorRef.current;
+    if (!el || isComposingRef.current) return false;
+
+    const sel = window.getSelection();
+    const hasSel = Boolean(
+      sel && sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).startContainer)
+    );
+    const range = hasSel && sel ? sel.getRangeAt(0) : null;
+    const activeBlock = options?.isBlur
+      ? el
+      : getBlockContainer(range?.startContainer || null, el);
+    const savedOffset = range && range.collapsed ? getCaretCharOffsetIn(activeBlock) : null;
+
+    if (autoLinkTimerRef.current !== null) {
+      window.clearTimeout(autoLinkTimerRef.current);
+      autoLinkTimerRef.current = null;
+    }
+
+    const synced = syncInlineScriptureRefs(activeBlock, note.defaultVersion, {
+      isBlur: options?.isBlur,
+    });
+    if (synced) {
+      activeBlock.normalize();
+    }
+
+    let linked = false;
+    if (autoDetectRefs) {
+      const textBefore =
+        range && range.startContainer.nodeType === Node.TEXT_NODE
+          ? (range.startContainer.nodeValue || '').slice(0, range.startOffset)
+          : '';
+      const endsWithDelimiter = /[\s\u00A0.;)]$/.test(textBefore);
+      const waitingForNextVerse =
+        /,\s*$/.test(textBefore) ||
+        /[-–—]\s*$/.test(textBefore) ||
+        /\d+:\d+[^:]*,\s*[123][\s\u00A0]+$/.test(textBefore);
+
+      if (
+        options?.forceAutoLink ||
+        options?.isBlur ||
+        (endsWithDelimiter && !waitingForNextVerse && /\d+:\d+/.test(textBefore))
+      ) {
+        linked = autoLinkScriptureInElement(activeBlock, note.defaultVersion);
+      } else if (
+        range &&
+        range.collapsed &&
+        !waitingForNextVerse &&
+        /\d+:\d+/.test(activeBlock.textContent || '')
+      ) {
+        const capturedBlock = activeBlock;
+        autoLinkTimerRef.current = window.setTimeout(() => {
+          autoLinkTimerRef.current = null;
+          const curEl = editorRef.current;
+          if (!curEl || isComposingRef.current || document.activeElement !== curEl) return;
+          if (!curEl.contains(capturedBlock) && capturedBlock !== curEl) return;
+          const curSel = window.getSelection();
+          const curRange =
+            curSel && curSel.rangeCount > 0 && curEl.contains(curSel.getRangeAt(0).startContainer)
+              ? curSel.getRangeAt(0)
+              : null;
+          const curOffset =
+            curRange && curRange.collapsed ? getCaretCharOffsetIn(capturedBlock) : null;
+          const didLink = autoLinkScriptureInElement(capturedBlock, note.defaultVersion);
+          if (didLink) {
+            if (curOffset !== null) {
+              setCaretCharOffsetIn(capturedBlock, curOffset);
+            }
+            updateActiveInlineRef();
+            saveSelection();
+            emitEditorContent();
+          }
+        }, 160);
+      }
+    }
+
+    if ((synced || linked) && savedOffset !== null) {
+      setCaretCharOffsetIn(activeBlock, savedOffset);
+    }
+    return synced || linked;
+  };
+
   const versionsUsed = useMemo(() => {
     const set = new Set<string>(note.anchors.map((a) => a.version));
     if (set.size === 0) set.add(note.defaultVersion);
@@ -1622,7 +2058,7 @@ export function NoteEditorPane({
   }, [note.anchors, note.defaultVersion]);
 
   return (
-    <div className="relative flex flex-col h-full bg-background overflow-hidden">
+    <div ref={containerRef} className="relative flex flex-col h-full bg-background overflow-hidden">
       {/* Slim Minimal Top Bar */}
       <header className="shrink-0 px-3 sm:px-5 h-13 py-2 border-b border-border/60 bg-background/90 backdrop-blur-md flex items-center justify-between gap-2 z-20">
         <div className="flex items-center gap-2 min-w-0">
@@ -1923,6 +2359,19 @@ export function NoteEditorPane({
                 e.preventDefault();
               }
             }}
+            onCompositionStart={() => {
+              isComposingRef.current = true;
+            }}
+            onCompositionEnd={() => {
+              isComposingRef.current = false;
+              const el = editorRef.current;
+              if (el) {
+                reconcileInlineRefsAtSelection();
+                updateActiveInlineRef();
+                saveSelection();
+                emitEditorContent();
+              }
+            }}
             onInput={() => {
               const el = editorRef.current;
               // Android Gboard safety net: verify quoted scripture text was not mutated
@@ -1945,42 +2394,9 @@ export function NoteEditorPane({
               } else if (el) {
                 attachScriptureBlockMenus(el);
               }
-              if (autoDetectRefs && el) {
-                const sel = window.getSelection();
-                if (sel && sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).startContainer)) {
-                  const range = sel.getRangeAt(0);
-                  const node = range.startContainer;
-                  const textBefore =
-                    node.nodeType === Node.TEXT_NODE
-                      ? (node.nodeValue || '').slice(0, range.startOffset)
-                      : '';
-
-                  // Trigger immediately when space, nbsp, period, semicolon, or closing paren is inserted
-                  // Do NOT split early right after a comma or hyphen (e.g. "Jude 1:5, " waiting for "6")
-                  const endsWithDelimiter = /[\s\u00A0.;)]$/.test(textBefore);
-                  const waitingForNextVerse = /,\s*$/.test(textBefore) || /[-–—]\s*$/.test(textBefore);
-
-                  if (endsWithDelimiter && !waitingForNextVerse && /\d+:\d+/.test(textBefore)) {
-                    const markerId = `sp-caret-${Date.now()}`;
-                    const marker = document.createElement('span');
-                    marker.id = markerId;
-                    marker.textContent = '\u200B';
-                    const clone = range.cloneRange();
-                    clone.collapse(true);
-                    clone.insertNode(marker);
-
-                    autoLinkScriptureInElement(el, note.defaultVersion);
-                    const placed = el.querySelector(`#${markerId}`);
-                    if (placed) {
-                      const nextRange = document.createRange();
-                      nextRange.setStartAfter(placed);
-                      nextRange.collapse(true);
-                      sel.removeAllRanges();
-                      sel.addRange(nextRange);
-                      placed.remove();
-                    }
-                  }
-                }
+              if (el && !isComposingRef.current) {
+                reconcileInlineRefsAtSelection();
+                updateActiveInlineRef();
               }
               saveSelection();
               emitEditorContent();
@@ -1995,25 +2411,31 @@ export function NoteEditorPane({
               if (!text || !/\d+:\d+/.test(text)) return;
               e.preventDefault();
               document.execCommand('insertText', false, text);
-              const el = editorRef.current;
-              if (el) {
-                autoLinkScriptureInElement(el, note.defaultVersion);
-              }
+              reconcileInlineRefsAtSelection({ forceAutoLink: true });
+              updateActiveInlineRef();
               emitEditorContent();
               saveSelection();
             }}
             onKeyUp={() => {
               saveSelection();
+              updateActiveInlineRef();
             }}
-            onMouseUp={saveSelection}
-            onTouchEnd={saveSelection}
+            onMouseUp={() => {
+              saveSelection();
+              updateActiveInlineRef();
+            }}
+            onTouchEnd={() => {
+              saveSelection();
+              window.setTimeout(updateActiveInlineRef, 0);
+            }}
             onBlur={() => {
-              if (autoDetectRefs && editorRef.current) {
-                if (autoLinkScriptureInElement(editorRef.current, note.defaultVersion)) {
+              if (editorRef.current) {
+                if (reconcileInlineRefsAtSelection({ isBlur: true })) {
                   emitEditorContent();
                 }
               }
               saveSelection();
+              setActiveInlineRef(null);
             }}
             onClick={handleEditorClick}
             data-placeholder="Start writing your notes… Select text to format or highlight, or tap the Bible icon below to quote or annotate scripture."
@@ -2031,6 +2453,34 @@ export function NoteEditorPane({
           />
         </div>
       </div>
+
+      {/* Contextual Open Pill when cursor is inside an editable inline Bible reference */}
+      {activeInlineRef && !isSelectionInsideQuote() && (
+        <button
+          type="button"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            onJumpToScripture({
+              bookId: activeInlineRef.bookId,
+              chapter: activeInlineRef.chapter,
+              verses: activeInlineRef.verses,
+              version: activeInlineRef.version,
+            });
+            setActiveInlineRef(null);
+          }}
+          style={{ top: activeInlineRef.top, left: activeInlineRef.left }}
+          className="absolute z-30 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-card/95 backdrop-blur-md border border-border/80 shadow-lg text-xs font-bold text-foreground hover:bg-surface-mid active:scale-95 transition-all"
+          title={`Open ${activeInlineRef.refLabel} (${activeInlineRef.version}) in Bible`}
+          aria-label={`Open ${activeInlineRef.refLabel} in Bible`}
+        >
+          <BibleIcon className="w-3.5 h-3.5 text-primary shrink-0" />
+          <span className="truncate max-w-[165px]">{activeInlineRef.refLabel}</span>
+          <span className="text-[10px] font-semibold text-muted-foreground">
+            {activeInlineRef.version}
+          </span>
+          <ExternalLink className="w-3 h-3 text-muted-foreground shrink-0" />
+        </button>
+      )}
 
       {/* Sleek Rounded-Top Rich Text Bottom Action Sheet with Smooth In/Out Animation */}
       <div className="shrink-0 z-30 relative">

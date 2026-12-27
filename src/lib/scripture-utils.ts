@@ -3,8 +3,60 @@
  * Detects and parses scripture references in sermon notes.
  */
 
-export const SCRIPTURE_REGEX =
-  /\b((?:[123]\s?)?(?:Genesis|Gen|Exodus|Ex|Leviticus|Lev|Numbers|Num|Deuteronomy|Deut|Joshua|Josh|Judges|Judg|Ruth|Samuel|Sam|Kings|Kgs|Chronicles|Chr|Ezra|Nehemiah|Neh|Esther|Est|Job|Psalms|Psalm|Ps|Proverbs|Prov|Ecclesiastes|Eccl|Ecc|Song of Solomon|Song|Isaiah|Isa|Jeremiah|Jer|Lamentations|Lam|Ezekiel|Ezek|Daniel|Dan|Hosea|Hos|Joel|Amos|Obadiah|Jonah|Micah|Mic|Nahum|Habakkuk|Hab|Zephaniah|Zeph|Haggai|Hag|Zechariah|Zech|Malachi|Mal|Matthew|Matt|Mt|Mark|Mk|Luke|Lk|John|Jn|Acts|Romans|Rom|Corinthians|Cor|Galatians|Gal|Ephesians|Eph|Philippians|Phil|Colossians|Col|Thessalonians|Thess|Timothy|Tim|Titus|Philemon|Phlm|Hebrews|Heb|James|Jas|Peter|Pet|Jude|Revelation|Rev)\.?)\s+(\d{1,3}):(\d{1,3}(?:(?:[-–—]|,\s?)\d{1,3})*)\b/gi;
+const NUMBERED_PREFIX_ALT = '(?:[123]\\s*|(?:III|II|I|Third|Second|First)\\s+|(?:3rd|2nd|1st)\\s*)';
+
+const NUMBERED_BOOK_NAMES_ALT =
+  '(?:' +
+  'Samuel|Sam|Sml|Sa|Sm|' +
+  'Kings|King|Kgs|Kng|Ki|Kg|' +
+  'Chronicles|Chronicle|Chron|Chrn|Chr|Ch|' +
+  'Corinthians|Corinthian|Corinth|Cor|Co|' +
+  'Thessalonians|Thessalonian|Thess|Thes|Ths|Th|' +
+  'Timothy|Tim|Tm|Ti|' +
+  'Peter|Pet|Ptr|Pt|Pe|' +
+  'John|Jhn|Joh|Jno|Jn|Jo' +
+  ')';
+
+const NUMBERED_BOOKS_1_3 = `${NUMBERED_PREFIX_ALT}(?:John|Jhn|Joh|Jno|Jn|Jo)`;
+const NUMBERED_BOOKS_1_2 =
+  '(?:[12]\\s*|(?:II|I|Second|First)\\s+|(?:2nd|1st)\\s*)(?:' +
+  'Samuel|Sam|Sml|Sa|Sm|' +
+  'Kings|King|Kgs|Kng|Ki|Kg|' +
+  'Chronicles|Chronicle|Chron|Chrn|Chr|Ch|' +
+  'Corinthians|Corinthian|Corinth|Cor|Co|' +
+  'Thessalonians|Thessalonian|Thess|Thes|Ths|Th|' +
+  'Timothy|Tim|Tm|Ti|' +
+  'Peter|Pet|Ptr|Pt|Pe' +
+  ')';
+
+// Multi-word and unambiguous single-word books (longest-first within group)
+const UNNUMBERED_BOOKS_MAIN =
+  '(?:' +
+  'Song\\s+of\\s+Solomon|Song\\s+of\\s+Songs|Song\\s+of\\s+Sol|Canticle\\s+of\\s+Canticles|Acts\\s+of\\s+the\\s+Apostles|' +
+  'S\\.o\\.S|Canticles|Cant|Song|SoS|Sng|Sol|Sg|' +
+  'Deuteronomy|Ecclesiastes|Philippians|Thessalonians|Revelation|Revelations|Apocalypse|' +
+  'Lamentations|Habakkuk|Zephaniah|Zechariah|Nehemiah|Leviticus|Chronicles|Galatians|Ephesians|Colossians|Philemon|' +
+  'Genesis|Exodus|Numbers|Number|Joshua|Judges|Judge|Isaiah|Jeremiah|Ezekiel|Daniel|Obadiah|Malachi|Matthew|Romans|Roman|Hebrews|Hebrew|' +
+  'Eccles|Philipp|Coloss|Jerem|Habak|Matth|Philip|Phili|Ephes|Galat|Esth|Deut|Josh|Judg|Jdgs|Psa(?:lm|lms)?|Prov|Eccl|Ezek|Zeph|Zech|Matt|Acts|Apoc|Philm|Philmn|Philem|Phlm|Hebr|Titu|' +
+  'Genesis|Exodus|Esther|Psalms|Isaiah|Hosea|Amos|Jonah|Micah|Nahum|Haggai|Matthew|Luke|John|Acts|Titus|James|Jude|' +
+  'Gen|Exo(?:d)?|Lev|Num|Deu|Jdg|Rut|Rth|Ezr|Neh|Est|Job|Psm|Pss|Prv|Pro|Ecc|Qoh|Isa|Jer|Lam|Ezk|Eze|Dan|Hos|Jol|Joe|Amo|Obad|Oba|Jon|Jnh|Mic|Nah|Nam|Hab|Zep|Hag|Zec|Mal|' +
+  'Mat|Mt|Mrk|Mar|Mk|Mr|Luk|Lke|Lk|Lu|Lc|Jhn|Joh|Jno|Jn|Jo|Act|Ac|Rom|Rm|Ro|Gal|Ga|Eph|Ep|Phil|Php|Phl|Pp|Col|Cl|Tit|Tt|Phm|Heb|Jas|Jam|Jm|Ja|Jde|Jud|Jd|Rev|Rv|' +
+  'Gn|Ge|Ex|Lv|Le|Nu|Nm|Nb|Dt|De|Jg|Ru|Ez|Ne|Es|Jb|Ps|Pr|Ec|Jr|Dn|Da|Ho|Jl|Ob|Mc|Mi|Na|Hb|Zp|Hg|Zc|Ml' +
+  ')';
+
+// Short 2-letter aliases that collide with common English prose words ("is", "am", "la", "re") require a trailing dot in free text
+const DOTTED_ONLY_SHORT_BOOKS = '(?:Is|Am|La|Re)\\.';
+
+export const SCRIPTURE_BOOK_FRAGMENT = `(?:${NUMBERED_BOOKS_1_3}|${NUMBERED_BOOKS_1_2}|${DOTTED_ONLY_SHORT_BOOKS}|${UNNUMBERED_BOOKS_MAIN}(?=\\.|\\s))`;
+
+const NEXT_NUMBERED_REF_LOOKAHEAD = `(?!${NUMBERED_PREFIX_ALT}${NUMBERED_BOOK_NAMES_ALT}(?:\\.\\s*|\\s+)\\d{1,3}:)`;
+const VERSE_RANGE_FRAGMENT = `(\\d{1,3}(?:(?:[-–—]|,\\s*${NEXT_NUMBERED_REF_LOOKAHEAD})\\d{1,3})*)`;
+
+export const SCRIPTURE_REGEX = new RegExp(
+  `\\b(${NUMBERED_BOOKS_1_3}|${NUMBERED_BOOKS_1_2}|${UNNUMBERED_BOOKS_MAIN})(?:\\.\\s*|\\s+)(\\d{1,3}):${VERSE_RANGE_FRAGMENT}\\b|` +
+    `\\b((?:Is|Am|La|Re)\\.)\\s*(\\d{1,3}):${VERSE_RANGE_FRAGMENT}\\b`,
+  'gi'
+);
 
 export interface ParsedScriptureRef {
   raw: string;
@@ -13,6 +65,27 @@ export interface ParsedScriptureRef {
   verseSpec: string;
   startVerse: number;
   endVerse: number;
+}
+
+export function expandVerseSpec(verseSpec: string): number[] {
+  const versesSet = new Set<number>();
+  const segments = verseSpec
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  for (const seg of segments) {
+    const rangeParts = seg.split(/[-–—]/).map((n) => parseInt(n.trim(), 10));
+    if (rangeParts.length === 2 && !isNaN(rangeParts[0]) && !isNaN(rangeParts[1])) {
+      const lo = Math.min(rangeParts[0], rangeParts[1]);
+      const hi = Math.min(Math.max(rangeParts[0], rangeParts[1]), lo + 40);
+      for (let v = lo; v <= hi; v++) {
+        if (v >= 1) versesSet.add(v);
+      }
+    } else if (!isNaN(rangeParts[0]) && rangeParts[0] >= 1) {
+      versesSet.add(rangeParts[0]);
+    }
+  }
+  return Array.from(versesSet).sort((a, b) => a - b);
 }
 
 export function extractScriptureRefs(text: string): string[] {
@@ -29,20 +102,20 @@ export function extractScriptureRefs(text: string): string[] {
 export function parseScriptureReference(ref: string): ParsedScriptureRef | null {
   const clean = ref.replace(/\s*\([^)]+\)\s*$/, '').trim();
   const match = clean.match(
-    /^(?:([1234]\s*)?([a-zA-Z\s]+))\.?\s*(\d+):\s*(\d+(?:(?:,\s?|[-–—])\s*\d+)*)$/i
+    /^(?:((?:III|II|I|Third|Second|First)\s+|(?:3rd|2nd|1st|[123])\s*))?([a-zA-Z][a-zA-Z.\s]*?)\.?\s*(\d{1,3}):\s*(\d{1,3}(?:(?:,\s*|[-–—])\s*\d{1,3})*)$/i
   );
   if (!match) return null;
   const [, prefix = '', book = '', chapterStr, verseSpec] = match;
   const chapter = parseInt(chapterStr, 10);
-  if (isNaN(chapter)) return null;
+  if (isNaN(chapter) || chapter < 1) return null;
 
-  const rangeMatch = verseSpec.match(/(\d+)\s*[-–—]\s*(\d+)/);
-  const firstVerse = parseInt(verseSpec.split(/[-–—,]/)[0].trim(), 10) || 1;
-  const lastVerse = rangeMatch ? parseInt(rangeMatch[2], 10) : firstVerse;
+  const verses = expandVerseSpec(verseSpec);
+  const firstVerse = verses[0] || parseInt(verseSpec.split(/[-–—,]/)[0].trim(), 10) || 1;
+  const lastVerse = verses[verses.length - 1] || firstVerse;
 
   return {
     raw: clean,
-    bookName: `${prefix.trim()} ${book.trim()}`.trim(),
+    bookName: `${prefix.trim()} ${book.replace(/\.+$/, '').trim()}`.trim(),
     chapter,
     verseSpec: verseSpec.trim(),
     startVerse: Math.min(firstVerse, lastVerse),
