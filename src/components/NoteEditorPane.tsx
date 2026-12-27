@@ -252,8 +252,33 @@ function unwrapElementPreservingChildren(el: HTMLElement): void {
 }
 
 const BLOCK_CONTAINER_TAGS = new Set([
-  'P', 'DIV', 'LI', 'BLOCKQUOTE', 'H1', 'H2', 'H3', 'H4', 'UL', 'OL', 'PRE',
+  'P', 'DIV', 'LI', 'BLOCKQUOTE', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'UL', 'OL', 'PRE', 'HR',
 ]);
+
+export interface SavedCaretDescriptor {
+  groupIndex: number;
+  charOffset: number;
+}
+
+export interface NoteHistoryEntry {
+  richContent: string;
+  title: string;
+  speaker: string;
+  series: string;
+  tags: string[];
+  anchors: ScriptureAnchor[];
+  caret: SavedCaretDescriptor | null;
+}
+
+interface NoteHistoryState {
+  past: NoteHistoryEntry[];
+  present: NoteHistoryEntry;
+  future: NoteHistoryEntry[];
+}
+
+const MAX_HISTORY_STEPS = 60;
+const savedCaretByNote = new Map<string, SavedCaretDescriptor>();
+const noteHistoryStore = new Map<string, NoteHistoryState>();
 
 export function getBlockContainer(node: Node | null, editorRoot: HTMLElement): HTMLElement {
   let cur: Node | null = node;
@@ -268,6 +293,358 @@ export function getBlockContainer(node: Node | null, editorRoot: HTMLElement): H
     cur = cur.parentNode;
   }
   return editorRoot;
+}
+
+type LogicalGroup =
+  | { kind: 'block'; el: HTMLElement }
+  | { kind: 'inline'; nodes: Node[] };
+
+function getLogicalGroups(root: HTMLElement): LogicalGroup[] {
+  const groups: LogicalGroup[] = [];
+  let inlineRun: Node[] = [];
+  const flushInline = () => {
+    if (inlineRun.length > 0) {
+      groups.push({ kind: 'inline', nodes: inlineRun });
+      inlineRun = [];
+    }
+  };
+  for (const child of Array.from(root.childNodes)) {
+    if (child.nodeType === Node.ELEMENT_NODE) {
+      const el = child as HTMLElement;
+      if (el.tagName === 'UL' || el.tagName === 'OL') {
+        flushInline();
+        const items = Array.from(el.children).filter(
+          (c): c is HTMLElement => c.tagName === 'LI'
+        );
+        if (items.length > 0) {
+          items.forEach((li) => groups.push({ kind: 'block', el: li }));
+        } else {
+          groups.push({ kind: 'block', el });
+        }
+        continue;
+      }
+      if (BLOCK_CONTAINER_TAGS.has(el.tagName)) {
+        flushInline();
+        groups.push({ kind: 'block', el });
+        continue;
+      }
+    }
+    inlineRun.push(child);
+  }
+  flushInline();
+  return groups;
+}
+
+function collectGroupTextNodes(group: LogicalGroup): Text[] {
+  const out: Text[] = [];
+  const collectFrom = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      if (!node.parentElement?.closest('.sp-scripture-menu-btn')) {
+        out.push(node as Text);
+      }
+      return;
+    }
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      if ((node as HTMLElement).classList?.contains('sp-scripture-menu-btn')) return;
+      for (const ch of Array.from(node.childNodes)) {
+        collectFrom(ch);
+      }
+    }
+  };
+  if (group.kind === 'block') {
+    collectFrom(group.el);
+  } else {
+    group.nodes.forEach(collectFrom);
+  }
+  return out;
+}
+
+function groupContainsNode(group: LogicalGroup, node: Node): boolean {
+  if (group.kind === 'block') {
+    return group.el === node || group.el.contains(node);
+  }
+  return group.nodes.some((n) => n === node || n.contains(node));
+}
+
+function countCharsBeforeInGroup(group: LogicalGroup, container: Node, offset: number): number {
+  const texts = collectGroupTextNodes(group);
+  let total = 0;
+  for (const t of texts) {
+    const len = t.nodeValue?.length ?? 0;
+    if (t === container) {
+      return total + Math.min(len, offset);
+    }
+    const r = document.createRange();
+    r.selectNodeContents(t);
+    try {
+      const target = document.createRange();
+      target.setStart(container, offset);
+      target.collapse(true);
+      if (r.compareBoundaryPoints(Range.END_TO_START, target) <= 0) {
+        total += len;
+      } else {
+        break;
+      }
+    } catch {
+      break;
+    }
+  }
+  return total;
+}
+
+function getCaretDescriptorIn(root: HTMLElement): SavedCaretDescriptor | null {
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0) return null;
+  const range = sel.getRangeAt(0);
+  if (!root.contains(range.startContainer)) return null;
+
+  const groups = getLogicalGroups(root);
+  if (groups.length === 0) return { groupIndex: 0, charOffset: 0 };
+
+  if (range.startContainer === root) {
+    const childAt = root.childNodes[Math.max(0, Math.min(root.childNodes.length - 1, range.startOffset - 1))];
+    if (range.startOffset === 0 || !childAt) {
+      return { groupIndex: 0, charOffset: 0 };
+    }
+    const idx = groups.findIndex((g) => groupContainsNode(g, childAt));
+    if (idx !== -1) {
+      const texts = collectGroupTextNodes(groups[idx]);
+      const charCount = texts.reduce((acc, t) => acc + (t.nodeValue?.length ?? 0), 0);
+      return { groupIndex: idx, charOffset: charCount };
+    }
+    return { groupIndex: groups.length - 1, charOffset: 0 };
+  }
+
+  for (let i = 0; i < groups.length; i++) {
+    if (groupContainsNode(groups[i], range.startContainer)) {
+      return {
+        groupIndex: i,
+        charOffset: countCharsBeforeInGroup(groups[i], range.startContainer, range.startOffset),
+      };
+    }
+  }
+  return null;
+}
+
+function resolveRangeFromDescriptor(
+  root: HTMLElement,
+  desc: SavedCaretDescriptor | null | undefined
+): Range | null {
+  if (!desc) return null;
+  const groups = getLogicalGroups(root);
+  if (groups.length === 0) return null;
+  const idx = Math.max(0, Math.min(groups.length - 1, desc.groupIndex));
+  const group = groups[idx];
+  const texts = collectGroupTextNodes(group);
+  let pos = 0;
+  let lastText: Text | null = null;
+  for (const t of texts) {
+    lastText = t;
+    const len = t.nodeValue?.length ?? 0;
+    if (pos + len >= desc.charOffset) {
+      const r = document.createRange();
+      r.setStart(t, Math.max(0, Math.min(len, desc.charOffset - pos)));
+      r.collapse(true);
+      return r;
+    }
+    pos += len;
+  }
+  const r = document.createRange();
+  if (lastText) {
+    r.setStart(lastText, lastText.nodeValue?.length ?? 0);
+  } else if (group.kind === 'block') {
+    r.setStart(group.el, 0);
+  } else if (group.nodes[0]) {
+    r.setStartBefore(group.nodes[0]);
+  } else {
+    r.selectNodeContents(root);
+  }
+  r.collapse(true);
+  return r;
+}
+
+function setCaretDescriptorIn(
+  root: HTMLElement,
+  desc: SavedCaretDescriptor | null | undefined
+): void {
+  const sel = window.getSelection();
+  if (!sel) return;
+  const resolved = resolveRangeFromDescriptor(root, desc);
+  if (resolved) {
+    sel.removeAllRanges();
+    sel.addRange(resolved);
+  }
+}
+
+function isBlockElementEmpty(el: HTMLElement): boolean {
+  const cleanedText = (el.textContent || '').replace(/[\u200B\u00A0\s]/g, '');
+  if (cleanedText.length > 0) return false;
+  return !el.querySelector('.sp-inline-ref, .sp-scripture-block, img');
+}
+
+function insertQuoteBlockAtRange(
+  root: HTMLElement,
+  targetRange: Range,
+  quoteHTML: string
+): { focusNode: Node; focusOffset: number } | null {
+  const temp = document.createElement('div');
+  temp.innerHTML = quoteHTML;
+  const blockNode = temp.querySelector('.sp-scripture-block') as HTMLElement | null;
+  if (!blockNode) return null;
+
+  const makeSpacerP = () => {
+    const p = document.createElement('p');
+    p.appendChild(document.createElement('br'));
+    return p;
+  };
+
+  if (!targetRange.collapsed) {
+    targetRange.deleteContents();
+  }
+
+  // Never nest inside an existing quoted scripture block; insert immediately after it
+  const startEl =
+    targetRange.startContainer.nodeType === Node.ELEMENT_NODE
+      ? (targetRange.startContainer as HTMLElement)
+      : targetRange.startContainer.parentElement;
+  const existingQuote = startEl?.closest('.sp-scripture-block') as HTMLElement | null;
+  if (existingQuote && existingQuote.parentNode) {
+    existingQuote.parentNode.insertBefore(blockNode, existingQuote.nextSibling);
+    const nextEl = blockNode.nextElementSibling as HTMLElement | null;
+    if (nextEl && nextEl.tagName === 'P' && isBlockElementEmpty(nextEl)) {
+      return { focusNode: nextEl, focusOffset: 0 };
+    }
+    const spacer = makeSpacerP();
+    blockNode.parentNode?.insertBefore(spacer, blockNode.nextSibling);
+    return { focusNode: spacer, focusOffset: 0 };
+  }
+
+  // If cursor sits inside an inline scripture pill, place quote relative to its boundary without slicing it
+  const enclosingInlineRef = startEl?.closest('.sp-inline-ref') as HTMLElement | null;
+  if (enclosingInlineRef && enclosingInlineRef.parentNode) {
+    targetRange.setStartAfter(enclosingInlineRef);
+    targetRange.collapse(true);
+  }
+
+  // Find direct block child under root containing range
+  let directChild: HTMLElement | null = null;
+  let cur: Node | null = targetRange.startContainer;
+  while (cur && cur !== root) {
+    if (
+      cur.nodeType === Node.ELEMENT_NODE &&
+      cur.parentElement === root &&
+      BLOCK_CONTAINER_TAGS.has((cur as HTMLElement).tagName)
+    ) {
+      directChild = cur as HTMLElement;
+      break;
+    }
+    cur = cur.parentNode;
+  }
+
+  // If inside a list item, place cleanly after the list (or split list if mid-list)
+  const insideLi = startEl?.closest('li') as HTMLElement | null;
+  const parentList = insideLi?.closest('ul, ol') as HTMLElement | null;
+  if (parentList && parentList.parentElement === root && insideLi) {
+    const tailLis = [];
+    let sibling = insideLi.nextElementSibling;
+    while (sibling) {
+      const next = sibling.nextElementSibling;
+      tailLis.push(sibling);
+      sibling = next;
+    }
+    parentList.parentNode?.insertBefore(blockNode, parentList.nextSibling);
+    if (tailLis.length > 0) {
+      const tailList = document.createElement(parentList.tagName.toLowerCase());
+      tailLis.forEach((li) => tailList.appendChild(li));
+      blockNode.parentNode?.insertBefore(tailList, blockNode.nextSibling);
+      return { focusNode: tailList.firstElementChild || tailList, focusOffset: 0 };
+    }
+    const spacer = makeSpacerP();
+    blockNode.parentNode?.insertBefore(spacer, blockNode.nextSibling);
+    return { focusNode: spacer, focusOffset: 0 };
+  }
+
+  if (directChild) {
+    const beforeRange = document.createRange();
+    beforeRange.selectNodeContents(directChild);
+    beforeRange.setEnd(targetRange.startContainer, targetRange.startOffset);
+    const hasBefore =
+      beforeRange.toString().replace(/[\u200B\u00A0\s]/g, '').length > 0 ||
+      Boolean(beforeRange.cloneContents().querySelector('.sp-inline-ref, img'));
+
+    const afterRange = document.createRange();
+    afterRange.selectNodeContents(directChild);
+    afterRange.setStart(targetRange.startContainer, targetRange.startOffset);
+    const hasAfter =
+      afterRange.toString().replace(/[\u200B\u00A0\s]/g, '').length > 0 ||
+      Boolean(afterRange.cloneContents().querySelector('.sp-inline-ref, img'));
+
+    if (!hasBefore && !hasAfter) {
+      // Cursor was on an empty paragraph: replace it cleanly with the quote card + trailing blank line
+      const spacer = makeSpacerP();
+      directChild.parentNode?.insertBefore(blockNode, directChild);
+      directChild.parentNode?.insertBefore(spacer, directChild);
+      directChild.remove();
+      return { focusNode: spacer, focusOffset: 0 };
+    }
+
+    if (!hasBefore && hasAfter) {
+      // Cursor was at the start of a paragraph: insert quote card right above it
+      directChild.parentNode?.insertBefore(blockNode, directChild);
+      return { focusNode: directChild, focusOffset: 0 };
+    }
+
+    if (hasBefore && !hasAfter) {
+      // Cursor was at the end of a paragraph: insert quote card right after it
+      directChild.parentNode?.insertBefore(blockNode, directChild.nextSibling);
+      const nextSib = blockNode.nextElementSibling as HTMLElement | null;
+      if (nextSib && nextSib.tagName === 'P' && isBlockElementEmpty(nextSib)) {
+        return { focusNode: nextSib, focusOffset: 0 };
+      }
+      const spacer = makeSpacerP();
+      blockNode.parentNode?.insertBefore(spacer, blockNode.nextSibling);
+      return { focusNode: spacer, focusOffset: 0 };
+    }
+
+    // Cursor was in the middle of a paragraph: split paragraph cleanly around the quote card
+    const tailFrag = afterRange.extractContents();
+    const tailTag =
+      directChild.tagName === 'H1' ||
+      directChild.tagName === 'H2' ||
+      directChild.tagName === 'H3' ||
+      directChild.tagName === 'BLOCKQUOTE'
+        ? directChild.tagName.toLowerCase()
+        : 'p';
+    const tailEl = document.createElement(tailTag);
+    tailEl.appendChild(tailFrag);
+    directChild.parentNode?.insertBefore(blockNode, directChild.nextSibling);
+    blockNode.parentNode?.insertBefore(tailEl, blockNode.nextSibling);
+    return { focusNode: tailEl, focusOffset: 0 };
+  }
+
+  // Top-level inline nodes directly under editorRoot without a wrapping <p>
+  if (isBlockElementEmpty(root)) {
+    root.innerHTML = '';
+    const spacer = makeSpacerP();
+    root.appendChild(blockNode);
+    root.appendChild(spacer);
+    return { focusNode: spacer, focusOffset: 0 };
+  }
+
+  targetRange.insertNode(blockNode);
+  const nextSib = blockNode.nextSibling;
+  if (
+    nextSib &&
+    ((nextSib.nodeType === Node.TEXT_NODE && (nextSib.nodeValue || '').trim().length > 0) ||
+      (nextSib.nodeType === Node.ELEMENT_NODE && !isBlockElementEmpty(nextSib as HTMLElement)))
+  ) {
+    const r = document.createRange();
+    r.setStartBefore(nextSib);
+    return { focusNode: r.startContainer, focusOffset: r.startOffset };
+  }
+  const spacer = makeSpacerP();
+  blockNode.parentNode?.insertBefore(spacer, blockNode.nextSibling);
+  return { focusNode: spacer, focusOffset: 0 };
 }
 
 export function getCaretCharOffsetIn(container: Node): number | null {
@@ -604,6 +981,12 @@ export function NoteEditorPane({
   const quoteTextSnapshotRef = useRef<Map<string, string>>(new Map());
   const isComposingRef = useRef(false);
   const autoLinkTimerRef = useRef<number | null>(null);
+  const isRestoringHistoryRef = useRef(false);
+  const lastCommitWasTypingRef = useRef(false);
+  const lastTypingPushAtRef = useRef(0);
+  const forceDiscreteNextInputRef = useRef(false);
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
   const [activeInlineRef, setActiveInlineRef] = useState<{
     refLabel: string;
     bookId: number;
@@ -763,6 +1146,10 @@ export function NoteEditorPane({
     const sel = window.getSelection();
     const structuredHtml = buildDictatedFragmentHTML(clean);
     let inserted = false;
+    const savedOrPersistedRange =
+      savedRangeRef.current && el.contains(savedRangeRef.current.startContainer)
+        ? savedRangeRef.current.cloneRange()
+        : resolveRangeFromDescriptor(el, savedCaretByNote.get(note.id));
 
     if (structuredHtml) {
       const temp = document.createElement('div');
@@ -774,11 +1161,8 @@ export function NoteEditorPane({
       }
 
       try {
-        const hasValidSavedRange =
-          savedRangeRef.current &&
-          el.contains(savedRangeRef.current.startContainer);
-        if (hasValidSavedRange && sel && savedRangeRef.current) {
-          const range = savedRangeRef.current.cloneRange();
+        if (savedOrPersistedRange && sel) {
+          const range = savedOrPersistedRange.cloneRange();
           range.collapse(false);
           range.insertNode(frag);
           inserted = true;
@@ -801,12 +1185,8 @@ export function NoteEditorPane({
       }
     } else {
       try {
-        const hasValidSavedRange =
-          savedRangeRef.current &&
-          el.contains(savedRangeRef.current.startContainer);
-
-        if (hasValidSavedRange && sel && savedRangeRef.current) {
-          const range = savedRangeRef.current.cloneRange();
+        if (savedOrPersistedRange && sel) {
+          const range = savedOrPersistedRange.cloneRange();
           range.collapse(false);
           const precedingText = el.innerText.trim().length > 0 ? ' ' : '';
           const textNode = document.createTextNode(`${precedingText}${clean} `);
@@ -840,18 +1220,15 @@ export function NoteEditorPane({
     if (autoDetectRefs) {
       autoLinkScriptureInElement(el, note.defaultVersion);
     }
-    emitEditorContent();
+    saveSelection();
+    emitEditorContent('discrete');
     return true;
   };
 
   const startVoiceCapture = async (resetTimer: boolean) => {
     // Save current caret before mic starts if voice box wasn't already open
     if (!voiceBoxOpen) {
-      const el = editorRef.current;
-      const sel = window.getSelection();
-      if (el && sel && sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).startContainer)) {
-        savedRangeRef.current = sel.getRangeAt(0).cloneRange();
-      }
+      saveSelection();
     }
     setVoiceBoxOpen(true);
     setSpeechNotice('');
@@ -1100,7 +1477,249 @@ export function NoteEditorPane({
     const range = sel.getRangeAt(0);
     if (el.contains(range.commonAncestorContainer)) {
       savedRangeRef.current = range.cloneRange();
+      const desc = getCaretDescriptorIn(el);
+      if (desc) {
+        savedCaretByNote.set(note.id, desc);
+      }
     }
+  };
+
+  const syncHistoryButtons = (noteId: string) => {
+    const st = noteHistoryStore.get(noteId);
+    setCanUndo(Boolean(st && st.past.length > 0));
+    setCanRedo(Boolean(st && st.future.length > 0));
+  };
+
+  const historyEntriesEqual = (a: NoteHistoryEntry, b: NoteHistoryEntry): boolean => {
+    if (
+      a.richContent !== b.richContent ||
+      a.title !== b.title ||
+      a.speaker !== b.speaker ||
+      a.series !== b.series
+    ) {
+      return false;
+    }
+    if (a.tags.length !== b.tags.length) return false;
+    for (let i = 0; i < a.tags.length; i++) {
+      if (a.tags[i] !== b.tags[i]) return false;
+    }
+    if (a.anchors.length !== b.anchors.length) return false;
+    for (let i = 0; i < a.anchors.length; i++) {
+      if (
+        a.anchors[i].id !== b.anchors[i].id ||
+        a.anchors[i].reference !== b.anchors[i].reference ||
+        a.anchors[i].version !== b.anchors[i].version
+      ) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  const buildHistorySnapshot = (
+    targetNote: SermonNote,
+    richHTML: string,
+    caretOverride?: SavedCaretDescriptor | null
+  ): NoteHistoryEntry => {
+    const el = editorRef.current;
+    const liveCaret =
+      caretOverride !== undefined
+        ? caretOverride
+        : (el ? getCaretDescriptorIn(el) : null) ?? savedCaretByNote.get(targetNote.id) ?? null;
+    return {
+      richContent: richHTML,
+      title: targetNote.title,
+      speaker: targetNote.speaker,
+      series: targetNote.series,
+      tags: [...(targetNote.tags || [])],
+      anchors: [...(targetNote.anchors || [])],
+      caret: liveCaret ? { ...liveCaret } : null,
+    };
+  };
+
+  const commitHistory = (
+    nextEntry: NoteHistoryEntry,
+    kind: 'typing' | 'discrete' = 'typing'
+  ) => {
+    if (isRestoringHistoryRef.current) return;
+    const effectiveKind: 'typing' | 'discrete' = forceDiscreteNextInputRef.current
+      ? 'discrete'
+      : kind;
+    forceDiscreteNextInputRef.current = false;
+
+    const existing = noteHistoryStore.get(note.id);
+    if (!existing) {
+      noteHistoryStore.set(note.id, {
+        past: [],
+        present: nextEntry,
+        future: [],
+      });
+      lastCommitWasTypingRef.current = effectiveKind === 'typing';
+      lastTypingPushAtRef.current = Date.now();
+      syncHistoryButtons(note.id);
+      return;
+    }
+
+    if (historyEntriesEqual(existing.present, nextEntry)) {
+      existing.present.caret = nextEntry.caret;
+      return;
+    }
+
+    const now = Date.now();
+    const sameFieldGroup =
+      (existing.present.richContent !== nextEntry.richContent &&
+        existing.present.title === nextEntry.title &&
+        existing.present.speaker === nextEntry.speaker &&
+        existing.present.series === nextEntry.series) ||
+      (existing.present.richContent === nextEntry.richContent &&
+        existing.present.title !== nextEntry.title) ||
+      (existing.present.richContent === nextEntry.richContent &&
+        existing.present.speaker !== nextEntry.speaker) ||
+      (existing.present.richContent === nextEntry.richContent &&
+        existing.present.series !== nextEntry.series);
+
+    const canCoalesce =
+      effectiveKind === 'typing' &&
+      lastCommitWasTypingRef.current &&
+      sameFieldGroup &&
+      now - lastTypingPushAtRef.current < 900 &&
+      Math.abs(nextEntry.richContent.length - existing.present.richContent.length) <= 12 &&
+      existing.present.anchors.length === nextEntry.anchors.length &&
+      existing.present.tags.length === nextEntry.tags.length;
+
+    if (canCoalesce) {
+      noteHistoryStore.set(note.id, {
+        past: existing.past,
+        present: nextEntry,
+        future: [],
+      });
+    } else {
+      const nextPast = [...existing.past, { ...existing.present }].slice(-MAX_HISTORY_STEPS);
+      noteHistoryStore.set(note.id, {
+        past: nextPast,
+        present: nextEntry,
+        future: [],
+      });
+    }
+
+    lastCommitWasTypingRef.current = effectiveKind === 'typing';
+    lastTypingPushAtRef.current = now;
+    syncHistoryButtons(note.id);
+  };
+
+  const applyHistorySnapshot = (target: NoteHistoryEntry) => {
+    const el = editorRef.current;
+    if (!el) return;
+    if (autoLinkTimerRef.current !== null) {
+      window.clearTimeout(autoLinkTimerRef.current);
+      autoLinkTimerRef.current = null;
+    }
+
+    isRestoringHistoryRef.current = true;
+    lastCommitWasTypingRef.current = false;
+    lastTypingPushAtRef.current = 0;
+    forceDiscreteNextInputRef.current = false;
+
+    try {
+      const currentCleanHTML = extractCleanEditorHTML(el);
+      const bodyChanged = currentCleanHTML !== target.richContent;
+
+      if (bodyChanged) {
+        el.innerHTML = sanitizeNoteHTML(target.richContent) || '<p><br></p>';
+        attachScriptureBlockMenus(el);
+        syncInlineScriptureRefs(el, note.defaultVersion, { isBlur: true });
+        captureQuoteTextSnapshots(el);
+      }
+
+      const restoredCleanHTML = bodyChanged ? extractCleanEditorHTML(el) : currentCleanHTML;
+      const plainText = (el.innerText || '').trim();
+      lastRichLenRef.current = restoredCleanHTML.length;
+
+      if (bodyChanged || el.contains(document.activeElement) || document.activeElement === el) {
+        el.focus();
+        if (target.caret) {
+          setCaretDescriptorIn(el, target.caret);
+          savedCaretByNote.set(note.id, target.caret);
+        } else {
+          const fallbackRange = document.createRange();
+          fallbackRange.selectNodeContents(el);
+          fallbackRange.collapse(false);
+          const sel = window.getSelection();
+          sel?.removeAllRanges();
+          sel?.addRange(fallbackRange);
+          const desc = getCaretDescriptorIn(el);
+          if (desc) savedCaretByNote.set(note.id, desc);
+        }
+        const sel = window.getSelection();
+        if (sel && sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).startContainer)) {
+          savedRangeRef.current = sel.getRangeAt(0).cloneRange();
+        } else {
+          savedRangeRef.current = null;
+        }
+      }
+      updateActiveInlineRef();
+
+      onUpdateNote({
+        ...note,
+        title: target.title,
+        speaker: target.speaker,
+        series: target.series,
+        tags: [...target.tags],
+        anchors: [...target.anchors],
+        richContent: restoredCleanHTML,
+        body: plainText,
+        updatedAt: new Date().toISOString(),
+      });
+    } finally {
+      window.setTimeout(() => {
+        isRestoringHistoryRef.current = false;
+      }, 0);
+    }
+  };
+
+  const handleUndo = () => {
+    const st = noteHistoryStore.get(note.id);
+    if (!st || st.past.length === 0) return;
+    const prev = st.past[st.past.length - 1];
+    const nextPast = st.past.slice(0, -1);
+    const currentSnapshot: NoteHistoryEntry = {
+      ...st.present,
+      caret:
+        (editorRef.current ? getCaretDescriptorIn(editorRef.current) : null) ??
+        st.present.caret ??
+        savedCaretByNote.get(note.id) ??
+        null,
+    };
+    const nextState: NoteHistoryState = {
+      past: nextPast,
+      present: prev,
+      future: [currentSnapshot, ...st.future].slice(0, MAX_HISTORY_STEPS),
+    };
+    noteHistoryStore.set(note.id, nextState);
+    applyHistorySnapshot(prev);
+    syncHistoryButtons(note.id);
+  };
+
+  const handleRedo = () => {
+    const st = noteHistoryStore.get(note.id);
+    if (!st || st.future.length === 0) return;
+    const [nextEntry, ...restFuture] = st.future;
+    const currentSnapshot: NoteHistoryEntry = {
+      ...st.present,
+      caret:
+        (editorRef.current ? getCaretDescriptorIn(editorRef.current) : null) ??
+        st.present.caret ??
+        savedCaretByNote.get(note.id) ??
+        null,
+    };
+    const nextState: NoteHistoryState = {
+      past: [...st.past, currentSnapshot].slice(-MAX_HISTORY_STEPS),
+      present: nextEntry,
+      future: restFuture,
+    };
+    noteHistoryStore.set(note.id, nextState);
+    applyHistorySnapshot(nextEntry);
+    syncHistoryButtons(note.id);
   };
 
   const updateActiveInlineRef = () => {
@@ -1151,6 +1770,30 @@ export function NoteEditorPane({
     setActiveInlineRef({ refLabel, bookId, chapter, verses, version, top, left });
   };
 
+  // Continuously persist caret position across taps, arrow keys, Android IME & pane toggles
+  useEffect(() => {
+    const onSelectionChange = () => {
+      if (isRestoringHistoryRef.current) return;
+      const el = editorRef.current;
+      const sel = window.getSelection();
+      if (!el || !sel || sel.rangeCount === 0) return;
+      const range = sel.getRangeAt(0);
+      if (!el.contains(range.commonAncestorContainer)) return;
+      savedRangeRef.current = range.cloneRange();
+      const desc = getCaretDescriptorIn(el);
+      if (desc) {
+        savedCaretByNote.set(note.id, desc);
+        const st = noteHistoryStore.get(note.id);
+        if (st) {
+          st.present.caret = desc;
+        }
+      }
+      updateActiveInlineRef();
+    };
+    document.addEventListener('selectionchange', onSelectionChange);
+    return () => document.removeEventListener('selectionchange', onSelectionChange);
+  }, [note.id]);
+
   const handleCanvasScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const st = e.currentTarget.scrollTop;
     const delta = st - lastScrollTopRef.current;
@@ -1164,18 +1807,21 @@ export function NoteEditorPane({
     lastScrollTopRef.current = st;
   };
 
-  // Sync editor DOM when opening a different note OR when an external scripture block is appended
+  // Sync editor DOM when opening a different note OR when an external update occurs
   useEffect(() => {
     const el = editorRef.current;
     if (!el) return;
 
     const incomingHTML = seedRichContent(note);
     const isNewNote = lastNoteIdRef.current !== note.id;
+    const currentCleanHTML = extractCleanEditorHTML(el);
     const isExternalAppend =
       !isNewNote &&
       !pendingInsert &&
+      !isRestoringHistoryRef.current &&
       note.richContent !== undefined &&
       note.richContent.length !== lastRichLenRef.current &&
+      currentCleanHTML !== incomingHTML &&
       document.activeElement !== el;
 
     if (isNewNote || isExternalAppend) {
@@ -1186,41 +1832,112 @@ export function NoteEditorPane({
         autoLinkScriptureInElement(el, note.defaultVersion);
       }
       captureQuoteTextSnapshots(el);
+      const seededCleanHTML = extractCleanEditorHTML(el);
       lastNoteIdRef.current = note.id;
-      lastRichLenRef.current = (note.richContent ?? el.innerHTML).length;
+      lastRichLenRef.current = (note.richContent ?? seededCleanHTML).length;
+
       if (isNewNote) {
-        savedRangeRef.current = null;
+        const persistedDesc = savedCaretByNote.get(note.id);
+        savedRangeRef.current = persistedDesc ? resolveRangeFromDescriptor(el, persistedDesc) : null;
         setActiveInlineRef(null);
+        lastCommitWasTypingRef.current = false;
+        lastTypingPushAtRef.current = 0;
+        forceDiscreteNextInputRef.current = false;
+
+        if (!noteHistoryStore.has(note.id)) {
+          // If first mount already carries a pendingInsert, strip its new anchor from initial baseline so Undo removes it
+          let baselineAnchors = [...(note.anchors || [])];
+          if (pendingInsert) {
+            const matchAnchorId = pendingInsert.html.match(/data-anchor-id="([^"]+)"/)?.[1];
+            if (matchAnchorId) {
+              baselineAnchors = baselineAnchors.filter((a) => a.id !== matchAnchorId);
+            }
+          }
+          noteHistoryStore.set(note.id, {
+            past: [],
+            present: buildHistorySnapshot(
+              { ...note, anchors: baselineAnchors },
+              seededCleanHTML,
+              persistedDesc ?? null
+            ),
+            future: [],
+          });
+        }
+        syncHistoryButtons(note.id);
       }
     } else {
       attachScriptureBlockMenus(el);
+      if (!noteHistoryStore.has(note.id)) {
+        noteHistoryStore.set(note.id, {
+          past: [],
+          present: buildHistorySnapshot(note, currentCleanHTML),
+          future: [],
+        });
+      }
+      syncHistoryButtons(note.id);
     }
   }, [note.id, note.richContent, pendingInsert]);
 
-  // Cursor-aware inline Annotate & new-line Quote insertion
+  // Cursor-aware inline Annotate & cursor-aware block Quote insertion
   useEffect(() => {
     if (!pendingInsert || consumedInsertIdRef.current === pendingInsert.id) return;
     const el = editorRef.current;
     if (!el) return;
     consumedInsertIdRef.current = pendingInsert.id;
 
-    el.focus();
+    if (autoLinkTimerRef.current !== null) {
+      window.clearTimeout(autoLinkTimerRef.current);
+      autoLinkTimerRef.current = null;
+    }
+
     const sel = window.getSelection();
 
-    if (pendingInsert.mode === 'annotate') {
-      // Restore saved caret if still inside the editor; else place at end of last block
-      let range: Range;
-      if (savedRangeRef.current && el.contains(savedRangeRef.current.startContainer)) {
-        range = savedRangeRef.current.cloneRange();
+    // Resolve saved caret from live range, current selection, or persisted cross-remount caret descriptor
+    let range: Range | null = null;
+    if (savedRangeRef.current && el.contains(savedRangeRef.current.startContainer)) {
+      range = savedRangeRef.current.cloneRange();
+    } else if (sel && sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).startContainer)) {
+      range = sel.getRangeAt(0).cloneRange();
+    } else {
+      range = resolveRangeFromDescriptor(el, savedCaretByNote.get(note.id));
+    }
+
+    if (!range) {
+      range = document.createRange();
+      const lastChild = el.lastChild;
+      if (lastChild && lastChild.nodeName === 'P') {
+        range.selectNodeContents(lastChild);
+        range.collapse(false);
       } else {
-        range = document.createRange();
-        const lastChild = el.lastChild;
-        if (lastChild && lastChild.nodeName === 'P') {
-          range.selectNodeContents(lastChild);
+        range.selectNodeContents(el);
+        range.collapse(false);
+      }
+    }
+
+    el.focus();
+
+    if (pendingInsert.mode === 'annotate') {
+      const startEl =
+        range.startContainer.nodeType === Node.ELEMENT_NODE
+          ? (range.startContainer as HTMLElement)
+          : range.startContainer.parentElement;
+
+      // Never nest an annotated reference inside a quoted scripture card or inside an existing inline ref
+      const enclosingQuote = startEl?.closest('.sp-scripture-block') as HTMLElement | null;
+      if (enclosingQuote && enclosingQuote.parentNode) {
+        const nextEl = enclosingQuote.nextElementSibling as HTMLElement | null;
+        if (nextEl && nextEl.tagName === 'P') {
+          range.selectNodeContents(nextEl);
           range.collapse(false);
         } else {
-          range.selectNodeContents(el);
-          range.collapse(false);
+          range.setStartAfter(enclosingQuote);
+          range.collapse(true);
+        }
+      } else {
+        const enclosingRef = startEl?.closest('.sp-inline-ref') as HTMLElement | null;
+        if (enclosingRef && enclosingRef.parentNode) {
+          range.setStartAfter(enclosingRef);
+          range.collapse(true);
         }
       }
 
@@ -1244,38 +1961,60 @@ export function NoteEditorPane({
         sel?.removeAllRanges();
         sel?.addRange(after);
         savedRangeRef.current = after.cloneRange();
+        const scrollTarget =
+          lastNode.nodeType === Node.ELEMENT_NODE
+            ? (lastNode as HTMLElement)
+            : lastNode.parentElement;
+        scrollTarget?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
       }
     } else {
-      // Quote always starts on a new line below current content
-      const wrapper = document.createElement('div');
-      wrapper.innerHTML = pendingInsert.html;
-      let trailingP: Node | null = null;
-      while (wrapper.firstChild) {
-        trailingP = el.appendChild(wrapper.firstChild);
-      }
-      if (trailingP) {
+      // Insert quoted scripture card at the exact cursor position (splitting paragraph cleanly if mid-line)
+      const focusTarget = insertQuoteBlockAtRange(el, range, pendingInsert.html);
+      if (focusTarget) {
         const after = document.createRange();
-        after.selectNodeContents(trailingP);
+        const maxOff =
+          focusTarget.focusNode.nodeType === Node.TEXT_NODE
+            ? focusTarget.focusNode.nodeValue?.length ?? 0
+            : focusTarget.focusNode.childNodes.length;
+        after.setStart(
+          focusTarget.focusNode,
+          Math.max(0, Math.min(focusTarget.focusOffset, maxOff))
+        );
         after.collapse(true);
         sel?.removeAllRanges();
         sel?.addRange(after);
         savedRangeRef.current = after.cloneRange();
-        (trailingP as HTMLElement).scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+        const focusEl =
+          focusTarget.focusNode.nodeType === Node.ELEMENT_NODE
+            ? (focusTarget.focusNode as HTMLElement)
+            : focusTarget.focusNode.parentElement;
+        focusEl?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
       }
     }
 
     attachScriptureBlockMenus(el);
+    const insertedCaretDesc = getCaretDescriptorIn(el);
     syncInlineScriptureRefs(el, note.defaultVersion, { isBlur: true });
+    if (insertedCaretDesc) {
+      setCaretDescriptorIn(el, insertedCaretDesc);
+    }
     captureQuoteTextSnapshots(el);
+    saveSelection();
+
     const cleanHTML = extractCleanEditorHTML(el);
     const plainText = (el.innerText || '').trim();
     lastRichLenRef.current = cleanHTML.length;
-    onUpdateNote({
+
+    const updatedNote: SermonNote = {
       ...note,
       richContent: cleanHTML,
       body: plainText,
       updatedAt: new Date().toISOString(),
-    });
+    };
+    const finalCaret = getCaretDescriptorIn(el) ?? insertedCaretDesc ?? savedCaretByNote.get(note.id) ?? null;
+    if (finalCaret) savedCaretByNote.set(note.id, finalCaret);
+    commitHistory(buildHistorySnapshot(updatedNote, cleanHTML, finalCaret), 'discrete');
+    onUpdateNote(updatedNote);
     updateActiveInlineRef();
     onInsertConsumed?.();
   }, [pendingInsert]);
@@ -1290,25 +2029,33 @@ export function NoteEditorPane({
   }, [activeAnchorId]);
 
   const updateField = <K extends keyof SermonNote>(key: K, value: SermonNote[K]) => {
-    onUpdateNote({
+    const updatedNote: SermonNote = {
       ...note,
       [key]: value,
       updatedAt: new Date().toISOString(),
-    });
+    };
+    const el = editorRef.current;
+    const currentHTML = el ? extractCleanEditorHTML(el) : seedRichContent(note);
+    const kind: 'typing' | 'discrete' =
+      key === 'title' || key === 'speaker' || key === 'series' ? 'typing' : 'discrete';
+    commitHistory(buildHistorySnapshot(updatedNote, currentHTML), kind);
+    onUpdateNote(updatedNote);
   };
 
-  const emitEditorContent = () => {
+  const emitEditorContent = (historyKind: 'typing' | 'discrete' = 'typing') => {
     const el = editorRef.current;
-    if (!el) return;
+    if (!el || isRestoringHistoryRef.current) return;
     const cleanHTML = extractCleanEditorHTML(el);
     const plainText = (el.innerText || '').trim();
     lastRichLenRef.current = cleanHTML.length;
-    onUpdateNote({
+    const updatedNote: SermonNote = {
       ...note,
       richContent: cleanHTML,
       body: plainText,
       updatedAt: new Date().toISOString(),
-    });
+    };
+    commitHistory(buildHistorySnapshot(updatedNote, cleanHTML), historyKind);
+    onUpdateNote(updatedNote);
   };
 
   const isSelectionInsideQuote = (): boolean => {
@@ -1425,13 +2172,15 @@ export function NoteEditorPane({
       }
     }
 
-    onUpdateNote({
+    const updatedNote: SermonNote = {
       ...note,
       richContent: cleanHTML,
       body: plainText,
       anchors: nextAnchors,
       updatedAt: new Date().toISOString(),
-    });
+    };
+    commitHistory(buildHistorySnapshot(updatedNote, cleanHTML), 'discrete');
+    onUpdateNote(updatedNote);
   };
 
   const applyScriptureOrder = (nextEntries: QuotedBlockEntry[]) => {
@@ -1490,13 +2239,15 @@ export function NoteEditorPane({
     }
 
     setReorderItems(updatedEntries);
-    onUpdateNote({
+    const updatedNote: SermonNote = {
       ...note,
       richContent: cleanHTML,
       body: plainText,
       anchors: reorderedAnchors,
       updatedAt: new Date().toISOString(),
-    });
+    };
+    commitHistory(buildHistorySnapshot(updatedNote, cleanHTML), 'discrete');
+    onUpdateNote(updatedNote);
   };
 
   const moveScriptureItem = (
@@ -1705,6 +2456,14 @@ export function NoteEditorPane({
   };
 
   const runCmd = (command: string, value?: string) => {
+    if (command === 'undo') {
+      handleUndo();
+      return;
+    }
+    if (command === 'redo') {
+      handleRedo();
+      return;
+    }
     const inQuote = isSelectionInsideQuote();
     const isStructural =
       command === 'formatBlock' ||
@@ -1715,7 +2474,8 @@ export function NoteEditorPane({
     runWithQuoteFormatAllowed(() => {
       document.execCommand(command, false, value);
     });
-    emitEditorContent();
+    saveSelection();
+    emitEditorContent('discrete');
   };
 
   const applyHighlight = (color: HighlightColor) => {
@@ -1725,7 +2485,8 @@ export function NoteEditorPane({
     runWithQuoteFormatAllowed(() => {
       document.execCommand('hiliteColor', false, HIGHLIGHT_HEX[color]);
     });
-    emitEditorContent();
+    saveSelection();
+    emitEditorContent('discrete');
   };
 
   const clearHighlight = () => {
@@ -1736,7 +2497,8 @@ export function NoteEditorPane({
       document.execCommand('hiliteColor', false, 'transparent');
       document.execCommand('backColor', false, 'transparent');
     });
-    emitEditorContent();
+    saveSelection();
+    emitEditorContent('discrete');
   };
 
   const clearFormatting = () => {
@@ -1745,7 +2507,8 @@ export function NoteEditorPane({
       document.execCommand('removeFormat', false);
       document.execCommand('hiliteColor', false, 'transparent');
     });
-    emitEditorContent();
+    saveSelection();
+    emitEditorContent('discrete');
   };
 
   const toggleHeadingLevel = (level: 'H1' | 'H2' | 'H3') => {
@@ -1757,7 +2520,8 @@ export function NoteEditorPane({
     } else {
       document.execCommand('formatBlock', false, level);
     }
-    emitEditorContent();
+    saveSelection();
+    emitEditorContent('discrete');
   };
 
   const openLinkModal = () => {
@@ -1798,9 +2562,14 @@ export function NoteEditorPane({
     if (savedRangeRef.current && el.contains(savedRangeRef.current.startContainer)) {
       range = savedRangeRef.current.cloneRange();
     } else {
-      range = document.createRange();
-      range.selectNodeContents(el);
-      range.collapse(false);
+      range =
+        resolveRangeFromDescriptor(el, savedCaretByNote.get(note.id)) ||
+        (() => {
+          const r = document.createRange();
+          r.selectNodeContents(el);
+          r.collapse(false);
+          return r;
+        })();
     }
     sel?.removeAllRanges();
     sel?.addRange(range);
@@ -1823,7 +2592,8 @@ export function NoteEditorPane({
       sel?.addRange(after);
       savedRangeRef.current = after.cloneRange();
     }
-    emitEditorContent();
+    saveSelection();
+    emitEditorContent('discrete');
     setShowLinkModal(false);
   };
 
@@ -2058,13 +2828,30 @@ export function NoteEditorPane({
   }, [note.anchors, note.defaultVersion]);
 
   return (
-    <div ref={containerRef} className="relative flex flex-col h-full bg-background overflow-hidden">
+    <div
+      ref={containerRef}
+      onKeyDown={(e) => {
+        if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+        const target = e.target as HTMLElement | null;
+        // Let the voice draft textarea keep its own native text undo
+        if (target instanceof HTMLTextAreaElement) return;
+        const k = e.key.toLowerCase();
+        if (k === 'z' && !e.shiftKey) {
+          e.preventDefault();
+          handleUndo();
+        } else if (k === 'y' || (k === 'z' && e.shiftKey)) {
+          e.preventDefault();
+          handleRedo();
+        }
+      }}
+      className="relative flex flex-col h-full bg-background overflow-hidden"
+    >
       {/* Slim Minimal Top Bar */}
       <header className="shrink-0 px-3 sm:px-5 h-13 py-2 border-b border-border/60 bg-background/90 backdrop-blur-md flex items-center justify-between gap-2 z-20">
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           <button
             onClick={onBack}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full hover:bg-surface-low text-sm font-semibold transition-colors"
+            className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-full hover:bg-surface-low text-sm font-semibold transition-colors shrink-0"
             title="Back to library"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -2075,11 +2862,55 @@ export function NoteEditorPane({
           </span>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
           <button
-            onClick={onToggleBible}
+            type="button"
+            disabled={!canUndo}
+            onMouseDown={(e) => {
+              e.preventDefault();
+            }}
+            onClick={handleUndo}
             className={cn(
-              'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition-colors',
+              'p-1.5 sm:p-2 rounded-full transition-colors',
+              canUndo
+                ? 'hover:bg-surface-low text-foreground active:scale-95'
+                : 'text-muted-foreground/35 cursor-not-allowed'
+            )}
+            title="Undo (Ctrl+Z)"
+            aria-label="Undo"
+          >
+            <Undo2 className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            disabled={!canRedo}
+            onMouseDown={(e) => {
+              e.preventDefault();
+            }}
+            onClick={handleRedo}
+            className={cn(
+              'p-1.5 sm:p-2 rounded-full transition-colors',
+              canRedo
+                ? 'hover:bg-surface-low text-foreground active:scale-95'
+                : 'text-muted-foreground/35 cursor-not-allowed'
+            )}
+            title="Redo (Ctrl+Y)"
+            aria-label="Redo"
+          >
+            <Redo2 className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onMouseDown={() => {
+              saveSelection();
+            }}
+            onClick={() => {
+              saveSelection();
+              onToggleBible();
+            }}
+            className={cn(
+              'inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full text-xs font-bold transition-colors ml-0.5',
               isBibleOpen
                 ? 'bg-secondary text-secondary-foreground'
                 : 'bg-surface-low hover:bg-surface-mid text-foreground'
@@ -2338,6 +3169,24 @@ export function NoteEditorPane({
               }
             }}
             onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+                const k = e.key.toLowerCase();
+                if (k === 'z' && !e.shiftKey) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  handleUndo();
+                  return;
+                }
+                if (k === 'y' || (k === 'z' && e.shiftKey)) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  handleRedo();
+                  return;
+                }
+              }
+              if (e.key === 'Enter' && !e.shiftKey) {
+                forceDiscreteNextInputRef.current = true;
+              }
               if (!isSelectionInsideQuote()) return;
               const navKeys = [
                 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown',
@@ -2351,7 +3200,9 @@ export function NoteEditorPane({
             onCut={(e) => {
               if (isSelectionInsideQuote()) {
                 e.preventDefault();
+                return;
               }
+              forceDiscreteNextInputRef.current = true;
             }}
             onDrop={(e) => {
               const target = e.target as HTMLElement | null;
@@ -2406,6 +3257,7 @@ export function NoteEditorPane({
                 e.preventDefault();
                 return;
               }
+              forceDiscreteNextInputRef.current = true;
               if (!autoDetectRefs) return;
               const text = e.clipboardData?.getData('text/plain');
               if (!text || !/\d+:\d+/.test(text)) return;
@@ -2413,8 +3265,8 @@ export function NoteEditorPane({
               document.execCommand('insertText', false, text);
               reconcileInlineRefsAtSelection({ forceAutoLink: true });
               updateActiveInlineRef();
-              emitEditorContent();
               saveSelection();
+              emitEditorContent('discrete');
             }}
             onKeyUp={() => {
               saveSelection();
@@ -2812,6 +3664,7 @@ export function NoteEditorPane({
               <button
                 onMouseDown={(e) => {
                   e.preventDefault();
+                  saveSelection();
                   onToggleBible();
                 }}
                 className={cn(
@@ -2840,18 +3693,25 @@ export function NoteEditorPane({
                 { label: 'Numbers', icon: ListOrdered, onClick: () => runCmd('insertOrderedList') },
                 { label: 'Quote', icon: Quote, onClick: () => runCmd('formatBlock', 'BLOCKQUOTE') },
                 { label: 'Clear', icon: Eraser, onClick: clearFormatting },
-                { label: 'Undo', icon: Undo2, onClick: () => runCmd('undo') },
-                { label: 'Redo', icon: Redo2, onClick: () => runCmd('redo') },
+                { label: 'Undo', icon: Undo2, onClick: handleUndo, disabled: !canUndo },
+                { label: 'Redo', icon: Redo2, onClick: handleRedo, disabled: !canRedo },
               ].map((item) => {
                 const Icon = item.icon;
                 return (
                   <button
                     key={item.label}
+                    type="button"
+                    disabled={item.disabled}
                     onMouseDown={(e) => {
                       e.preventDefault();
-                      item.onClick();
+                      if (!item.disabled) item.onClick();
                     }}
-                    className="shrink-0 min-w-[60px] px-2.5 py-2 rounded-2xl bg-surface-low hover:bg-surface-mid flex flex-col items-center justify-center gap-1 transition-colors active:scale-95"
+                    className={cn(
+                      'shrink-0 min-w-[60px] px-2.5 py-2 rounded-2xl flex flex-col items-center justify-center gap-1 transition-colors',
+                      item.disabled
+                        ? 'bg-surface-low/60 text-muted-foreground/40 cursor-not-allowed'
+                        : 'bg-surface-low hover:bg-surface-mid active:scale-95'
+                    )}
                     title={item.label}
                   >
                     <Icon className="w-4 h-4" />
