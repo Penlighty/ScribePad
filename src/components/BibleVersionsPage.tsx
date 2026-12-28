@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  ArrowLeft,
   Check,
   Download,
   Loader2,
@@ -17,6 +16,7 @@ import {
   getDownloadedVersionsMeta,
   removeOfflineTranslation,
 } from '@/services/offline-bible';
+import { CircleBackButton } from '@/components/ui/BackButton';
 import { cn } from '@/lib/utils';
 
 interface BibleVersionsPageProps {
@@ -96,15 +96,9 @@ export function BibleVersionsPage({
     <div className="min-h-full bg-background flex flex-col">
       <header className="sticky top-0 z-20 bg-background/92 backdrop-blur-md border-b border-border/50">
         <div className="max-w-xl mx-auto px-4 h-14 flex items-center justify-between gap-2">
-          <button
-            onClick={onBack}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full hover:bg-surface-low text-sm font-semibold transition-colors"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            <span>Back</span>
-          </button>
+          <CircleBackButton onClick={onBack} ariaLabel="Back" />
           <h1 className="text-sm font-extrabold tracking-tight">Bible Versions</h1>
-          <div className="w-16 flex justify-end">
+          <div className="min-w-[36px] flex justify-end">
             {!isOnline && (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-bold">
                 <WifiOff className="w-3 h-3" />

@@ -1,6 +1,7 @@
 import React from 'react';
-import { ArrowLeft, ChevronRight } from 'lucide-react';
+import { ChevronRight } from 'lucide-react';
 import { HIGHLIGHT_COLORS, HighlightColor, ReaderFont, ScriptureAnchor, SermonNote } from '@/types';
+import { CircleBackButton } from '@/components/ui/BackButton';
 import { cn, formatRelativeDate } from '@/lib/utils';
 import { NoteIcon } from '@/components/icons/ScribeIcons';
 
@@ -47,18 +48,11 @@ export function VerseNotesPage({
     <div className="min-h-full bg-background flex flex-col">
       <header className="sticky top-0 z-20 bg-background/95 backdrop-blur-md border-b border-border/50">
         <div className="max-w-xl mx-auto px-4 h-14 flex items-center justify-between gap-2">
-          <button
-            onClick={onBack}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full hover:bg-surface-low text-sm font-semibold transition-colors"
-            aria-label="Back to Bible"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            <span>Bible</span>
-          </button>
+          <CircleBackButton onClick={onBack} ariaLabel="Back to Bible" />
           <h1 className="text-sm font-extrabold tracking-tight truncate">
             {reference} · {version}
           </h1>
-          <div className="w-16" />
+          <div className="w-9" />
         </div>
       </header>
 

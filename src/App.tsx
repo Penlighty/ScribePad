@@ -359,6 +359,8 @@ export function App() {
   const [splitFlipped, setSplitFlipped] = useState<boolean>(
     initialAppStateRef.current.splitFlipped
   );
+  const [showSplitSwap, setShowSplitSwap] = useState(false);
+  const suppressCenterClickRef = useRef(false);
 
   // Persist app navigation & split state in localStorage so closing/reopening resumes seamlessly
   useEffect(() => {
@@ -680,16 +682,57 @@ export function App() {
     };
   }, []);
 
+  // Reset and auto-dismiss the popped-up split swap button when closing split, pressing Escape, or tapping elsewhere
+  useEffect(() => {
+    if (!companionOpen && !isBibleOpen) {
+      setShowSplitSwap(false);
+    }
+  }, [companionOpen, isBibleOpen, isSideBySide]);
+
+  useEffect(() => {
+    if (!showSplitSwap) return;
+    const onPointerDownOutside = (ev: PointerEvent) => {
+      const target = ev.target as HTMLElement | null;
+      if (!target?.closest('[data-split-divider-root="true"]')) {
+        setShowSplitSwap(false);
+      }
+    };
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        setShowSplitSwap(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDownOutside, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDownOutside, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showSplitSwap]);
+
   // Drag-to-resize split divider (vertical in side-by-side, horizontal in portrait bottom sheet)
   const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest('button')) return;
-    e.preventDefault();
-    isResizingRef.current = true;
-    const handle = e.currentTarget;
-    handle.setPointerCapture(e.pointerId);
+    if ((e.target as HTMLElement).closest('[data-split-swap-action="true"]')) return;
+    const startedOnCenter = Boolean(
+      (e.target as HTMLElement).closest('[data-split-center-point="true"]')
+    );
+    if (!startedOnCenter) {
+      e.preventDefault();
+    }
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let didDrag = false;
+    isResizingRef.current = false;
 
     const onMove = (ev: PointerEvent) => {
-      if (!isResizingRef.current || !splitContainerRef.current) return;
+      if (!didDrag) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) <= 6) return;
+        didDrag = true;
+        isResizingRef.current = true;
+        suppressCenterClickRef.current = true;
+        setShowSplitSwap(false);
+      }
+      if (!splitContainerRef.current) return;
       const rect = splitContainerRef.current.getBoundingClientRect();
       if (isSideBySide) {
         const ratio = (ev.clientX - rect.left) / rect.width;
@@ -704,14 +747,19 @@ export function App() {
 
     const onUp = () => {
       isResizingRef.current = false;
-      handle.removeEventListener('pointermove', onMove);
-      handle.removeEventListener('pointerup', onUp);
-      handle.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      if (didDrag) {
+        window.setTimeout(() => {
+          suppressCenterClickRef.current = false;
+        }, 0);
+      }
     };
 
-    handle.addEventListener('pointermove', onMove);
-    handle.addEventListener('pointerup', onUp);
-    handle.addEventListener('pointercancel', onUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   // Seamless left/right touch swipe between Note and Bible (portrait single-pane mode)
@@ -1423,7 +1471,8 @@ export function App() {
             onTouchEnd={handleSwipeEnd}
             className={cn(
               'flex-1 flex overflow-hidden relative',
-              isSideBySide ? 'flex-row' : 'flex-col'
+              isSideBySide ? 'flex-row' : 'flex-col',
+              ((isSideBySide && isBibleOpen) || (!isSideBySide && companionOpen)) && 'bg-surface-high/60'
             )}
           >
             {isSideBySide ? (
@@ -1431,31 +1480,64 @@ export function App() {
                 {isBibleOpen && (
                   <>
                     <div
-                      className="h-full overflow-hidden border-r border-border/70 shrink-0"
+                      className="h-full overflow-hidden shrink-0 rounded-r-2xl bg-background"
                       style={{ width: `${Math.round(settings.splitRatio * 100)}%` }}
                     >
                       {leftPaneIsBible ? renderBiblePane() : renderNotePane()}
                     </div>
                     <div
+                      data-split-divider-root="true"
                       onPointerDown={startResize}
                       style={{ touchAction: 'none' }}
-                      className="relative w-2.5 cursor-col-resize bg-transparent hover:bg-primary/25 transition-colors shrink-0 flex items-center justify-center z-20 -mx-1"
-                      title="Drag to resize split screen"
+                      className="relative w-2.5 h-full cursor-col-resize bg-transparent transition-colors shrink-0 flex items-center justify-center z-20 select-none"
+                      title="Drag to resize · Click center point to switch panes"
                     >
-                      <span className="w-1 h-12 rounded-full bg-border" />
                       <button
                         type="button"
-                        onClick={() => setSplitFlipped((v) => !v)}
-                        className="absolute w-7 h-7 rounded-full bg-card border border-border shadow-sm flex items-center justify-center text-muted-foreground hover:text-foreground hover:scale-105 transition-all"
-                        title="Swap panes"
-                        aria-label="Swap left and right panes"
+                        data-split-center-point="true"
+                        onClick={() => {
+                          if (suppressCenterClickRef.current) return;
+                          setShowSplitSwap((v) => !v);
+                        }}
+                        style={{ touchAction: 'none' }}
+                        className="relative py-4 px-2 -mx-1.5 rounded-full flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 group"
+                        aria-expanded={showSplitSwap}
+                        aria-label={showSplitSwap ? 'Hide switch button' : 'Show pane switch button'}
+                        title="Click center point to switch panes"
                       >
-                        <SwapHorizontalIcon className="w-3.5 h-3.5" />
+                        <span
+                          className={cn(
+                            'w-1 h-9 rounded-full transition-colors',
+                            showSplitSwap
+                              ? 'bg-primary'
+                              : 'bg-muted-foreground/45 group-hover:bg-foreground/65'
+                          )}
+                        />
                       </button>
+                      {showSplitSwap && (
+                        <button
+                          type="button"
+                          data-split-swap-action="true"
+                          onClick={() => {
+                            setSplitFlipped((v) => !v);
+                            setShowSplitSwap(false);
+                          }}
+                          className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 w-11 h-12 rounded-2xl bg-card/95 backdrop-blur-md border border-border/80 shadow-lg flex items-center justify-center text-foreground hover:bg-surface-low active:scale-95 transition-all"
+                          title="Swap left and right panes"
+                          aria-label="Swap left and right panes"
+                        >
+                          <SwapHorizontalIcon className="w-5 h-5" />
+                        </button>
+                      )}
                     </div>
                   </>
                 )}
-                <div className="flex-1 h-full overflow-hidden">
+                <div
+                  className={cn(
+                    'flex-1 h-full overflow-hidden bg-background',
+                    isBibleOpen && 'rounded-l-2xl'
+                  )}
+                >
                   {!isBibleOpen || leftPaneIsBible ? renderNotePane() : renderBiblePane()}
                 </div>
               </>
@@ -1489,36 +1571,64 @@ export function App() {
                 </div>
               </div>
             ) : (
-              /* Portrait Resizable Bottom Companion Split with centered Swap button */
+              /* Portrait Resizable Bottom Companion Split with clean center-point trigger */
               <>
                 <div
-                  className="w-full overflow-hidden shrink-0"
+                  className="w-full overflow-hidden shrink-0 rounded-b-2xl bg-background shadow-[0_1px_2px_rgba(0,0,0,0.04)]"
                   style={{ height: `${Math.round(bottomSplitRatio * 100)}%` }}
                 >
                   {topPaneIsNote ? renderNotePane() : renderBiblePane()}
                 </div>
 
-                {/* Touch-Friendly Horizontal Drag Handle + Centered Swap Button */}
+                {/* Simple Separation Strip + Center Point (pops up Switch button on click) */}
                 <div
+                  data-split-divider-root="true"
                   onPointerDown={startResize}
                   style={{ touchAction: 'none' }}
-                  className="relative shrink-0 h-5 w-full bg-surface-low border-y border-border/70 flex items-center justify-center cursor-row-resize select-none z-20 active:bg-surface-mid transition-colors"
-                  title="Drag up or down to resize"
+                  className="relative shrink-0 h-2.5 w-full flex items-center justify-center cursor-row-resize select-none z-20"
+                  title="Drag to resize · Tap center point to switch panes"
                 >
-                  <span className="w-14 h-1 rounded-full bg-muted-foreground/30 mr-12" />
                   <button
                     type="button"
-                    onClick={() => setSplitFlipped((v) => !v)}
-                    className="absolute w-7 h-7 rounded-full bg-card border border-border shadow-sm flex items-center justify-center text-muted-foreground hover:text-foreground active:scale-95 transition-all"
-                    title="Swap top and bottom panes"
-                    aria-label="Swap top and bottom panes"
+                    data-split-center-point="true"
+                    onClick={() => {
+                      if (suppressCenterClickRef.current) return;
+                      setShowSplitSwap((v) => !v);
+                    }}
+                    style={{ touchAction: 'none' }}
+                    className="relative px-4 py-2 -my-1.5 rounded-full flex items-center justify-center focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 group"
+                    aria-expanded={showSplitSwap}
+                    aria-label={showSplitSwap ? 'Hide switch button' : 'Show pane switch button'}
+                    title="Tap center point to switch panes"
                   >
-                    <SwapIcon className="w-3.5 h-3.5" />
+                    <span
+                      className={cn(
+                        'w-9 h-1 rounded-full transition-colors',
+                        showSplitSwap
+                          ? 'bg-primary'
+                          : 'bg-muted-foreground/45 group-hover:bg-foreground/65'
+                      )}
+                    />
                   </button>
-                  <span className="w-14 h-1 rounded-full bg-muted-foreground/30 ml-12" />
+
+                  {showSplitSwap && (
+                    <button
+                      type="button"
+                      data-split-swap-action="true"
+                      onClick={() => {
+                        setSplitFlipped((v) => !v);
+                        setShowSplitSwap(false);
+                      }}
+                      className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-30 w-12 h-11 rounded-2xl bg-card/95 backdrop-blur-md border border-border/80 shadow-lg flex items-center justify-center text-foreground hover:bg-surface-low active:scale-95 transition-all"
+                      title="Swap top and bottom panes"
+                      aria-label="Swap top and bottom panes"
+                    >
+                      <SwapIcon className="w-5 h-5" />
+                    </button>
+                  )}
                 </div>
 
-                <div className="flex-1 w-full overflow-hidden sheet-enter">
+                <div className="flex-1 w-full overflow-hidden sheet-enter rounded-t-2xl bg-background shadow-[0_-1px_2px_rgba(0,0,0,0.04)]">
                   {topPaneIsNote ? renderBiblePane() : renderNotePane()}
                 </div>
               </>

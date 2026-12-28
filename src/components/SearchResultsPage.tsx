@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, BookOpen, Loader2, Search, Sparkles, X } from 'lucide-react';
+import { BookOpen, Loader2, Search, Sparkles, X } from 'lucide-react';
 import { HIGHLIGHT_COLORS, HighlightColor, SermonNote } from '@/types';
+import { CircleBackButton } from '@/components/ui/BackButton';
 import { cn, formatRelativeDate } from '@/lib/utils';
 import { BibleSearchResult, getBookById, searchBible } from '@/services/bible';
 import {
@@ -100,14 +101,7 @@ export function SearchResultsPage({
       {/* Sticky Search Header */}
       <header className="sticky top-0 z-20 bg-background/92 backdrop-blur-md border-b border-border/50">
         <div className="max-w-xl mx-auto px-4 py-3 flex items-center gap-2.5">
-          <button
-            onClick={onBack}
-            className="w-9 h-9 rounded-full hover:bg-surface-low flex items-center justify-center shrink-0 transition-colors"
-            aria-label="Back"
-            title="Back"
-          >
-            <ArrowLeft className="w-4 h-4" />
-          </button>
+          <CircleBackButton onClick={onBack} ariaLabel="Back" />
 
           <form
             onSubmit={handleSubmit}

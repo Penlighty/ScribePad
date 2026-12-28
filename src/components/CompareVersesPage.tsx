@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, Check, ListFilter, Plus, Search, X } from 'lucide-react';
+import { Check, ListFilter, Plus, Search, X } from 'lucide-react';
 import { BIBLE_TRANSLATIONS, ChapterVerse, fetchChapter, getBookById } from '@/services/bible';
 import { getDownloadedVersionsMeta } from '@/services/offline-bible';
 import { formatVerseRange } from '@/lib/scripture-utils';
 import { ReaderFont } from '@/types';
+import { CircleBackButton } from '@/components/ui/BackButton';
 import { cn } from '@/lib/utils';
 
 const COMPARE_VERSIONS_KEY = 'scribepad_compare_versions_v1';
@@ -175,14 +176,8 @@ export function CompareVersesPage({
       {/* Minimal Header matching reference screenshot */}
       <header className="sticky top-0 z-20 bg-background/95 backdrop-blur-md border-b border-border/40">
         <div className="max-w-xl mx-auto px-4 h-14 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <button
-              onClick={onBack}
-              className="p-2 -ml-1 rounded-full hover:bg-surface-low text-foreground transition-colors"
-              aria-label="Back to Bible"
-            >
-              <ArrowLeft className="w-5 h-5" />
-            </button>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <CircleBackButton onClick={onBack} ariaLabel="Back to Bible" />
             <h1 className="text-base font-extrabold tracking-tight truncate">
               Compare Versions
             </h1>

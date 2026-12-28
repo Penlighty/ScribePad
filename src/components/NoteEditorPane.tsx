@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowDown,
-  ArrowLeft,
   ArrowUp,
   ArrowUpDown,
   Bold,
@@ -52,6 +51,7 @@ import {
 import { enhanceVoiceDraft } from '@/services/voice-cleanup';
 import { cn, formatRelativeDate } from '@/lib/utils';
 import { BibleIcon } from '@/components/icons/ScribeIcons';
+import { CircleBackButton } from '@/components/ui/BackButton';
 
 export interface PendingScriptureInsert {
   id: number;
@@ -2848,15 +2848,13 @@ export function NoteEditorPane({
     >
       {/* Slim Minimal Top Bar */}
       <header className="shrink-0 px-3 sm:px-5 h-13 py-2 border-b border-border/60 bg-background/90 backdrop-blur-md flex items-center justify-between gap-2 z-20">
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-          <button
+        <div className="flex items-center gap-2 min-w-0">
+          <CircleBackButton
             onClick={onBack}
-            className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-full hover:bg-surface-low text-sm font-semibold transition-colors shrink-0"
+            ariaLabel="Back to notes"
             title="Back to library"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            <span className="hidden sm:inline">Notes</span>
-          </button>
+            size="sm"
+          />
           <span className="text-[11px] text-muted-foreground truncate">
             Saved {formatRelativeDate(note.updatedAt)}
           </span>

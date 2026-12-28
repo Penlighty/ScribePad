@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  ArrowLeft,
   BookOpen,
   Compass,
   FolderDown,
@@ -13,6 +12,7 @@ import { BibleReferencePicker } from '@/components/BibleReferencePicker';
 import { StudyPassageView } from '@/components/StudyPassageView';
 import { ExploreTool, StudyExploreView } from '@/components/StudyExploreView';
 import { StudyLibrarySheet } from '@/components/StudyLibrarySheet';
+import { CircleBackButton } from '@/components/ui/BackButton';
 import {
   type DictionaryId,
   downloadDictionary,
@@ -314,14 +314,7 @@ export function DictionaryPage({
       <header className="sticky top-0 z-20 bg-background/92 backdrop-blur-md border-b border-border/50">
         {!embedded ? (
           <div className="max-w-xl mx-auto px-4 h-13 flex items-center justify-between gap-2 py-2">
-            <button
-              type="button"
-              onClick={onBack}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full hover:bg-surface-low text-sm font-semibold transition-colors"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span>Back</span>
-            </button>
+            <CircleBackButton onClick={onBack} ariaLabel="Back" size="sm" />
             <h1 className="text-sm font-extrabold tracking-tight truncate">
               {activeBook.name} {selectedChapter}:{selectedVerseNum}
             </h1>

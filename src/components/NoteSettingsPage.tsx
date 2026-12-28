@@ -1,6 +1,7 @@
 import React from 'react';
-import { ArrowLeft, Contrast, Moon, Sun } from 'lucide-react';
+import { Contrast, Moon, Sun } from 'lucide-react';
 import { AppSettings, NoteFont, ThemeMode } from '@/types';
+import { CircleBackButton } from '@/components/ui/BackButton';
 import { M3Slider } from '@/components/ui/M3Slider';
 import { BibleIcon } from '@/components/icons/ScribeIcons';
 import { cn } from '@/lib/utils';
@@ -50,16 +51,9 @@ export function NoteSettingsPage({
       {/* Dedicated Page Header matching ReaderSettingsPage */}
       <header className="sticky top-0 z-20 bg-background/90 backdrop-blur-md border-b border-border/50">
         <div className="max-w-xl mx-auto px-4 h-14 flex items-center justify-between">
-          <button
-            onClick={onBack}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full hover:bg-surface-low text-sm font-semibold transition-colors"
-            aria-label={`Back to ${backLabel}`}
-          >
-            <ArrowLeft className="w-4 h-4" />
-            <span>{backLabel}</span>
-          </button>
+          <CircleBackButton onClick={onBack} ariaLabel={`Back to ${backLabel}`} />
           <h1 className="text-sm font-extrabold tracking-tight">Note Preferences</h1>
-          <div className="w-16" />
+          <div className="w-9" />
         </div>
       </header>
 

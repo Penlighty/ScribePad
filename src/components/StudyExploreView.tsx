@@ -1,7 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
-  ArrowLeft,
   BookMarked,
   BookOpen,
   ChevronDown,
@@ -46,6 +45,7 @@ import { BibleMapsTab } from '@/components/BibleMapsTab';
 import { BibleTimelineTab } from '@/components/BibleTimelineTab';
 import { BibleArcDiagram } from '@/components/BibleArcDiagram';
 import { AppSelect } from '@/components/ui/AppSelect';
+import { CircleBackButton } from '@/components/ui/BackButton';
 import { cn } from '@/lib/utils';
 
 const AdamsChartTab = lazy(() =>
@@ -296,14 +296,14 @@ export function StudyExploreView({
   // Sub-view Breadcrumb Header when inside a tool
   const renderToolHeader = (title: string) => (
     <div className="flex items-center justify-between gap-2 pb-1">
-      <button
-        type="button"
-        onClick={() => onSelectTool('home')}
-        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-low hover:bg-surface-mid text-xs font-bold transition-colors"
-      >
-        <ArrowLeft className="w-3.5 h-3.5" />
-        <span>Explore</span>
-      </button>
+      <div className="flex items-center gap-2">
+        <CircleBackButton
+          onClick={() => onSelectTool('home')}
+          ariaLabel="Back to Explore"
+          size="sm"
+        />
+        <span className="text-xs font-bold text-muted-foreground">Explore</span>
+      </div>
       <p className="text-xs font-extrabold tracking-tight text-muted-foreground">{title}</p>
     </div>
   );
