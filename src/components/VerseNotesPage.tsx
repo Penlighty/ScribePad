@@ -42,7 +42,9 @@ export function VerseNotesPage({
       ? 'font-sans'
       : readerFont === 'mono'
         ? 'font-mono'
-        : 'font-serif';
+        : readerFont === 'script'
+          ? 'font-script'
+          : 'font-serif';
 
   return (
     <div className="min-h-full bg-background flex flex-col">

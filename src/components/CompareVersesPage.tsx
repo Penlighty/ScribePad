@@ -83,7 +83,9 @@ export function CompareVersesPage({
       ? 'font-sans'
       : readerFont === 'mono'
         ? 'font-mono'
-        : 'font-serif';
+        : readerFont === 'script'
+          ? 'font-script'
+          : 'font-serif';
 
   // Persist chosen compare versions
   useEffect(() => {

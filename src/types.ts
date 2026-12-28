@@ -41,7 +41,7 @@ export interface SermonNote {
   updatedAt: string;
 }
 
-export type ReaderFont = 'serif' | 'sans' | 'mono';
+export type ReaderFont = 'serif' | 'sans' | 'mono' | 'script';
 export type NoteFont = 'serif' | 'sans' | 'mono' | 'script';
 export type AppFont = 'sans' | 'serif' | 'mono' | 'script';
 export type ReaderAlign = 'left' | 'center';

@@ -33,6 +33,7 @@ const FONT_OPTIONS: { id: ReaderFont; label: string; sample: string; cls: string
   { id: 'serif', label: 'Serif', sample: 'Newsreader', cls: 'font-serif' },
   { id: 'sans', label: 'Sans', sample: 'Inter', cls: 'font-sans' },
   { id: 'mono', label: 'Mono', sample: 'JetBrains', cls: 'font-mono' },
+  { id: 'script', label: 'Script', sample: 'Excalifont', cls: 'font-script' },
 ];
 
 const ALIGN_OPTIONS: { id: ReaderAlign; label: string; icon: React.ElementType }[] = [
@@ -61,7 +62,9 @@ export function ReaderSettingsPage({
       ? 'font-sans'
       : settings.readerFont === 'mono'
         ? 'font-mono'
-        : 'font-serif';
+        : settings.readerFont === 'script'
+          ? 'font-script'
+          : 'font-serif';
 
   const readerFontWeight = settings.readerFontWeight ?? 400;
   const weightLabel =
@@ -231,7 +234,7 @@ export function ReaderSettingsPage({
           <h2 className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground px-1">
             Typeface
           </h2>
-          <div className="grid grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             {FONT_OPTIONS.map((f) => {
               const active = settings.readerFont === f.id;
               return (

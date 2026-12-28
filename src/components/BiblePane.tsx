@@ -1226,7 +1226,13 @@ export function BiblePane({
             <h2
               className={cn(
                 'font-bold tracking-tight',
-                readerFont === 'sans' ? 'font-sans' : readerFont === 'mono' ? 'font-mono' : 'font-serif'
+                readerFont === 'sans'
+                  ? 'font-sans'
+                  : readerFont === 'mono'
+                    ? 'font-mono'
+                    : readerFont === 'script'
+                      ? 'font-script'
+                      : 'font-serif'
               )}
               style={{
                 fontSize: `${Math.round(fontSize * 1.75)}px`,
@@ -1260,7 +1266,13 @@ export function BiblePane({
             <div
               className={cn(
                 'space-y-2.5',
-                readerFont === 'sans' ? 'font-sans' : readerFont === 'mono' ? 'font-mono' : 'font-serif'
+                readerFont === 'sans'
+                  ? 'font-sans'
+                  : readerFont === 'mono'
+                    ? 'font-mono'
+                    : readerFont === 'script'
+                      ? 'font-script'
+                      : 'font-serif'
               )}
               style={{
                 fontSize: `${fontSize}px`,

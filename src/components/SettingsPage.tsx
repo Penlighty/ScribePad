@@ -528,7 +528,7 @@ export function SettingsPage({
                         : (settings.readerFontWeight ?? 400) >= 500
                           ? 'Medium'
                           : 'Regular'
-                  } · {settings.readerFont === 'sans' ? 'Sans' : settings.readerFont === 'mono' ? 'Mono' : 'Serif'} (Bible only)
+                  } · {settings.readerFont === 'sans' ? 'Sans' : settings.readerFont === 'mono' ? 'Mono' : settings.readerFont === 'script' ? 'Script' : 'Serif'} (Bible only)
                 </p>
               </div>
               {onOpenReaderSettings && (
