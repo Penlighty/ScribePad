@@ -29,11 +29,18 @@ import {
   downloadAdamsChartOffline,
   removeAdamsChartOffline,
 } from '@/services/adams-chart';
+import {
+  COMMENTARIES,
+  type CommentaryId,
+  type DownloadedCommentaryMeta,
+  formatCommentarySize,
+} from '@/services/commentaries';
 
 interface StudyLibrarySheetProps {
   downloadedMeta: Partial<Record<DictionaryId, DownloadedDictMeta>>;
   studyMeta: Partial<Record<StudyPackId, DownloadedStudyMeta>>;
   topicsMeta: DownloadedTopicsMeta | null;
+  commentaryMeta: Partial<Record<CommentaryId, DownloadedCommentaryMeta>>;
   adamsMeta: AdamsOfflineMeta | null;
   busyDictId: DictionaryId | null;
   downloadPct: number;
@@ -41,6 +48,8 @@ interface StudyLibrarySheetProps {
   studyDlPct: number;
   busyTopics: boolean;
   topicsPct: number;
+  busyCommentaryId: CommentaryId | null;
+  commentaryPct: number;
   dlMessage: string;
   onDownloadDict: (id: DictionaryId) => void;
   onRemoveDict: (id: DictionaryId) => void;
@@ -48,6 +57,8 @@ interface StudyLibrarySheetProps {
   onRemoveStudyPack: (id: StudyPackId) => void;
   onDownloadTopics: () => Promise<void>;
   onRemoveTopics: () => void;
+  onDownloadCommentary: (id: CommentaryId) => Promise<void>;
+  onRemoveCommentary: (id: CommentaryId) => void;
   onDownloadBundle: () => Promise<void>;
   onAdamsMetaChange: (meta: AdamsOfflineMeta | null) => void;
   onClose: () => void;
@@ -57,6 +68,7 @@ export function StudyLibrarySheet({
   downloadedMeta,
   studyMeta,
   topicsMeta,
+  commentaryMeta,
   adamsMeta,
   busyDictId,
   downloadPct,
@@ -64,6 +76,8 @@ export function StudyLibrarySheet({
   studyDlPct,
   busyTopics,
   topicsPct,
+  busyCommentaryId,
+  commentaryPct,
   dlMessage,
   onDownloadDict,
   onRemoveDict,
@@ -71,6 +85,8 @@ export function StudyLibrarySheet({
   onRemoveStudyPack,
   onDownloadTopics,
   onRemoveTopics,
+  onDownloadCommentary,
+  onRemoveCommentary,
   onDownloadBundle,
   onAdamsMetaChange,
   onClose,
@@ -357,6 +373,70 @@ export function StudyLibrarySheet({
                 <div
                   className="h-full bg-primary transition-all duration-150"
                   style={{ width: `${Math.max(4, downloadPct)}%` }}
+                />
+              </div>
+            )}
+          </div>
+        );
+      })}
+
+      {/* Section: Bible Commentaries */}
+      <div className="px-4 py-2 bg-surface-low/50">
+        <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+          Bible Commentaries
+        </p>
+      </div>
+      {COMMENTARIES.map((c) => {
+        const meta = commentaryMeta[c.id];
+        const isBusy = busyCommentaryId === c.id;
+        return (
+          <div key={c.id} className="px-4 py-3 space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-bold leading-snug">{c.name}</p>
+                <p className="text-[11px] text-muted-foreground leading-snug">
+                  {meta
+                    ? `Downloaded · ${meta.chapterCount.toLocaleString()} chapters · ${formatCommentarySize(meta.sizeBytes)}`
+                    : `~${formatCommentarySize(c.expectedBytes)} · ${c.coverageLabel} · Works live online`}
+                </p>
+              </div>
+              {isBusy ? (
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-muted-foreground shrink-0 tabular-nums">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  {commentaryPct}%
+                </span>
+              ) : meta ? (
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                    <Check className="w-3 h-3" />
+                    Ready
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onRemoveCommentary(c.id)}
+                    className="w-7 h-7 rounded-full bg-surface-low hover:bg-destructive/15 text-muted-foreground hover:text-destructive flex items-center justify-center transition-colors"
+                    title={`Delete ${c.shortLabel}`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busyCommentaryId !== null}
+                  onClick={() => void onDownloadCommentary(c.id)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-surface-low hover:bg-surface-mid text-[11px] font-bold shrink-0 disabled:opacity-50"
+                >
+                  <Download className="w-3 h-3" />
+                  Get
+                </button>
+              )}
+            </div>
+            {isBusy && (
+              <div className="w-full h-1.5 rounded-full bg-surface-low overflow-hidden">
+                <div
+                  className="h-full bg-primary transition-all duration-150"
+                  style={{ width: `${Math.max(4, commentaryPct)}%` }}
                 />
               </div>
             )}

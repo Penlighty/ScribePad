@@ -8,6 +8,7 @@ import {
   Languages,
   Loader2,
   MapPin,
+  ScrollText,
   Users,
 } from 'lucide-react';
 import { fetchChapter, getBookById } from '@/services/bible';
@@ -21,6 +22,16 @@ import {
   lookupDictionary,
   type StrongsWordToken,
 } from '@/services/dictionary';
+import {
+  COMMENTARIES,
+  type CommentaryChapterData,
+  type CommentaryId,
+  type DownloadedCommentaryMeta,
+  getCommentaryChapter,
+  getCommentaryInfo,
+  getRecommendedCommentariesForBook,
+  resolveVerseCommentary,
+} from '@/services/commentaries';
 import {
   type BiblicalEraId,
   type BiblicalEvent,
@@ -42,6 +53,7 @@ import {
 } from '@/data/map-geometry';
 import { StudyPassageBar } from '@/components/StudyPassageBar';
 import { CrossReferencesTab } from '@/components/CrossReferencesTab';
+import { CommentaryBlocks } from '@/components/BibleCommentariesTab';
 import { AppSelect } from '@/components/ui/AppSelect';
 import { SermonNote } from '@/types';
 import { cn } from '@/lib/utils';
@@ -56,6 +68,8 @@ interface StudyPassageViewProps {
   allNotes?: SermonNote[];
   downloadedDictMeta: Partial<Record<DictionaryId, DownloadedDictMeta>>;
   studyMeta: Partial<Record<StudyPackId, DownloadedStudyMeta>>;
+  commentaryMeta: Partial<Record<CommentaryId, DownloadedCommentaryMeta>>;
+  activeCommentaryId: CommentaryId;
   busyStudyId: StudyPackId | null;
   studyDlPct: number;
   onChangePassage: (bookId: number, chapter: number, verse: number) => void;
@@ -64,6 +78,8 @@ interface StudyPassageViewProps {
   onOpenNote?: (noteId: string, anchorId?: string) => void;
   onSaveToNote: (payload: { topic: string; source: string; text: string }) => void;
   onDownloadStudyPack: (id: StudyPackId) => void;
+  onChangeCommentary: (id: CommentaryId) => void;
+  onOpenCommentariesExplorer?: (id: CommentaryId) => void;
   onOpenAtlasAtPlace: (placeName: string) => void;
   onOpenTimelineAtEra: (eraId: BiblicalEraId) => void;
   onExploreTopicOrWord?: (term: string) => void;
@@ -159,6 +175,8 @@ export function StudyPassageView({
   allNotes = [],
   downloadedDictMeta,
   studyMeta,
+  commentaryMeta,
+  activeCommentaryId,
   busyStudyId,
   studyDlPct,
   onChangePassage,
@@ -167,6 +185,8 @@ export function StudyPassageView({
   onOpenNote,
   onSaveToNote,
   onDownloadStudyPack,
+  onChangeCommentary,
+  onOpenCommentariesExplorer,
   onOpenAtlasAtPlace,
   onOpenTimelineAtEra,
   onExploreTopicOrWord,
@@ -175,9 +195,10 @@ export function StudyPassageView({
   const intro = getBookIntro(bookId);
   const lexicons = useMemo(() => DICTIONARIES.filter((d) => d.isLexicon), []);
 
-  // Card collapse states: Meaning & Related Verses open by default; Context cards collapse with rich summary
+  // Card collapse states: Meaning, Commentary & Related Verses open by default; Context cards collapse with rich summary
   const [openCards, setOpenCards] = useState({
     meaning: true,
+    commentary: true,
     connections: true,
     places: false,
     people: false,
@@ -201,6 +222,15 @@ export function StudyPassageView({
   const [dictLoading, setDictLoading] = useState(false);
   const [dictError, setDictError] = useState('');
 
+  // Passage Commentary state
+  const [commData, setCommData] = useState<CommentaryChapterData | null>(null);
+  const [commFromOffline, setCommFromOffline] = useState(false);
+  const [commUnavailable, setCommUnavailable] = useState('');
+  const [commLoading, setCommLoading] = useState(false);
+  const [commError, setCommError] = useState('');
+  const [commRetryTick, setCommRetryTick] = useState(0);
+  const [commExpandedFull, setCommExpandedFull] = useState(false);
+
   // Auto-linked Chapter Context (Places, People, When)
   const [contextData, setContextData] = useState<ChapterContextSummary | null>(null);
   const [selectedPlace, setSelectedPlace] = useState<BiblicalPlace | null>(null);
@@ -208,6 +238,63 @@ export function StudyPassageView({
 
   // Auto-switch OT Hebrew lexicon hint or keep user's choice gracefully
   const activeDictInfo = lexicons.find((d) => d.id === activeDict) || lexicons[0];
+  const activeCommentaryInfo = getCommentaryInfo(activeCommentaryId);
+
+  // Load chapter commentary when Commentary card is open
+  useEffect(() => {
+    if (!openCards.commentary) return;
+    let cancelled = false;
+    setCommLoading(true);
+    setCommError('');
+    setCommUnavailable('');
+    setCommExpandedFull(false);
+
+    getCommentaryChapter(activeCommentaryId, bookId, chapter)
+      .then((res) => {
+        if (cancelled) return;
+        setCommData(res.chapterData);
+        setCommFromOffline(res.fromOffline);
+        setCommUnavailable(res.unavailableReason || '');
+      })
+      .catch((err: any) => {
+        if (cancelled) return;
+        setCommData(null);
+        setCommError(
+          err?.message || 'Could not load commentary. Check connection or download offline in Library.'
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setCommLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    openCards.commentary,
+    activeCommentaryId,
+    bookId,
+    chapter,
+    commRetryTick,
+    commentaryMeta[activeCommentaryId],
+  ]);
+
+  useEffect(() => {
+    setCommExpandedFull(false);
+  }, [verse]);
+
+  const resolvedVerseCommentary = useMemo(
+    () => (commData ? resolveVerseCommentary(commData, verse) : null),
+    [commData, verse]
+  );
+
+  const fallbackCommentaries = useMemo(
+    () =>
+      getRecommendedCommentariesForBook(bookId)
+        .filter((c) => c.id !== activeCommentaryId)
+        .slice(0, 3),
+    [bookId, activeCommentaryId]
+  );
 
   // Fetch chapter verses so Passage Bar quote & text-scanning context are accurate
   useEffect(() => {
@@ -633,7 +720,178 @@ export function StudyPassageView({
         ) : null}
       </DisclosureCard>
 
-      {/* Card 2: Related Verses (Online-first Cross-References) */}
+      {/* Card 2: Commentary (Trusted Live & Offline Expositors) */}
+      <DisclosureCard
+        title="Commentary"
+        subtitle={
+          !openCards.commentary
+            ? activeCommentaryInfo.shortLabel
+            : resolvedVerseCommentary?.isSectionMatch
+              ? `Section vv. ${resolvedVerseCommentary.startVerse}${resolvedVerseCommentary.endVerse ? `–${resolvedVerseCommentary.endVerse}` : '+'}`
+              : activeCommentaryInfo.shortLabel
+        }
+        icon={<ScrollText className="w-4 h-4" />}
+        open={openCards.commentary}
+        onToggle={() => setOpenCards((s) => ({ ...s, commentary: !s.commentary }))}
+        headerAction={
+          resolvedVerseCommentary ? (
+            <button
+              type="button"
+              onClick={() =>
+                onSaveToNote({
+                  topic: `${book.name} ${chapter}:${verse} (${activeCommentaryInfo.shortLabel})`,
+                  source: activeCommentaryInfo.name,
+                  text: resolvedVerseCommentary.text,
+                })
+              }
+              className="px-2.5 py-1 rounded-full bg-surface-low hover:bg-primary/25 text-[10px] font-bold transition-colors"
+            >
+              + Note
+            </button>
+          ) : undefined
+        }
+      >
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="min-w-0 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+            <span>{activeCommentaryInfo.tradition}</span>
+            <span> · {commFromOffline ? 'Offline' : 'Live'}</span>
+          </div>
+          <AppSelect
+            value={activeCommentaryId}
+            onChange={(val) => onChangeCommentary(val as CommentaryId)}
+            ariaLabel="Choose commentary"
+            menuTitle="Bible Commentaries"
+            align="right"
+            menuMinWidth={292}
+            triggerClassName="px-2.5 py-1 text-[11px]"
+            options={COMMENTARIES.map((c) => ({
+              value: c.id,
+              label: c.name,
+              triggerLabel: `${c.shortLabel}${commentaryMeta[c.id] ? ' ✓' : ''}`,
+              hint: `${c.coverageLabel} · ${c.description}`,
+              badge: commentaryMeta[c.id] ? 'Offline' : c.tradition,
+            }))}
+          />
+        </div>
+
+        {commLoading ? (
+          <div className="rounded-xl bg-surface-low/60 p-5 flex items-center justify-center gap-2 text-xs text-muted-foreground">
+            <Loader2 className="w-4 h-4 animate-spin text-primary" />
+            <span>Loading {activeCommentaryInfo.shortLabel}…</span>
+          </div>
+        ) : commError ? (
+          <div className="rounded-xl bg-surface-low/60 p-4 text-center space-y-2">
+            <p className="text-xs text-muted-foreground">{commError}</p>
+            <button
+              type="button"
+              onClick={() => setCommRetryTick((t) => t + 1)}
+              className="px-3 py-1 rounded-full bg-secondary text-secondary-foreground text-[11px] font-bold"
+            >
+              Retry
+            </button>
+          </div>
+        ) : commUnavailable || !commData ? (
+          <div className="rounded-xl bg-surface-low/60 p-3.5 space-y-2.5">
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              {commUnavailable || `${activeCommentaryInfo.shortLabel} has no notes recorded for ${book.name} ${chapter}.`}
+            </p>
+            {fallbackCommentaries.length > 0 && (
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                  Try:
+                </span>
+                {fallbackCommentaries.map((alt) => (
+                  <button
+                    key={alt.id}
+                    type="button"
+                    onClick={() => onChangeCommentary(alt.id)}
+                    className="px-2.5 py-1 rounded-full bg-card border border-border/60 hover:bg-surface-mid text-[11px] font-bold transition-colors"
+                  >
+                    {alt.shortLabel}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : resolvedVerseCommentary ? (
+          <div className="space-y-2.5">
+            {resolvedVerseCommentary.isSectionMatch && (
+              <p className="text-[11px] font-semibold text-muted-foreground">
+                Commenting on {book.name} {chapter}:{resolvedVerseCommentary.startVerse}
+                {resolvedVerseCommentary.endVerse ? `–${resolvedVerseCommentary.endVerse}` : '+'} (covers v.{verse})
+              </p>
+            )}
+            <div className="rounded-xl bg-surface-low/55 border border-border/40 p-3.5 space-y-2">
+              {(() => {
+                const full = resolvedVerseCommentary.text;
+                const isLong = full.length > 950;
+                const displayed =
+                  isLong && !commExpandedFull ? `${full.slice(0, 900).trimEnd()}…` : full;
+                return (
+                  <>
+                    <CommentaryBlocks text={displayed} />
+                    {isLong && (
+                      <button
+                        type="button"
+                        onClick={() => setCommExpandedFull((v) => !v)}
+                        className="text-[11px] font-bold text-secondary dark:text-primary hover:underline"
+                      >
+                        {commExpandedFull ? 'Show less' : 'Read full note'}
+                      </button>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
+            <div className="flex items-center justify-between gap-2 text-[10px] text-muted-foreground px-0.5">
+              <span>{activeCommentaryInfo.licenseLabel}</span>
+              {onOpenCommentariesExplorer && (
+                <button
+                  type="button"
+                  onClick={() => onOpenCommentariesExplorer(activeCommentaryId)}
+                  className="inline-flex items-center gap-0.5 font-bold text-secondary dark:text-primary hover:underline"
+                >
+                  <span>Full Chapter Notes</span>
+                  <ArrowUpRight className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="rounded-xl bg-surface-low/55 border border-border/40 p-3.5 space-y-2">
+            {commData.intro ? (
+              <>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                  Chapter Overview
+                </p>
+                <CommentaryBlocks
+                  text={
+                    commData.intro.length > 650 && !commExpandedFull
+                      ? `${commData.intro.slice(0, 620).trimEnd()}…`
+                      : commData.intro
+                  }
+                />
+              </>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                No direct note recorded on v.{verse} in {activeCommentaryInfo.shortLabel}.
+              </p>
+            )}
+            {onOpenCommentariesExplorer && (
+              <button
+                type="button"
+                onClick={() => onOpenCommentariesExplorer(activeCommentaryId)}
+                className="inline-flex items-center gap-0.5 text-[11px] font-bold text-secondary dark:text-primary hover:underline"
+              >
+                <span>Open full {book.name} {chapter} commentary</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        )}
+      </DisclosureCard>
+
+      {/* Card 3: Related Verses (Online-first Cross-References) */}
       <DisclosureCard
         title="Related Verses"
         subtitle={!openCards.connections ? 'Cross-references & Connection Map' : 'Top 5 quoted'}

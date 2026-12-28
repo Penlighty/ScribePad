@@ -103,13 +103,14 @@ export interface CrossRefItem {
 
 export interface RecentStudyItem {
   id: string;
-  kind: 'passage' | 'word' | 'topic' | 'place' | 'person';
+  kind: 'passage' | 'word' | 'topic' | 'place' | 'person' | 'commentary';
   label: string;
   sublabel?: string;
   bookId?: number;
   chapter?: number;
   verse?: number;
   query?: string;
+  commentaryId?: string;
   ts: number;
 }
 

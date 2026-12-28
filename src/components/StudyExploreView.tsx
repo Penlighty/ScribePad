@@ -44,6 +44,11 @@ import {
 import { BibleMapsTab } from '@/components/BibleMapsTab';
 import { BibleTimelineTab } from '@/components/BibleTimelineTab';
 import { BibleArcDiagram } from '@/components/BibleArcDiagram';
+import { BibleCommentariesTab } from '@/components/BibleCommentariesTab';
+import {
+  type CommentaryId,
+  type DownloadedCommentaryMeta,
+} from '@/services/commentaries';
 import { AppSelect } from '@/components/ui/AppSelect';
 import { CircleBackButton } from '@/components/ui/BackButton';
 import { cn } from '@/lib/utils';
@@ -52,7 +57,7 @@ const AdamsChartTab = lazy(() =>
   import('@/components/AdamsChartTab').then((m) => ({ default: m.AdamsChartTab }))
 );
 
-export type ExploreTool = 'home' | 'words_topics' | 'atlas' | 'timeline' | 'charts';
+export type ExploreTool = 'home' | 'commentaries' | 'words_topics' | 'atlas' | 'timeline' | 'charts';
 export type SearchScope = 'words' | 'topics' | 'people';
 
 interface StudyExploreViewProps {
@@ -62,23 +67,30 @@ interface StudyExploreViewProps {
   initialSearchTerm?: string;
   bookId: number;
   chapter: number;
+  verse?: number;
   version: string;
   recentItems: RecentStudyItem[];
   downloadedDictMeta: Partial<Record<DictionaryId, DownloadedDictMeta>>;
   studyMeta: Partial<Record<StudyPackId, DownloadedStudyMeta>>;
   topicsMeta: DownloadedTopicsMeta | null;
+  commentaryMeta: Partial<Record<CommentaryId, DownloadedCommentaryMeta>>;
+  activeCommentaryId: CommentaryId;
   busyDictId: DictionaryId | null;
   downloadPct: number;
   busyStudyId: StudyPackId | null;
   studyDlPct: number;
   busyTopics: boolean;
   topicsPct: number;
+  busyCommentaryId: CommentaryId | null;
+  commentaryPct: number;
   onSelectTool: (tool: ExploreTool) => void;
   onSelectRecent: (item: RecentStudyItem) => void;
   onRecordRecent: (item: Omit<RecentStudyItem, 'ts'>) => void;
   onDownloadDict: (id: DictionaryId) => void;
   onDownloadStudyPack: (id: StudyPackId) => void;
   onDownloadTopics: () => void;
+  onChangeCommentary: (id: CommentaryId) => void;
+  onDownloadCommentary: (id: CommentaryId) => void;
   onOpenVerse?: (target: { bookId: number; chapter: number; verse: number }) => void;
   onSaveToNote: (payload: { topic: string; source: string; text: string }) => void;
 }
@@ -100,23 +112,30 @@ export function StudyExploreView({
   initialSearchTerm = '',
   bookId,
   chapter,
+  verse = 1,
   version,
   recentItems,
   downloadedDictMeta,
   studyMeta,
   topicsMeta,
+  commentaryMeta,
+  activeCommentaryId,
   busyDictId,
   downloadPct,
   busyStudyId,
   studyDlPct,
   busyTopics,
   topicsPct,
+  busyCommentaryId,
+  commentaryPct,
   onSelectTool,
   onSelectRecent,
   onRecordRecent,
   onDownloadDict,
   onDownloadStudyPack,
   onDownloadTopics,
+  onChangeCommentary,
+  onDownloadCommentary,
   onOpenVerse,
   onSaveToNote,
 }: StudyExploreViewProps) {
@@ -406,6 +425,9 @@ export function StudyExploreView({
                       setSearchScope('people');
                       onSelectTool('words_topics');
                       void runSearch(item.query, 'people');
+                    } else if (item.kind === 'commentary') {
+                      onSelectRecent(item);
+                      onSelectTool('commentaries');
                     } else {
                       onSelectRecent(item);
                     }
@@ -422,12 +444,28 @@ export function StudyExploreView({
           </section>
         )}
 
-        {/* 2x2 Explore Destinations Grid */}
+        {/* Explore Destinations Grid */}
         <section className="space-y-2">
           <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground px-0.5">
             Browse &amp; Reference
           </p>
           <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => onSelectTool('commentaries')}
+              className="col-span-2 rounded-2xl bg-card border border-border/60 hover:bg-surface-low p-4 text-left flex items-start gap-3 transition-colors"
+            >
+              <div className="w-10 h-10 rounded-xl bg-primary/20 text-amber-800 dark:text-primary flex items-center justify-center shrink-0">
+                <ScrollText className="w-5 h-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-extrabold tracking-tight">Bible Commentaries</p>
+                <p className="text-[11px] text-muted-foreground leading-snug mt-0.5">
+                  Tyndale Open Study Notes, Matthew Henry, JFB, John Gill, Adam Clarke, Calvin &amp; more
+                </p>
+              </div>
+            </button>
+
             <button
               type="button"
               onClick={() => onSelectTool('words_topics')}
@@ -493,6 +531,29 @@ export function StudyExploreView({
             </button>
           </div>
         </section>
+      </div>
+    );
+  }
+
+  // 2. COMMENTARIES BROWSER
+  if (activeTool === 'commentaries') {
+    return (
+      <div className="space-y-3">
+        {renderToolHeader('Bible Commentaries')}
+        <BibleCommentariesTab
+          initialBookId={bookId}
+          initialChapter={chapter}
+          initialVerse={verse}
+          initialCommentaryId={activeCommentaryId}
+          commentaryMeta={commentaryMeta}
+          busyCommentaryId={busyCommentaryId}
+          commentaryPct={commentaryPct}
+          onDownloadCommentary={onDownloadCommentary}
+          onCommentaryChange={onChangeCommentary}
+          onRecordRecent={onRecordRecent}
+          onOpenVerse={onOpenVerse}
+          onSaveToNote={onSaveToNote}
+        />
       </div>
     );
   }

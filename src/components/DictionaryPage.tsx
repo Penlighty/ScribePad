@@ -43,6 +43,17 @@ import {
   NAVES_EXPECTED_BYTES,
   removeTopicsPack,
 } from '@/services/topical';
+import {
+  type CommentaryId,
+  downloadCommentary,
+  type DownloadedCommentaryMeta,
+  formatCommentarySize,
+  getActiveCommentaryId,
+  getCommentaryInfo,
+  getDownloadedCommentariesMeta,
+  removeCommentary,
+  setActiveCommentaryId,
+} from '@/services/commentaries';
 import { type AdamsOfflineMeta, getAdamsOfflineMeta } from '@/services/adams-chart';
 import { SermonNote } from '@/types';
 import { cn } from '@/lib/utils';
@@ -149,6 +160,15 @@ export function DictionaryPage({
   const [busyTopics, setBusyTopics] = useState(false);
   const [topicsPct, setTopicsPct] = useState(0);
 
+  const [activeCommentaryId, setSelectedCommentaryId] = useState<CommentaryId>(() =>
+    getActiveCommentaryId()
+  );
+  const [commentaryMeta, setCommentaryMeta] = useState<
+    Partial<Record<CommentaryId, DownloadedCommentaryMeta>>
+  >(() => getDownloadedCommentariesMeta());
+  const [busyCommentaryId, setBusyCommentaryId] = useState<CommentaryId | null>(null);
+  const [commentaryPct, setCommentaryPct] = useState(0);
+
   const [adamsMeta, setAdamsMeta] = useState<AdamsOfflineMeta | null>(() => getAdamsOfflineMeta());
   const [dlMessage, setDlMessage] = useState('');
 
@@ -251,6 +271,35 @@ export function DictionaryPage({
     setDlMessage('Removed offline topics.');
   };
 
+  const handleChangeCommentary = (id: CommentaryId) => {
+    setSelectedCommentaryId(id);
+    setActiveCommentaryId(id);
+  };
+
+  const handleDownloadCommentary = async (id: CommentaryId) => {
+    const info = getCommentaryInfo(id);
+    setBusyCommentaryId(id);
+    setCommentaryPct(0);
+    setDlMessage(`Downloading ${info.shortLabel}…`);
+    try {
+      const meta = await downloadCommentary(id, (pct) => setCommentaryPct(pct));
+      setCommentaryMeta((prev) => ({ ...prev, [id]: meta }));
+      setDlMessage(`${info.shortLabel} ready offline (${formatCommentarySize(meta.sizeBytes)}).`);
+    } catch (err: any) {
+      setDlMessage(err?.message || `Failed to download ${info.shortLabel}.`);
+    } finally {
+      setBusyCommentaryId(null);
+      setCommentaryPct(0);
+    }
+  };
+
+  const handleRemoveCommentary = async (id: CommentaryId) => {
+    const info = getCommentaryInfo(id);
+    await removeCommentary(id);
+    setCommentaryMeta(getDownloadedCommentariesMeta());
+    setDlMessage(`Removed ${info.shortLabel}.`);
+  };
+
   const handleDownloadCompleteBundle = async () => {
     setBundleDownloading(true);
     dismissStudyPrompt();
@@ -288,6 +337,7 @@ export function DictionaryPage({
   const downloadedCount =
     Object.keys(studyMeta).length +
     Object.keys(downloadedMeta).length +
+    Object.keys(commentaryMeta).length +
     (topicsMeta ? 1 : 0) +
     (adamsMeta ? 1 : 0);
 
@@ -297,7 +347,11 @@ export function DictionaryPage({
     STUDY_PACKS.reduce((sum, pack) => sum + (studyMeta[pack.id] ? 0 : pack.expectedBytes), 0) +
     (topicsMeta ? 0 : NAVES_EXPECTED_BYTES);
   const anyDownloading =
-    bundleDownloading || busyDictId !== null || busyStudyId !== null || busyTopics;
+    bundleDownloading ||
+    busyDictId !== null ||
+    busyStudyId !== null ||
+    busyTopics ||
+    busyCommentaryId !== null;
 
   // Keyboard arrow navigation for top mode tablist (per Modern Web Guidance)
   const handleTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -462,6 +516,7 @@ export function DictionaryPage({
             downloadedMeta={downloadedMeta}
             studyMeta={studyMeta}
             topicsMeta={topicsMeta}
+            commentaryMeta={commentaryMeta}
             adamsMeta={adamsMeta}
             busyDictId={busyDictId}
             downloadPct={downloadPct}
@@ -469,6 +524,8 @@ export function DictionaryPage({
             studyDlPct={studyDlPct}
             busyTopics={busyTopics}
             topicsPct={topicsPct}
+            busyCommentaryId={busyCommentaryId}
+            commentaryPct={commentaryPct}
             dlMessage={dlMessage}
             onDownloadDict={(id) => void handleDownloadDict(id)}
             onRemoveDict={(id) => void handleRemoveDict(id)}
@@ -476,6 +533,8 @@ export function DictionaryPage({
             onRemoveStudyPack={(id) => void handleRemoveStudyPack(id)}
             onDownloadTopics={handleDownloadTopics}
             onRemoveTopics={() => void handleRemoveTopics()}
+            onDownloadCommentary={handleDownloadCommentary}
+            onRemoveCommentary={(id) => void handleRemoveCommentary(id)}
             onDownloadBundle={handleDownloadCompleteBundle}
             onAdamsMetaChange={setAdamsMeta}
             onClose={() => setShowLibrary(false)}
@@ -501,6 +560,8 @@ export function DictionaryPage({
               allNotes={allNotes}
               downloadedDictMeta={downloadedMeta}
               studyMeta={studyMeta}
+              commentaryMeta={commentaryMeta}
+              activeCommentaryId={activeCommentaryId}
               busyStudyId={busyStudyId}
               studyDlPct={studyDlPct}
               onChangePassage={(bId, ch, vNum) => {
@@ -513,6 +574,16 @@ export function DictionaryPage({
               onOpenNote={onOpenNote}
               onSaveToNote={handleSaveToNote}
               onDownloadStudyPack={(id) => void handleDownloadStudyPack(id)}
+              onChangeCommentary={handleChangeCommentary}
+              onOpenCommentariesExplorer={
+                isGlobal
+                  ? (id) => {
+                      handleChangeCommentary(id);
+                      setHubMode('explore');
+                      setExploreTool('commentaries');
+                    }
+                  : undefined
+              }
               onOpenAtlasAtPlace={(placeName) => {
                 setAtlasTargetPlace(placeName);
                 setHubMode('explore');
@@ -539,17 +610,22 @@ export function DictionaryPage({
               initialSearchTerm={exploreSearchTerm}
               bookId={selectedBookId}
               chapter={selectedChapter}
+              verse={selectedVerseNum}
               version={version}
               recentItems={recentItems}
               downloadedDictMeta={downloadedMeta}
               studyMeta={studyMeta}
               topicsMeta={topicsMeta}
+              commentaryMeta={commentaryMeta}
+              activeCommentaryId={activeCommentaryId}
               busyDictId={busyDictId}
               downloadPct={downloadPct}
               busyStudyId={busyStudyId}
               studyDlPct={studyDlPct}
               busyTopics={busyTopics}
               topicsPct={topicsPct}
+              busyCommentaryId={busyCommentaryId}
+              commentaryPct={commentaryPct}
               onSelectTool={(t) => {
                 setExploreTool(t);
                 if (t === 'home') {
@@ -559,17 +635,27 @@ export function DictionaryPage({
                 }
               }}
               onSelectRecent={(item) => {
-                if (item.bookId && item.chapter && item.verse) {
+                if (item.bookId && item.chapter) {
                   setSelectedBookId(item.bookId);
                   setSelectedChapter(item.chapter);
-                  setSelectedVerseNum(item.verse);
-                  setHubMode('passage');
+                  setSelectedVerseNum(item.verse || 1);
+                  if (item.kind === 'commentary') {
+                    if (item.commentaryId) {
+                      handleChangeCommentary(item.commentaryId as CommentaryId);
+                    }
+                    setHubMode('explore');
+                    setExploreTool('commentaries');
+                  } else {
+                    setHubMode('passage');
+                  }
                 }
               }}
               onRecordRecent={handleRecordRecent}
               onDownloadDict={(id) => void handleDownloadDict(id)}
               onDownloadStudyPack={(id) => void handleDownloadStudyPack(id)}
               onDownloadTopics={() => void handleDownloadTopics()}
+              onChangeCommentary={handleChangeCommentary}
+              onDownloadCommentary={(id) => void handleDownloadCommentary(id)}
               onOpenVerse={onOpenVerse}
               onSaveToNote={handleSaveToNote}
             />
