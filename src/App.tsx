@@ -773,11 +773,13 @@ export function App() {
       return;
     }
     const target = e.target as HTMLElement | null;
+    const hScroll = target?.closest('.overflow-x-auto, .overflow-x-scroll') as HTMLElement | null;
     if (
       !target ||
       target.closest(
-        'input, textarea, select, dialog, [role="dialog"], [role="slider"], .overflow-x-auto, .overflow-x-scroll, .openseadragon-container, [data-no-tab-swipe="true"]'
-      )
+        'input, textarea, select, dialog, [role="dialog"], [role="slider"], .openseadragon-container, [data-no-tab-swipe="true"]'
+      ) ||
+      (hScroll && hScroll.scrollWidth > hScroll.clientWidth + 4)
     ) {
       swipeStartRef.current = null;
       return;
@@ -799,7 +801,7 @@ export function App() {
     if (!touch) return;
     const dx = touch.clientX - start.x;
     const dy = touch.clientY - start.y;
-    if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+    if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.35) return;
 
     if (dx < 0) {
       // Swipe left: Note/Notes -> Bible -> Study
@@ -1216,6 +1218,7 @@ export function App() {
                 initialVerse={dictionaryTarget}
                 mode={dictionaryTarget.mode || 'global'}
                 embedded={(dictionaryTarget.mode || 'global') === 'global'}
+                studyLayout={settings.studyPassageLayout || 'stack'}
                 allNotes={notes}
                 activeNoteTitle={activeNote?.title || null}
                 onBack={() => setDictionaryTarget(null)}

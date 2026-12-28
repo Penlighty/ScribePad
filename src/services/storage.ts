@@ -13,6 +13,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'light',
   appFontSize: 16,
   appFont: 'sans',
+  studyPassageLayout: 'stack',
   fontSize: 16,
   readerFont: 'serif',
   readerFontWeight: 400,

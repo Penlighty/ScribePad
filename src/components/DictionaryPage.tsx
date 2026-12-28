@@ -55,7 +55,7 @@ import {
   setActiveCommentaryId,
 } from '@/services/commentaries';
 import { type AdamsOfflineMeta, getAdamsOfflineMeta } from '@/services/adams-chart';
-import { SermonNote } from '@/types';
+import { SermonNote, type StudyPassageLayout } from '@/types';
 import { cn } from '@/lib/utils';
 
 type StudyHubMode = 'passage' | 'explore';
@@ -73,6 +73,7 @@ interface DictionaryPageProps {
   initialVerse?: DictionaryVerseTarget | null;
   mode?: 'global' | 'verse';
   embedded?: boolean;
+  studyLayout?: StudyPassageLayout;
   allNotes?: SermonNote[];
   activeNoteTitle?: string | null;
   onBack: () => void;
@@ -86,6 +87,7 @@ export function DictionaryPage({
   initialVerse,
   mode = 'global',
   embedded = false,
+  studyLayout = 'stack',
   allNotes = [],
   activeNoteTitle = null,
   onBack,
@@ -557,6 +559,7 @@ export function DictionaryPage({
                   : ''
               }
               allowPicker
+              studyLayout={studyLayout}
               allNotes={allNotes}
               downloadedDictMeta={downloadedMeta}
               studyMeta={studyMeta}

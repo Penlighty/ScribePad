@@ -5,9 +5,11 @@ import {
   Download,
   FolderOpen,
   HardDrive,
+  Layers,
   LayoutGrid,
   Mic,
   Moon,
+  PanelTop,
   Sun,
   Trash2,
   Upload,
@@ -576,6 +578,50 @@ export function SettingsPage({
             Preferences
           </h2>
           <div className="rounded-2xl bg-card border border-border/50 divide-y divide-border/50">
+            <div className="p-4 space-y-2.5">
+              <div>
+                <p className="text-sm font-semibold">Study Passage Tabs</p>
+                <p className="text-xs text-muted-foreground">
+                  Choose how Meaning, Commentary &amp; Context appear
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-surface-low">
+                <button
+                  type="button"
+                  onClick={() => onUpdate({ studyPassageLayout: 'stack' })}
+                  aria-pressed={(settings.studyPassageLayout ?? 'stack') === 'stack'}
+                  className={cn(
+                    'flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg text-xs font-bold transition-colors',
+                    (settings.studyPassageLayout ?? 'stack') === 'stack'
+                      ? 'bg-card text-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  <Layers className="w-3.5 h-3.5 shrink-0" />
+                  <span>Stacks</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onUpdate({ studyPassageLayout: 'tabs' })}
+                  aria-pressed={settings.studyPassageLayout === 'tabs'}
+                  className={cn(
+                    'flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg text-xs font-bold transition-colors',
+                    settings.studyPassageLayout === 'tabs'
+                      ? 'bg-card text-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  <PanelTop className="w-3.5 h-3.5 shrink-0" />
+                  <span>Icon Tabs</span>
+                </button>
+              </div>
+              <p className="text-[11px] text-muted-foreground leading-snug">
+                {settings.studyPassageLayout === 'tabs'
+                  ? 'Active tab shows its name; swipe left or right to switch sections, or swipe right on Meaning or above the tabs to return to Bible.'
+                  : 'All study sections stack vertically as expandable cards.'}
+              </p>
+            </div>
+
             <div className="p-4 flex items-center justify-between gap-4">
               <div>
                 <p className="text-sm font-semibold">Auto-Detect References</p>

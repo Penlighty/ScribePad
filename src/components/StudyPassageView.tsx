@@ -55,8 +55,25 @@ import { StudyPassageBar } from '@/components/StudyPassageBar';
 import { CrossReferencesTab } from '@/components/CrossReferencesTab';
 import { CommentaryBlocks } from '@/components/BibleCommentariesTab';
 import { AppSelect } from '@/components/ui/AppSelect';
-import { SermonNote } from '@/types';
+import { SermonNote, type StudyPassageLayout } from '@/types';
 import { cn } from '@/lib/utils';
+
+export type StudySectionId =
+  | 'meaning'
+  | 'commentary'
+  | 'connections'
+  | 'places'
+  | 'people'
+  | 'when';
+
+const STUDY_SECTIONS: { id: StudySectionId; label: string }[] = [
+  { id: 'meaning', label: 'Meaning' },
+  { id: 'commentary', label: 'Commentary' },
+  { id: 'connections', label: 'Related Verses' },
+  { id: 'places', label: 'Places' },
+  { id: 'people', label: 'People' },
+  { id: 'when', label: 'When' },
+];
 
 interface StudyPassageViewProps {
   bookId: number;
@@ -65,6 +82,7 @@ interface StudyPassageViewProps {
   version: string;
   initialText?: string;
   allowPicker?: boolean;
+  studyLayout?: StudyPassageLayout;
   allNotes?: SermonNote[];
   downloadedDictMeta: Partial<Record<DictionaryId, DownloadedDictMeta>>;
   studyMeta: Partial<Record<StudyPackId, DownloadedStudyMeta>>;
@@ -165,6 +183,83 @@ function DisclosureCard({
   );
 }
 
+interface StudyTabPanelProps {
+  id: string;
+  tabId: string;
+  active: boolean;
+  slideDirection: 'next' | 'prev' | null;
+  onBeforeMatch: () => void;
+  title: string;
+  subtitle?: string;
+  icon: React.ReactNode;
+  headerAction?: React.ReactNode;
+  children: React.ReactNode;
+}
+
+function StudyTabPanel({
+  id,
+  tabId,
+  active,
+  slideDirection,
+  onBeforeMatch,
+  title,
+  subtitle,
+  icon,
+  headerAction,
+  children,
+}: StudyTabPanelProps) {
+  const panelRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = panelRef.current;
+    if (!el) return;
+    if (active) {
+      el.removeAttribute('hidden');
+    } else {
+      el.setAttribute('hidden', 'until-found');
+    }
+    const handleBeforeMatch = () => {
+      if (!active) onBeforeMatch();
+    };
+    el.addEventListener('beforematch', handleBeforeMatch);
+    return () => el.removeEventListener('beforematch', handleBeforeMatch);
+  }, [active, onBeforeMatch]);
+
+  return (
+    <div
+      ref={panelRef}
+      id={id}
+      role="tabpanel"
+      aria-labelledby={tabId}
+      hidden={active ? undefined : true}
+    >
+      <section
+        className={cn(
+          'rounded-2xl bg-card border border-border/60 overflow-hidden',
+          active && slideDirection === 'next' && 'study-tab-enter-next',
+          active && slideDirection === 'prev' && 'study-tab-enter-prev'
+        )}
+      >
+        <div className="px-4 py-3 flex items-center justify-between gap-2 border-b border-border/40">
+          <div className="min-w-0 flex-1 flex items-center gap-2">
+            <span className="text-secondary dark:text-primary shrink-0">{icon}</span>
+            <div className="min-w-0 flex-1 flex items-baseline gap-2 flex-wrap">
+              <h2 className="text-sm font-extrabold tracking-tight">{title}</h2>
+              {subtitle && (
+                <span className="text-[11px] font-medium text-muted-foreground leading-snug">
+                  {subtitle}
+                </span>
+              )}
+            </div>
+          </div>
+          {headerAction && <div className="shrink-0">{headerAction}</div>}
+        </div>
+        <div className="px-4 pb-4 pt-3 space-y-3">{children}</div>
+      </section>
+    </div>
+  );
+}
+
 export function StudyPassageView({
   bookId,
   chapter,
@@ -172,6 +267,7 @@ export function StudyPassageView({
   version,
   initialText = '',
   allowPicker = true,
+  studyLayout = 'stack',
   allNotes = [],
   downloadedDictMeta,
   studyMeta,
@@ -194,8 +290,38 @@ export function StudyPassageView({
   const book = getBookById(bookId);
   const intro = getBookIntro(bookId);
   const lexicons = useMemo(() => DICTIONARIES.filter((d) => d.isLexicon), []);
+  const tabBaseId = useId();
+  const tabBtnRefs = useRef<Partial<Record<StudySectionId, HTMLButtonElement | null>>>({});
+  const tabSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
 
-  // Card collapse states: Meaning, Commentary & Related Verses open by default; Context cards collapse with rich summary
+  // Icon-tabs mode state (when studyLayout === 'tabs')
+  const [activeSectionTab, setActiveSectionTab] = useState<StudySectionId>('meaning');
+  const [tabSlideDir, setTabSlideDir] = useState<'next' | 'prev' | null>(null);
+
+  const selectSectionTab = (nextId: StudySectionId, focusTab = false) => {
+    const curIdx = STUDY_SECTIONS.findIndex((s) => s.id === activeSectionTab);
+    const nextIdx = STUDY_SECTIONS.findIndex((s) => s.id === nextId);
+    if (nextIdx !== curIdx) {
+      setTabSlideDir(nextIdx > curIdx ? 'next' : 'prev');
+      setActiveSectionTab(nextId);
+    }
+    if (focusTab) {
+      requestAnimationFrame(() => {
+        tabBtnRefs.current[nextId]?.focus();
+      });
+    }
+  };
+
+  useEffect(() => {
+    if (studyLayout !== 'tabs') return;
+    tabBtnRefs.current[activeSectionTab]?.scrollIntoView({
+      block: 'nearest',
+      inline: 'nearest',
+      behavior: 'smooth',
+    });
+  }, [activeSectionTab, studyLayout]);
+
+  // Card collapse states for Stack mode
   const [openCards, setOpenCards] = useState({
     meaning: true,
     commentary: true,
@@ -239,10 +365,12 @@ export function StudyPassageView({
   // Auto-switch OT Hebrew lexicon hint or keep user's choice gracefully
   const activeDictInfo = lexicons.find((d) => d.id === activeDict) || lexicons[0];
   const activeCommentaryInfo = getCommentaryInfo(activeCommentaryId);
+  const isCommentaryVisible =
+    studyLayout === 'tabs' ? activeSectionTab === 'commentary' : openCards.commentary;
 
-  // Load chapter commentary when Commentary card is open
+  // Load chapter commentary when Commentary section is visible
   useEffect(() => {
-    if (!openCards.commentary) return;
+    if (!isCommentaryVisible) return;
     let cancelled = false;
     setCommLoading(true);
     setCommError('');
@@ -271,7 +399,7 @@ export function StudyPassageView({
       cancelled = true;
     };
   }, [
-    openCards.commentary,
+    isCommentaryVisible,
     activeCommentaryId,
     bookId,
     chapter,
@@ -498,407 +626,402 @@ export function StudyPassageView({
 
   const primaryEntry = entries[0];
 
-  return (
-    <div className="space-y-3">
-      {/* Shared Passage Bar */}
-      <StudyPassageBar
-        bookId={bookId}
-        chapter={chapter}
-        verse={verse}
-        verseCount={chapterVerses.length || 30}
-        verseText={verseText}
-        verseLoading={verseLoading}
-        version={version}
-        allowPicker={allowPicker}
-        allNotes={allNotes}
-        onOpenPicker={onOpenPicker}
-        onPrevVerse={() => void handlePrevVerse()}
-        onNextVerse={handleNextVerse}
-        onOpenInBible={
-          onOpenVerse ? () => onOpenVerse({ bookId, chapter, verse }) : undefined
-        }
-        onOpenNote={onOpenNote}
-      />
+  const handleSectionTabKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const idx = STUDY_SECTIONS.findIndex((s) => s.id === activeSectionTab);
+    if (idx === -1) return;
+    if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      selectSectionTab(STUDY_SECTIONS[(idx + 1) % STUDY_SECTIONS.length].id, true);
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      selectSectionTab(
+        STUDY_SECTIONS[(idx - 1 + STUDY_SECTIONS.length) % STUDY_SECTIONS.length].id,
+        true
+      );
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      selectSectionTab(STUDY_SECTIONS[0].id, true);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      selectSectionTab(STUDY_SECTIONS[STUDY_SECTIONS.length - 1].id, true);
+    }
+  };
 
-      {/* Lightweight Book Guide Disclosure (<details>) */}
-      <details className="study-details rounded-2xl bg-card border border-border/60 overflow-hidden">
-        <summary className="study-summary px-4 py-2.5 flex items-center justify-between gap-2 text-xs">
-          <div className="flex items-baseline gap-2 flex-wrap min-w-0">
-            <BookOpen className="w-3.5 h-3.5 text-secondary dark:text-primary shrink-0 self-center" />
-            <span className="font-extrabold shrink-0">Book Guide · {book.name}</span>
-            <span className="text-[11px] text-muted-foreground leading-snug">
-              {intro.author} · {intro.date}
+  const handleTabZoneTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (studyLayout !== 'tabs') return;
+    if (e.touches.length !== 1) {
+      tabSwipeStartRef.current = null;
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    const hScroll = target?.closest('.overflow-x-auto, .overflow-x-scroll') as HTMLElement | null;
+    if (
+      !target ||
+      target.closest(
+        'input, textarea, select, dialog, [role="dialog"], [role="slider"], .openseadragon-container, [data-no-tab-swipe="true"]'
+      ) ||
+      (hScroll && hScroll.scrollWidth > hScroll.clientWidth + 4)
+    ) {
+      tabSwipeStartRef.current = null;
+      return;
+    }
+    const touch = e.touches[0];
+    tabSwipeStartRef.current = { x: touch.clientX, y: touch.clientY };
+  };
+
+  const handleTabZoneTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (studyLayout !== 'tabs') return;
+    const start = tabSwipeStartRef.current;
+    tabSwipeStartRef.current = null;
+    if (!start) return;
+    const touch = e.changedTouches[0];
+    if (!touch) return;
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.35) return;
+
+    const currentIdx = STUDY_SECTIONS.findIndex((s) => s.id === activeSectionTab);
+    if (dx < 0) {
+      e.stopPropagation();
+      if (currentIdx !== -1 && currentIdx < STUDY_SECTIONS.length - 1) {
+        selectSectionTab(STUDY_SECTIONS[currentIdx + 1].id);
+      }
+    } else if (currentIdx > 0) {
+      e.stopPropagation();
+      selectSectionTab(STUDY_SECTIONS[currentIdx - 1].id);
+    }
+  };
+
+  const sectionsConfig: {
+    id: StudySectionId;
+    label: string;
+    subtitleClosed?: string;
+    subtitleOpen?: string;
+    icon: React.ReactNode;
+    headerAction?: React.ReactNode;
+    content: React.ReactNode;
+  }[] = [
+    {
+      id: 'meaning',
+      label: 'Meaning',
+      subtitleClosed: primaryEntry ? `${primaryEntry.topic}` : 'Original Hebrew & Greek words',
+      subtitleOpen: primaryEntry ? `${primaryEntry.topic}` : selectedStrongs || undefined,
+      icon: <Languages className="w-4 h-4 shrink-0" />,
+      headerAction: primaryEntry ? (
+        <button
+          type="button"
+          onClick={() =>
+            onSaveToNote({
+              topic: primaryEntry.topic,
+              source: activeDictInfo.shortLabel,
+              text: primaryEntry.plainText,
+            })
+          }
+          className="px-2.5 py-1 rounded-full bg-surface-low hover:bg-primary/25 text-[10px] font-bold transition-colors"
+        >
+          + Note
+        </button>
+      ) : undefined,
+      content: (
+        <>
+          {/* Original word chips + Lexicon dropdown */}
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+              Tap a word to study its root
             </span>
+            <AppSelect
+              value={activeDict}
+              onChange={(val) => {
+                const nextId = val as DictionaryId;
+                setActiveDict(nextId);
+                if (selectedStrongs) {
+                  void runLexiconLookup(nextId, selectedStrongs);
+                }
+              }}
+              ariaLabel="Choose word lexicon"
+              menuTitle="Lexicon"
+              align="right"
+              menuMinWidth={268}
+              triggerClassName="px-2.5 py-1 text-[11px]"
+              options={lexicons.map((d) => ({
+                value: d.id,
+                label: d.shortLabel,
+                triggerLabel: `${d.shortLabel}${downloadedDictMeta[d.id] ? ' ✓' : ''}`,
+                hint: d.name,
+                badge: downloadedDictMeta[d.id] ? 'Offline' : undefined,
+              }))}
+            />
           </div>
-          <ChevronDown className="study-disclosure-chevron w-4 h-4 text-muted-foreground shrink-0" />
-        </summary>
-        <div className="px-4 pb-3.5 pt-2 border-t border-border/40 space-y-2.5">
-          <div className="flex items-start justify-between gap-2">
-            <p className="text-xs leading-relaxed text-foreground/90">{intro.theme}</p>
-            <button
-              type="button"
-              onClick={() =>
-                onSaveToNote({
-                  topic: `${book.name} Overview`,
-                  source: `${intro.category} · ${intro.date}`,
-                  text: `${intro.theme} Key verse: ${intro.keyVerse}. Outline: ${intro.outline.join('; ')}.`,
-                })
-              }
-              className="px-2.5 py-1 rounded-full bg-surface-low hover:bg-primary/25 text-[10px] font-bold shrink-0 transition-colors"
-            >
-              + Note
-            </button>
-          </div>
-          <div className="flex flex-wrap gap-1.5 text-[10px]">
-            <span className="px-2 py-0.5 rounded-full bg-surface-low font-bold text-foreground">
-              Key Verse: {intro.keyVerse}
-            </span>
-            {intro.outline.map((part) => (
-              <span
-                key={part}
-                className="px-2 py-0.5 rounded-full bg-surface-low/70 text-muted-foreground font-medium"
-              >
-                {part}
-              </span>
-            ))}
-          </div>
-        </div>
-      </details>
 
-      {/* Card 1: Meaning (Original Word Study) */}
-      <DisclosureCard
-        title="Meaning"
-        subtitle={
-          !openCards.meaning
-            ? primaryEntry
-              ? `${primaryEntry.topic}`
-              : 'Original Hebrew & Greek words'
-            : undefined
-        }
-        icon={<Languages className="w-4 h-4" />}
-        open={openCards.meaning}
-        onToggle={() => setOpenCards((s) => ({ ...s, meaning: !s.meaning }))}
-        headerAction={
-          primaryEntry ? (
-            <button
-              type="button"
-              onClick={() =>
-                onSaveToNote({
-                  topic: primaryEntry.topic,
-                  source: activeDictInfo.shortLabel,
-                  text: primaryEntry.plainText,
-                })
-              }
-              className="px-2.5 py-1 rounded-full bg-surface-low hover:bg-primary/25 text-[10px] font-bold transition-colors"
-            >
-              + Note
-            </button>
-          ) : undefined
-        }
-      >
-        {/* Original word chips + Lexicon dropdown */}
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-            Tap a word to study its root
-          </span>
-          <AppSelect
-            value={activeDict}
-            onChange={(val) => {
-              const nextId = val as DictionaryId;
-              setActiveDict(nextId);
-              if (selectedStrongs) {
-                void runLexiconLookup(nextId, selectedStrongs);
-              }
-            }}
-            ariaLabel="Choose word lexicon"
-            menuTitle="Lexicon"
-            align="right"
-            menuMinWidth={268}
-            triggerClassName="px-2.5 py-1 text-[11px]"
-            options={lexicons.map((d) => ({
-              value: d.id,
-              label: d.shortLabel,
-              triggerLabel: `${d.shortLabel}${downloadedDictMeta[d.id] ? ' ✓' : ''}`,
-              hint: d.name,
-              badge: downloadedDictMeta[d.id] ? 'Offline' : undefined,
-            }))}
-          />
-        </div>
-
-        {tokensLoading ? (
-          <div className="flex items-center gap-2 text-xs text-muted-foreground py-2">
-            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            <span>Loading original words…</span>
-          </div>
-        ) : tokens.length > 0 ? (
-          <div className="flex flex-wrap gap-1.5">
-            {tokens.map((tok, i) =>
-              tok.strongs ? (
-                <button
-                  key={`${tok.strongs}-${i}`}
-                  type="button"
-                  onClick={() => {
-                    setSelectedStrongs(tok.strongs!);
-                    void runLexiconLookup(activeDict, tok.strongs!);
-                  }}
-                  className={cn(
-                    'inline-flex items-baseline gap-1 px-2.5 py-1 rounded-xl text-xs font-semibold transition-colors border',
-                    selectedStrongs === tok.strongs
-                      ? 'btn-honey border-transparent shadow-sm'
-                      : 'bg-surface-low hover:bg-surface-mid border-border/40 text-foreground'
-                  )}
-                >
-                  <span>{tok.word}</span>
-                  <span className="text-[9px] font-bold opacity-75">{tok.strongs}</span>
-                </button>
-              ) : (
-                <span key={`w-${i}`} className="px-1 py-1 text-xs text-muted-foreground">
-                  {tok.word}
-                </span>
-              )
-            )}
-          </div>
-        ) : tokensError ? (
-          <div className="flex items-center justify-between gap-3 py-1">
-            <p className="text-xs text-muted-foreground">{tokensError}</p>
-            <button
-              type="button"
-              onClick={() => setTokensRetryTick((t) => t + 1)}
-              className="px-3 py-1 rounded-full bg-secondary text-secondary-foreground text-[11px] font-bold shrink-0"
-            >
-              Retry
-            </button>
-          </div>
-        ) : (
-          <p className="text-xs text-muted-foreground italic">
-            Original-language word tags aren’t available for this verse yet.
-          </p>
-        )}
-
-        {/* Active lexicon entry */}
-        {dictLoading ? (
-          <div className="rounded-xl bg-surface-low/60 p-5 flex items-center justify-center gap-2 text-xs text-muted-foreground">
-            <Loader2 className="w-4 h-4 animate-spin text-primary" />
-            <span>Looking up in {activeDictInfo.name}…</span>
-          </div>
-        ) : dictError ? (
-          <div className="rounded-xl bg-surface-low/60 p-4 text-xs text-muted-foreground text-center">
-            {dictError}
-          </div>
-        ) : entries.length > 0 ? (
-          <div className="space-y-2.5">
-            {entries.map((entry, idx) => (
-              <article
-                key={`${entry.source}-${entry.topic}-${idx}`}
-                className="rounded-xl bg-surface-low/55 border border-border/40 p-3.5 space-y-1.5"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <h3 className="text-sm font-extrabold tracking-tight">{entry.topic}</h3>
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                      {activeDictInfo.name} · {fromOffline ? 'Offline' : 'Live'}
-                    </p>
-                  </div>
-                  {onExploreTopicOrWord && (
-                    <button
-                      type="button"
-                      onClick={() => onExploreTopicOrWord(entry.topic)}
-                      className="inline-flex items-center gap-0.5 text-[10px] font-bold text-secondary hover:underline shrink-0"
-                    >
-                      <span>More</span>
-                      <ArrowUpRight className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-                <div
-                  className="text-xs sm:text-[13px] leading-relaxed text-foreground/90 space-y-1.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-1 [&_hr]:my-2 [&_hr]:border-border/50"
-                  dangerouslySetInnerHTML={{ __html: entry.definitionHtml }}
-                />
-              </article>
-            ))}
-          </div>
-        ) : null}
-      </DisclosureCard>
-
-      {/* Card 2: Commentary (Trusted Live & Offline Expositors) */}
-      <DisclosureCard
-        title="Commentary"
-        subtitle={
-          !openCards.commentary
-            ? activeCommentaryInfo.shortLabel
-            : resolvedVerseCommentary?.isSectionMatch
-              ? `Section vv. ${resolvedVerseCommentary.startVerse}${resolvedVerseCommentary.endVerse ? `–${resolvedVerseCommentary.endVerse}` : '+'}`
-              : activeCommentaryInfo.shortLabel
-        }
-        icon={<ScrollText className="w-4 h-4" />}
-        open={openCards.commentary}
-        onToggle={() => setOpenCards((s) => ({ ...s, commentary: !s.commentary }))}
-        headerAction={
-          resolvedVerseCommentary ? (
-            <button
-              type="button"
-              onClick={() =>
-                onSaveToNote({
-                  topic: `${book.name} ${chapter}:${verse} (${activeCommentaryInfo.shortLabel})`,
-                  source: activeCommentaryInfo.name,
-                  text: resolvedVerseCommentary.text,
-                })
-              }
-              className="px-2.5 py-1 rounded-full bg-surface-low hover:bg-primary/25 text-[10px] font-bold transition-colors"
-            >
-              + Note
-            </button>
-          ) : undefined
-        }
-      >
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="min-w-0 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-            <span>{activeCommentaryInfo.tradition}</span>
-            <span> · {commFromOffline ? 'Offline' : 'Live'}</span>
-          </div>
-          <AppSelect
-            value={activeCommentaryId}
-            onChange={(val) => onChangeCommentary(val as CommentaryId)}
-            ariaLabel="Choose commentary"
-            menuTitle="Bible Commentaries"
-            align="right"
-            menuMinWidth={292}
-            triggerClassName="px-2.5 py-1 text-[11px]"
-            options={COMMENTARIES.map((c) => ({
-              value: c.id,
-              label: c.name,
-              triggerLabel: `${c.shortLabel}${commentaryMeta[c.id] ? ' ✓' : ''}`,
-              hint: `${c.coverageLabel} · ${c.description}`,
-              badge: commentaryMeta[c.id] ? 'Offline' : c.tradition,
-            }))}
-          />
-        </div>
-
-        {commLoading ? (
-          <div className="rounded-xl bg-surface-low/60 p-5 flex items-center justify-center gap-2 text-xs text-muted-foreground">
-            <Loader2 className="w-4 h-4 animate-spin text-primary" />
-            <span>Loading {activeCommentaryInfo.shortLabel}…</span>
-          </div>
-        ) : commError ? (
-          <div className="rounded-xl bg-surface-low/60 p-4 text-center space-y-2">
-            <p className="text-xs text-muted-foreground">{commError}</p>
-            <button
-              type="button"
-              onClick={() => setCommRetryTick((t) => t + 1)}
-              className="px-3 py-1 rounded-full bg-secondary text-secondary-foreground text-[11px] font-bold"
-            >
-              Retry
-            </button>
-          </div>
-        ) : commUnavailable || !commData ? (
-          <div className="rounded-xl bg-surface-low/60 p-3.5 space-y-2.5">
-            <p className="text-xs text-muted-foreground leading-relaxed">
-              {commUnavailable || `${activeCommentaryInfo.shortLabel} has no notes recorded for ${book.name} ${chapter}.`}
-            </p>
-            {fallbackCommentaries.length > 0 && (
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                  Try:
-                </span>
-                {fallbackCommentaries.map((alt) => (
+          {tokensLoading ? (
+            <div className="flex items-center gap-2 text-xs text-muted-foreground py-2">
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <span>Loading original words…</span>
+            </div>
+          ) : tokens.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5">
+              {tokens.map((tok, i) =>
+                tok.strongs ? (
                   <button
-                    key={alt.id}
+                    key={`${tok.strongs}-${i}`}
                     type="button"
-                    onClick={() => onChangeCommentary(alt.id)}
-                    className="px-2.5 py-1 rounded-full bg-card border border-border/60 hover:bg-surface-mid text-[11px] font-bold transition-colors"
+                    onClick={() => {
+                      setSelectedStrongs(tok.strongs!);
+                      void runLexiconLookup(activeDict, tok.strongs!);
+                    }}
+                    className={cn(
+                      'inline-flex items-baseline gap-1 px-2.5 py-1 rounded-xl text-xs font-semibold transition-colors border',
+                      selectedStrongs === tok.strongs
+                        ? 'btn-honey border-transparent shadow-sm'
+                        : 'bg-surface-low hover:bg-surface-mid border-border/40 text-foreground'
+                    )}
                   >
-                    {alt.shortLabel}
+                    <span>{tok.word}</span>
+                    <span className="text-[9px] font-bold opacity-75">{tok.strongs}</span>
                   </button>
-                ))}
-              </div>
-            )}
-          </div>
-        ) : resolvedVerseCommentary ? (
-          <div className="space-y-2.5">
-            {resolvedVerseCommentary.isSectionMatch && (
-              <p className="text-[11px] font-semibold text-muted-foreground">
-                Commenting on {book.name} {chapter}:{resolvedVerseCommentary.startVerse}
-                {resolvedVerseCommentary.endVerse ? `–${resolvedVerseCommentary.endVerse}` : '+'} (covers v.{verse})
-              </p>
-            )}
-            <div className="rounded-xl bg-surface-low/55 border border-border/40 p-3.5 space-y-2">
-              {(() => {
-                const full = resolvedVerseCommentary.text;
-                const isLong = full.length > 950;
-                const displayed =
-                  isLong && !commExpandedFull ? `${full.slice(0, 900).trimEnd()}…` : full;
-                return (
-                  <>
-                    <CommentaryBlocks text={displayed} />
-                    {isLong && (
+                ) : (
+                  <span key={`w-${i}`} className="px-1 py-1 text-xs text-muted-foreground">
+                    {tok.word}
+                  </span>
+                )
+              )}
+            </div>
+          ) : tokensError ? (
+            <div className="flex items-center justify-between gap-3 py-1">
+              <p className="text-xs text-muted-foreground">{tokensError}</p>
+              <button
+                type="button"
+                onClick={() => setTokensRetryTick((t) => t + 1)}
+                className="px-3 py-1 rounded-full bg-secondary text-secondary-foreground text-[11px] font-bold shrink-0"
+              >
+                Retry
+              </button>
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground italic">
+              Original-language word tags aren’t available for this verse yet.
+            </p>
+          )}
+
+          {/* Active lexicon entry */}
+          {dictLoading ? (
+            <div className="rounded-xl bg-surface-low/60 p-5 flex items-center justify-center gap-2 text-xs text-muted-foreground">
+              <Loader2 className="w-4 h-4 animate-spin text-primary" />
+              <span>Looking up in {activeDictInfo.name}…</span>
+            </div>
+          ) : dictError ? (
+            <div className="rounded-xl bg-surface-low/60 p-4 text-xs text-muted-foreground text-center">
+              {dictError}
+            </div>
+          ) : entries.length > 0 ? (
+            <div className="space-y-2.5">
+              {entries.map((entry, idx) => (
+                <article
+                  key={`${entry.source}-${entry.topic}-${idx}`}
+                  className="rounded-xl bg-surface-low/55 border border-border/40 p-3.5 space-y-1.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-extrabold tracking-tight">{entry.topic}</h3>
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                        {activeDictInfo.name} · {fromOffline ? 'Offline' : 'Live'}
+                      </p>
+                    </div>
+                    {onExploreTopicOrWord && (
                       <button
                         type="button"
-                        onClick={() => setCommExpandedFull((v) => !v)}
-                        className="text-[11px] font-bold text-secondary dark:text-primary hover:underline"
+                        onClick={() => onExploreTopicOrWord(entry.topic)}
+                        className="inline-flex items-center gap-0.5 text-[10px] font-bold text-secondary hover:underline shrink-0"
                       >
-                        {commExpandedFull ? 'Show less' : 'Read full note'}
+                        <span>More</span>
+                        <ArrowUpRight className="w-3 h-3" />
                       </button>
                     )}
-                  </>
-                );
-              })()}
+                  </div>
+                  <div
+                    className="text-xs sm:text-[13px] leading-relaxed text-foreground/90 space-y-1.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-1 [&_hr]:my-2 [&_hr]:border-border/50"
+                    dangerouslySetInnerHTML={{ __html: entry.definitionHtml }}
+                  />
+                </article>
+              ))}
             </div>
-            <div className="flex items-center justify-between gap-2 text-[10px] text-muted-foreground px-0.5">
-              <span>{activeCommentaryInfo.licenseLabel}</span>
+          ) : null}
+        </>
+      ),
+    },
+    {
+      id: 'commentary',
+      label: 'Commentary',
+      subtitleClosed: activeCommentaryInfo.shortLabel,
+      subtitleOpen: resolvedVerseCommentary?.isSectionMatch
+        ? `Section vv. ${resolvedVerseCommentary.startVerse}${resolvedVerseCommentary.endVerse ? `–${resolvedVerseCommentary.endVerse}` : '+'}`
+        : activeCommentaryInfo.shortLabel,
+      icon: <ScrollText className="w-4 h-4 shrink-0" />,
+      headerAction: resolvedVerseCommentary ? (
+        <button
+          type="button"
+          onClick={() =>
+            onSaveToNote({
+              topic: `${book.name} ${chapter}:${verse} (${activeCommentaryInfo.shortLabel})`,
+              source: activeCommentaryInfo.name,
+              text: resolvedVerseCommentary.text,
+            })
+          }
+          className="px-2.5 py-1 rounded-full bg-surface-low hover:bg-primary/25 text-[10px] font-bold transition-colors"
+        >
+          + Note
+        </button>
+      ) : undefined,
+      content: (
+        <>
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="min-w-0 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+              <span>{activeCommentaryInfo.tradition}</span>
+              <span> · {commFromOffline ? 'Offline' : 'Live'}</span>
+            </div>
+            <AppSelect
+              value={activeCommentaryId}
+              onChange={(val) => onChangeCommentary(val as CommentaryId)}
+              ariaLabel="Choose commentary"
+              menuTitle="Bible Commentaries"
+              align="right"
+              menuMinWidth={292}
+              triggerClassName="px-2.5 py-1 text-[11px]"
+              options={COMMENTARIES.map((c) => ({
+                value: c.id,
+                label: c.name,
+                triggerLabel: `${c.shortLabel}${commentaryMeta[c.id] ? ' ✓' : ''}`,
+                hint: `${c.coverageLabel} · ${c.description}`,
+                badge: commentaryMeta[c.id] ? 'Offline' : c.tradition,
+              }))}
+            />
+          </div>
+
+          {commLoading ? (
+            <div className="rounded-xl bg-surface-low/60 p-5 flex items-center justify-center gap-2 text-xs text-muted-foreground">
+              <Loader2 className="w-4 h-4 animate-spin text-primary" />
+              <span>Loading {activeCommentaryInfo.shortLabel}…</span>
+            </div>
+          ) : commError ? (
+            <div className="rounded-xl bg-surface-low/60 p-4 text-center space-y-2">
+              <p className="text-xs text-muted-foreground">{commError}</p>
+              <button
+                type="button"
+                onClick={() => setCommRetryTick((t) => t + 1)}
+                className="px-3 py-1 rounded-full bg-secondary text-secondary-foreground text-[11px] font-bold"
+              >
+                Retry
+              </button>
+            </div>
+          ) : commUnavailable || !commData ? (
+            <div className="rounded-xl bg-surface-low/60 p-3.5 space-y-2.5">
+              <p className="text-xs text-muted-foreground leading-relaxed">
+                {commUnavailable || `${activeCommentaryInfo.shortLabel} has no notes recorded for ${book.name} ${chapter}.`}
+              </p>
+              {fallbackCommentaries.length > 0 && (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                    Try:
+                  </span>
+                  {fallbackCommentaries.map((alt) => (
+                    <button
+                      key={alt.id}
+                      type="button"
+                      onClick={() => onChangeCommentary(alt.id)}
+                      className="px-2.5 py-1 rounded-full bg-card border border-border/60 hover:bg-surface-mid text-[11px] font-bold transition-colors"
+                    >
+                      {alt.shortLabel}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : resolvedVerseCommentary ? (
+            <div className="space-y-2.5">
+              {resolvedVerseCommentary.isSectionMatch && (
+                <p className="text-[11px] font-semibold text-muted-foreground">
+                  Commenting on {book.name} {chapter}:{resolvedVerseCommentary.startVerse}
+                  {resolvedVerseCommentary.endVerse ? `–${resolvedVerseCommentary.endVerse}` : '+'} (covers v.{verse})
+                </p>
+              )}
+              <div className="rounded-xl bg-surface-low/55 border border-border/40 p-3.5 space-y-2">
+                {(() => {
+                  const full = resolvedVerseCommentary.text;
+                  const isLong = full.length > 950;
+                  const displayed =
+                    isLong && !commExpandedFull ? `${full.slice(0, 900).trimEnd()}…` : full;
+                  return (
+                    <>
+                      <CommentaryBlocks text={displayed} />
+                      {isLong && (
+                        <button
+                          type="button"
+                          onClick={() => setCommExpandedFull((v) => !v)}
+                          className="text-[11px] font-bold text-secondary dark:text-primary hover:underline"
+                        >
+                          {commExpandedFull ? 'Show less' : 'Read full note'}
+                        </button>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
+              <div className="flex items-center justify-between gap-2 text-[10px] text-muted-foreground px-0.5">
+                <span>{activeCommentaryInfo.licenseLabel}</span>
+                {onOpenCommentariesExplorer && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenCommentariesExplorer(activeCommentaryId)}
+                    className="inline-flex items-center gap-0.5 font-bold text-secondary dark:text-primary hover:underline"
+                  >
+                    <span>Full Chapter Notes</span>
+                    <ArrowUpRight className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-xl bg-surface-low/55 border border-border/40 p-3.5 space-y-2">
+              {commData.intro ? (
+                <>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                    Chapter Overview
+                  </p>
+                  <CommentaryBlocks
+                    text={
+                      commData.intro.length > 650 && !commExpandedFull
+                        ? `${commData.intro.slice(0, 620).trimEnd()}…`
+                        : commData.intro
+                    }
+                  />
+                </>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  No direct note recorded on v.{verse} in {activeCommentaryInfo.shortLabel}.
+                </p>
+              )}
               {onOpenCommentariesExplorer && (
                 <button
                   type="button"
                   onClick={() => onOpenCommentariesExplorer(activeCommentaryId)}
-                  className="inline-flex items-center gap-0.5 font-bold text-secondary dark:text-primary hover:underline"
+                  className="inline-flex items-center gap-0.5 text-[11px] font-bold text-secondary dark:text-primary hover:underline"
                 >
-                  <span>Full Chapter Notes</span>
-                  <ArrowUpRight className="w-3 h-3" />
+                  <span>Open full {book.name} {chapter} commentary</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
                 </button>
               )}
             </div>
-          </div>
-        ) : (
-          <div className="rounded-xl bg-surface-low/55 border border-border/40 p-3.5 space-y-2">
-            {commData.intro ? (
-              <>
-                <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                  Chapter Overview
-                </p>
-                <CommentaryBlocks
-                  text={
-                    commData.intro.length > 650 && !commExpandedFull
-                      ? `${commData.intro.slice(0, 620).trimEnd()}…`
-                      : commData.intro
-                  }
-                />
-              </>
-            ) : (
-              <p className="text-xs text-muted-foreground">
-                No direct note recorded on v.{verse} in {activeCommentaryInfo.shortLabel}.
-              </p>
-            )}
-            {onOpenCommentariesExplorer && (
-              <button
-                type="button"
-                onClick={() => onOpenCommentariesExplorer(activeCommentaryId)}
-                className="inline-flex items-center gap-0.5 text-[11px] font-bold text-secondary dark:text-primary hover:underline"
-              >
-                <span>Open full {book.name} {chapter} commentary</span>
-                <ArrowUpRight className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
-        )}
-      </DisclosureCard>
-
-      {/* Card 3: Related Verses (Online-first Cross-References) */}
-      <DisclosureCard
-        title="Related Verses"
-        subtitle={!openCards.connections ? 'Cross-references & Connection Map' : 'Top 5 quoted'}
-        icon={<GitFork className="w-4 h-4" />}
-        open={openCards.connections}
-        onToggle={() => setOpenCards((s) => ({ ...s, connections: !s.connections }))}
-      >
+          )}
+        </>
+      ),
+    },
+    {
+      id: 'connections',
+      label: 'Related Verses',
+      subtitleClosed: 'Cross-references & Connection Map',
+      subtitleOpen: 'Top 5 quoted',
+      icon: <GitFork className="w-4 h-4 shrink-0" />,
+      content: (
         <CrossReferencesTab
           bookId={bookId}
           chapter={chapter}
@@ -918,34 +1041,31 @@ export function StudyPassageView({
             })
           }
         />
-      </DisclosureCard>
-
-      {/* Card 3: Places in This Chapter */}
-      <DisclosureCard
-        title="Places"
-        subtitle={placesSubtitle}
-        icon={<MapPin className="w-4 h-4" />}
-        open={openCards.places}
-        onToggle={() => setOpenCards((s) => ({ ...s, places: !s.places }))}
-        headerAction={
-          selectedPlace ? (
-            <button
-              type="button"
-              onClick={() =>
-                onSaveToNote({
-                  topic: `${selectedPlace.name} (${book.name} ${chapter})`,
-                  source: 'Bible Atlas',
-                  text: [selectedPlace.comment, selectedPlace.summary].filter(Boolean).join(' — '),
-                })
-              }
-              className="px-2.5 py-1 rounded-full bg-surface-low hover:bg-primary/25 text-[10px] font-bold transition-colors"
-            >
-              + Note
-            </button>
-          ) : undefined
-        }
-      >
-        {!contextData || contextData.places.length === 0 ? (
+      ),
+    },
+    {
+      id: 'places',
+      label: 'Places',
+      subtitleClosed: placesSubtitle,
+      subtitleOpen: placesSubtitle,
+      icon: <MapPin className="w-4 h-4 shrink-0" />,
+      headerAction: selectedPlace ? (
+        <button
+          type="button"
+          onClick={() =>
+            onSaveToNote({
+              topic: `${selectedPlace.name} (${book.name} ${chapter})`,
+              source: 'Bible Atlas',
+              text: [selectedPlace.comment, selectedPlace.summary].filter(Boolean).join(' — '),
+            })
+          }
+          className="px-2.5 py-1 rounded-full bg-surface-low hover:bg-primary/25 text-[10px] font-bold transition-colors"
+        >
+          + Note
+        </button>
+      ) : undefined,
+      content:
+        !contextData || contextData.places.length === 0 ? (
           <div className="space-y-2 text-xs text-muted-foreground">
             <p>
               No specific cities or regions are named directly in {book.name} {chapter}.
@@ -1095,35 +1215,31 @@ export function StudyPassageView({
               </div>
             )}
           </div>
-        )}
-      </DisclosureCard>
-
-      {/* Card 4: People ("Who's in This Chapter") */}
-      <DisclosureCard
-        title="People"
-        subtitle={peopleSubtitle}
-        icon={<Users className="w-4 h-4" />}
-        open={openCards.people}
-        onToggle={() => setOpenCards((s) => ({ ...s, people: !s.people }))}
-        headerAction={
-          selectedPerson ? (
-            <button
-              type="button"
-              onClick={() =>
-                onSaveToNote({
-                  topic: `${selectedPerson.name} (${book.name} ${chapter})`,
-                  source: 'Bible People',
-                  text: selectedPerson.summary || `${selectedPerson.name} appears in ${book.name} ${chapter}.`,
-                })
-              }
-              className="px-2.5 py-1 rounded-full bg-surface-low hover:bg-primary/25 text-[10px] font-bold transition-colors"
-            >
-              + Note
-            </button>
-          ) : undefined
-        }
-      >
-        {!contextData || contextData.people.length === 0 ? (
+        ),
+    },
+    {
+      id: 'people',
+      label: 'People',
+      subtitleClosed: peopleSubtitle,
+      subtitleOpen: peopleSubtitle,
+      icon: <Users className="w-4 h-4 shrink-0" />,
+      headerAction: selectedPerson ? (
+        <button
+          type="button"
+          onClick={() =>
+            onSaveToNote({
+              topic: `${selectedPerson.name} (${book.name} ${chapter})`,
+              source: 'Bible People',
+              text: selectedPerson.summary || `${selectedPerson.name} appears in ${book.name} ${chapter}.`,
+            })
+          }
+          className="px-2.5 py-1 rounded-full bg-surface-low hover:bg-primary/25 text-[10px] font-bold transition-colors"
+        >
+          + Note
+        </button>
+      ) : undefined,
+      content:
+        !contextData || contextData.people.length === 0 ? (
           <p className="text-xs text-muted-foreground">
             No named individuals detected in {book.name} {chapter}. Try downloading the full Study Pack in Library for complete verse-level people tagging.
           </p>
@@ -1164,88 +1280,247 @@ export function StudyPassageView({
               </div>
             )}
           </div>
-        )}
-      </DisclosureCard>
+        ),
+    },
+    {
+      id: 'when',
+      label: 'When',
+      subtitleClosed: whenSubtitle,
+      subtitleOpen: whenSubtitle,
+      icon: <Clock className="w-4 h-4 shrink-0" />,
+      content: contextData ? (
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <span
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-white text-[11px] font-bold"
+              style={{ backgroundColor: contextData.era.color }}
+            >
+              <span>{contextData.era.label}</span>
+              <span className="opacity-85">· {contextData.era.rangeLabel}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => onOpenTimelineAtEra(contextData.era.id)}
+              className="inline-flex items-center gap-0.5 text-[11px] font-bold text-secondary hover:underline"
+            >
+              <span>Open Timeline</span>
+              <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
 
-      {/* Card 5: When (Historical Timeline Context) */}
-      <DisclosureCard
-        title="When"
-        subtitle={whenSubtitle}
-        icon={<Clock className="w-4 h-4" />}
-        open={openCards.when}
-        onToggle={() => setOpenCards((s) => ({ ...s, when: !s.when }))}
-      >
-        {contextData && (
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <span
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-white text-[11px] font-bold"
-                style={{ backgroundColor: contextData.era.color }}
-              >
-                <span>{contextData.era.label}</span>
-                <span className="opacity-85">· {contextData.era.rangeLabel}</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => onOpenTimelineAtEra(contextData.era.id)}
-                className="inline-flex items-center gap-0.5 text-[11px] font-bold text-secondary hover:underline"
-              >
-                <span>Open Timeline</span>
-                <ArrowUpRight className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            {contextData.events.length > 0 && (
-              <div className="space-y-1.5">
-                {contextData.events.map((ev: BiblicalEvent) => (
-                  <div
-                    key={ev.id}
-                    className="rounded-xl bg-surface-low/65 px-3 py-2 flex items-center justify-between gap-2"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-[10px] font-extrabold text-muted-foreground">
-                        {ev.yearLabel}
-                        {ev.duration ? ` · ${ev.duration}` : ''}
-                      </p>
-                      <p className="text-xs font-bold leading-snug">{ev.title}</p>
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0">
+          {contextData.events.length > 0 && (
+            <div className="space-y-1.5">
+              {contextData.events.map((ev: BiblicalEvent) => (
+                <div
+                  key={ev.id}
+                  className="rounded-xl bg-surface-low/65 px-3 py-2 flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-extrabold text-muted-foreground">
+                      {ev.yearLabel}
+                      {ev.duration ? ` · ${ev.duration}` : ''}
+                    </p>
+                    <p className="text-xs font-bold leading-snug">{ev.title}</p>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSaveToNote({
+                          topic: `${ev.title} (${ev.yearLabel})`,
+                          source: contextData.era.label,
+                          text: `${ev.title} took place around ${ev.yearLabel} during ${contextData.era.label}.`,
+                        })
+                      }
+                      className="px-2 py-1 rounded-full bg-background border border-border/50 hover:bg-primary/25 text-[10px] font-bold transition-colors"
+                    >
+                      + Note
+                    </button>
+                    {ev.bookId && ev.chapter && ev.verse && onOpenVerse && (
                       <button
                         type="button"
                         onClick={() =>
-                          onSaveToNote({
-                            topic: `${ev.title} (${ev.yearLabel})`,
-                            source: contextData.era.label,
-                            text: `${ev.title} took place around ${ev.yearLabel} during ${contextData.era.label}.`,
+                          onOpenVerse({
+                            bookId: ev.bookId!,
+                            chapter: ev.chapter!,
+                            verse: ev.verse!,
                           })
                         }
-                        className="px-2 py-1 rounded-full bg-background border border-border/50 hover:bg-primary/25 text-[10px] font-bold transition-colors"
+                        className="px-2 py-1 rounded-full bg-background border border-border/50 text-[10px] font-bold hover:bg-surface-mid"
                       >
-                        + Note
+                        Read
                       </button>
-                      {ev.bookId && ev.chapter && ev.verse && onOpenVerse && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onOpenVerse({
-                              bookId: ev.bookId!,
-                              chapter: ev.chapter!,
-                              verse: ev.verse!,
-                            })
-                          }
-                          className="px-2 py-1 rounded-full bg-background border border-border/50 text-[10px] font-bold hover:bg-surface-mid"
-                        >
-                          Read
-                        </button>
-                      )}
-                    </div>
+                    )}
                   </div>
-                ))}
-              </div>
-            )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : null,
+    },
+  ];
+
+  return (
+    <div className="space-y-3">
+      {/* Shared Passage Bar */}
+      <StudyPassageBar
+        bookId={bookId}
+        chapter={chapter}
+        verse={verse}
+        verseCount={chapterVerses.length || 30}
+        verseText={verseText}
+        verseLoading={verseLoading}
+        version={version}
+        allowPicker={allowPicker}
+        allNotes={allNotes}
+        onOpenPicker={onOpenPicker}
+        onPrevVerse={() => void handlePrevVerse()}
+        onNextVerse={handleNextVerse}
+        onOpenInBible={
+          onOpenVerse ? () => onOpenVerse({ bookId, chapter, verse }) : undefined
+        }
+        onOpenNote={onOpenNote}
+      />
+
+      {/* Lightweight Book Guide Disclosure (<details>) */}
+      <details className="study-details rounded-2xl bg-card border border-border/60 overflow-hidden">
+        <summary className="study-summary px-4 py-2.5 flex items-center justify-between gap-2 text-xs">
+          <div className="flex items-baseline gap-2 flex-wrap min-w-0">
+            <BookOpen className="w-3.5 h-3.5 text-secondary dark:text-primary shrink-0 self-center" />
+            <span className="font-extrabold shrink-0">Book Guide · {book.name}</span>
+            <span className="text-[11px] text-muted-foreground leading-snug">
+              {intro.author} · {intro.date}
+            </span>
           </div>
-        )}
-      </DisclosureCard>
+          <ChevronDown className="study-disclosure-chevron w-4 h-4 text-muted-foreground shrink-0" />
+        </summary>
+        <div className="px-4 pb-3.5 pt-2 border-t border-border/40 space-y-2.5">
+          <div className="flex items-start justify-between gap-2">
+            <p className="text-xs leading-relaxed text-foreground/90">{intro.theme}</p>
+            <button
+              type="button"
+              onClick={() =>
+                onSaveToNote({
+                  topic: `${book.name} Overview`,
+                  source: `${intro.category} · ${intro.date}`,
+                  text: `${intro.theme} Key verse: ${intro.keyVerse}. Outline: ${intro.outline.join('; ')}.`,
+                })
+              }
+              className="px-2.5 py-1 rounded-full bg-surface-low hover:bg-primary/25 text-[10px] font-bold shrink-0 transition-colors"
+            >
+              + Note
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5 text-[10px]">
+            <span className="px-2 py-0.5 rounded-full bg-surface-low font-bold text-foreground">
+              Key Verse: {intro.keyVerse}
+            </span>
+            {intro.outline.map((part) => (
+              <span
+                key={part}
+                className="px-2 py-0.5 rounded-full bg-surface-low/70 text-muted-foreground font-medium"
+              >
+                {part}
+              </span>
+            ))}
+          </div>
+        </div>
+      </details>
+
+      {studyLayout === 'tabs' ? (
+        <div
+          data-study-tabs-zone="true"
+          onTouchStart={handleTabZoneTouchStart}
+          onTouchEnd={handleTabZoneTouchEnd}
+          onTouchCancel={() => {
+            tabSwipeStartRef.current = null;
+          }}
+        >
+          {/* Dynamic Icon-Based Section Tabs (inactive tabs collapse to icon only) */}
+          <div
+            role="tablist"
+            data-study-tablist="true"
+            aria-label="Passage study sections"
+            onKeyDown={handleSectionTabKeyDown}
+            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5"
+          >
+            {sectionsConfig.map((sec) => {
+              const isActive = activeSectionTab === sec.id;
+              const tabId = `${tabBaseId}-tab-${sec.id}`;
+              return (
+                <button
+                  key={sec.id}
+                  ref={(el) => {
+                    tabBtnRefs.current[sec.id] = el;
+                  }}
+                  type="button"
+                  role="tab"
+                  id={tabId}
+                  aria-selected={isActive}
+                  aria-label={sec.label}
+                  title={sec.label}
+                  tabIndex={isActive ? 0 : -1}
+                  onClick={() => selectSectionTab(sec.id)}
+                  className={cn(
+                    'min-h-9 py-1 rounded-full inline-flex items-center justify-center gap-1.5 text-xs font-bold transition-all duration-200 overflow-hidden whitespace-nowrap shrink-0',
+                    isActive
+                      ? 'px-3.5 bg-secondary text-secondary-foreground'
+                      : 'w-9 bg-surface-low text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  {sec.icon}
+                  {isActive && <span>{sec.label}</span>}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Active Study Section Panel (no outer gaps between hidden panels) */}
+          <div className="mt-3">
+            {sectionsConfig.map((sec) => {
+              const isActive = activeSectionTab === sec.id;
+              const tabId = `${tabBaseId}-tab-${sec.id}`;
+              const panelId = `${tabBaseId}-panel-${sec.id}`;
+              return (
+                <StudyTabPanel
+                  key={sec.id}
+                  id={panelId}
+                  tabId={tabId}
+                  active={isActive}
+                  slideDirection={tabSlideDir}
+                  onBeforeMatch={() => selectSectionTab(sec.id)}
+                  title={sec.label}
+                  subtitle={sec.subtitleOpen}
+                  icon={sec.icon}
+                  headerAction={sec.headerAction}
+                >
+                  {sec.content}
+                </StudyTabPanel>
+              );
+            })}
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {sectionsConfig.map((sec) => {
+            const isOpen = openCards[sec.id];
+            return (
+              <DisclosureCard
+                key={sec.id}
+                title={sec.label}
+                subtitle={isOpen ? sec.subtitleOpen : sec.subtitleClosed}
+                icon={sec.icon}
+                open={isOpen}
+                onToggle={() => setOpenCards((s) => ({ ...s, [sec.id]: !s[sec.id] }))}
+                headerAction={sec.headerAction}
+              >
+                {sec.content}
+              </DisclosureCard>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

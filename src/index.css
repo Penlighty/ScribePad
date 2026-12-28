@@ -669,3 +669,34 @@ dialog.sp-dialog::backdrop {
   100% { background-position: -200% 0; }
 }
 
+@keyframes sp-study-tab-from-right {
+  from {
+    opacity: 0.35;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes sp-study-tab-from-left {
+  from {
+    opacity: 0.35;
+    transform: translateX(-18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .study-tab-enter-next {
+    animation: sp-study-tab-from-right 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .study-tab-enter-prev {
+    animation: sp-study-tab-from-left 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+

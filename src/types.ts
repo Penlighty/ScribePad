@@ -47,6 +47,7 @@ export type AppFont = 'sans' | 'serif' | 'mono' | 'script';
 export type ReaderAlign = 'left' | 'center';
 export type HomeViewMode = 'list' | 'grid';
 export type NotesSortMode = 'modified' | 'created' | 'name' | 'size';
+export type StudyPassageLayout = 'stack' | 'tabs';
 
 export const PRESET_TAGS: string[] = [
   'Sermon',
@@ -63,6 +64,7 @@ export interface AppSettings {
   theme: ThemeMode;
   appFontSize?: number;         // 13 - 24 px (Global App UI: Home, Study, Notes list, menus)
   appFont?: AppFont;            // sans | serif | mono | script (Global App UI)
+  studyPassageLayout?: StudyPassageLayout; // 'stack' (accordion cards) | 'tabs' (compact icon tabs + swipe)
   fontSize: number;             // 13 - 24 px (Bible)
   readerFont: ReaderFont;
   readerFontWeight?: number;    // 400 - 700 (Bible)
