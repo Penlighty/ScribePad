@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   Compass,
@@ -180,6 +180,29 @@ export function DictionaryPage({
 
   // Subtle confirmation toast when saving any study snippet to a Note
   const [savedToast, setSavedToast] = useState<string | null>(null);
+
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const subHeaderRef = useRef<HTMLElement | null>(null);
+
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    const hdr = subHeaderRef.current;
+    if (!root || !hdr) return;
+    const syncTop = () => {
+      const h = hdr.getBoundingClientRect().height;
+      if (h > 0) {
+        root.style.setProperty('--study-sticky-top', `${Math.round(h)}px`);
+      }
+    };
+    syncTop();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(syncTop);
+      ro.observe(hdr);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', syncTop);
+    return () => window.removeEventListener('resize', syncTop);
+  }, [embedded]);
 
   const activeBook = getBookById(selectedBookId);
   const version = initialVerse?.version || 'NKJV';
@@ -365,9 +388,9 @@ export function DictionaryPage({
   };
 
   return (
-    <div className="min-h-full bg-background flex flex-col">
+    <div ref={rootRef} className="min-h-full bg-background flex flex-col">
       {/* Compact Single-Row Sub-Header */}
-      <header className="sticky top-0 z-20 bg-background/92 backdrop-blur-md border-b border-border/50">
+      <header ref={subHeaderRef} className="sticky top-0 z-20 bg-background/92 backdrop-blur-md border-b border-border/50">
         {!embedded ? (
           <div className="max-w-xl mx-auto px-4 h-13 flex items-center justify-between gap-2 py-2">
             <CircleBackButton onClick={onBack} ariaLabel="Back" size="sm" />
@@ -471,7 +494,7 @@ export function DictionaryPage({
         )}
       </header>
 
-      <main className="w-full max-w-xl mx-auto px-4 py-4 pb-20 space-y-3.5 flex-1">
+      <main className="w-full max-w-xl mx-auto px-4 pt-4 pb-3 space-y-3.5 flex-1 flex flex-col">
         {/* Non-blocking One-Time Study Pack Offline Prompt */}
         {!showLibrary && !promptDismissed && missingCoreBundle && (
           <section
@@ -545,6 +568,7 @@ export function DictionaryPage({
           <div
             role="tabpanel"
             aria-labelledby={isGlobal ? 'study-tab-passage' : undefined}
+            className="flex-1 flex flex-col"
           >
             <StudyPassageView
               bookId={selectedBookId}

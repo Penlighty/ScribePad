@@ -292,7 +292,11 @@ export function StudyPassageView({
   const lexicons = useMemo(() => DICTIONARIES.filter((d) => d.isLexicon), []);
   const tabBaseId = useId();
   const tabBtnRefs = useRef<Partial<Record<StudySectionId, HTMLButtonElement | null>>>({});
+  const tabsZoneRef = useRef<HTMLDivElement | null>(null);
   const tabSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  // Book Guide expanded by default when opened, still collapsible by tapping summary
+  const [bookGuideOpen, setBookGuideOpen] = useState(true);
 
   // Icon-tabs mode state (when studyLayout === 'tabs')
   const [activeSectionTab, setActiveSectionTab] = useState<StudySectionId>('meaning');
@@ -304,6 +308,24 @@ export function StudyPassageView({
     if (nextIdx !== curIdx) {
       setTabSlideDir(nextIdx > curIdx ? 'next' : 'prev');
       setActiveSectionTab(nextId);
+
+      // If user scrolled past the tabs bar while reading a long section, bring top of new section cleanly below sticky bar
+      if (studyLayout === 'tabs') {
+        requestAnimationFrame(() => {
+          const zone = tabsZoneRef.current;
+          if (!zone) return;
+          const zoneTop = zone.getBoundingClientRect().top;
+          const stickyTop =
+            parseFloat(getComputedStyle(zone).getPropertyValue('--study-sticky-top')) || 52;
+          const scroller = zone.closest('.overflow-y-auto') as HTMLElement | null;
+          if (scroller) {
+            const targetViewportTop = scroller.getBoundingClientRect().top + stickyTop;
+            if (zoneTop < targetViewportTop - 2) {
+              scroller.scrollBy({ top: zoneTop - targetViewportTop, behavior: 'smooth' });
+            }
+          }
+        });
+      }
     }
     if (focusTab) {
       requestAnimationFrame(() => {
@@ -631,13 +653,14 @@ export function StudyPassageView({
     if (idx === -1) return;
     if (e.key === 'ArrowRight') {
       e.preventDefault();
-      selectSectionTab(STUDY_SECTIONS[(idx + 1) % STUDY_SECTIONS.length].id, true);
+      if (idx < STUDY_SECTIONS.length - 1) {
+        selectSectionTab(STUDY_SECTIONS[idx + 1].id, true);
+      }
     } else if (e.key === 'ArrowLeft') {
       e.preventDefault();
-      selectSectionTab(
-        STUDY_SECTIONS[(idx - 1 + STUDY_SECTIONS.length) % STUDY_SECTIONS.length].id,
-        true
-      );
+      if (idx > 0) {
+        selectSectionTab(STUDY_SECTIONS[idx - 1].id, true);
+      }
     } else if (e.key === 'Home') {
       e.preventDefault();
       selectSectionTab(STUDY_SECTIONS[0].id, true);
@@ -1362,7 +1385,7 @@ export function StudyPassageView({
   ];
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-3 flex-1 flex flex-col">
       {/* Shared Passage Bar */}
       <StudyPassageBar
         bookId={bookId}
@@ -1383,8 +1406,12 @@ export function StudyPassageView({
         onOpenNote={onOpenNote}
       />
 
-      {/* Lightweight Book Guide Disclosure (<details>) */}
-      <details className="study-details rounded-2xl bg-card border border-border/60 overflow-hidden">
+      {/* Lightweight Book Guide Disclosure (<details>) — expanded by default when opened */}
+      <details
+        open={bookGuideOpen}
+        onToggle={(e) => setBookGuideOpen(e.currentTarget.open)}
+        className="study-details rounded-2xl bg-card border border-border/60 overflow-hidden"
+      >
         <summary className="study-summary px-4 py-2.5 flex items-center justify-between gap-2 text-xs">
           <div className="flex items-baseline gap-2 flex-wrap min-w-0">
             <BookOpen className="w-3.5 h-3.5 text-secondary dark:text-primary shrink-0 self-center" />
@@ -1430,54 +1457,62 @@ export function StudyPassageView({
 
       {studyLayout === 'tabs' ? (
         <div
+          ref={tabsZoneRef}
           data-study-tabs-zone="true"
+          className="flex-1 flex flex-col pb-16"
           onTouchStart={handleTabZoneTouchStart}
           onTouchEnd={handleTabZoneTouchEnd}
           onTouchCancel={() => {
             tabSwipeStartRef.current = null;
           }}
         >
-          {/* Dynamic Icon-Based Section Tabs (inactive tabs collapse to icon only) */}
+          {/* Sticky Dynamic Icon-Based Section Tabs (inactive tabs collapse to icon only) */}
           <div
-            role="tablist"
-            data-study-tablist="true"
-            aria-label="Passage study sections"
-            onKeyDown={handleSectionTabKeyDown}
-            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5"
+            data-study-sticky-bar="true"
+            className="sticky z-10 -mx-4 px-4 py-1.5 bg-background/95 backdrop-blur-md border-b border-border/40"
+            style={{ top: 'var(--study-sticky-top, 52px)' }}
           >
-            {sectionsConfig.map((sec) => {
-              const isActive = activeSectionTab === sec.id;
-              const tabId = `${tabBaseId}-tab-${sec.id}`;
-              return (
-                <button
-                  key={sec.id}
-                  ref={(el) => {
-                    tabBtnRefs.current[sec.id] = el;
-                  }}
-                  type="button"
-                  role="tab"
-                  id={tabId}
-                  aria-selected={isActive}
-                  aria-label={sec.label}
-                  title={sec.label}
-                  tabIndex={isActive ? 0 : -1}
-                  onClick={() => selectSectionTab(sec.id)}
-                  className={cn(
-                    'min-h-9 py-1 rounded-full inline-flex items-center justify-center gap-1.5 text-xs font-bold transition-all duration-200 overflow-hidden whitespace-nowrap shrink-0',
-                    isActive
-                      ? 'px-3.5 bg-secondary text-secondary-foreground'
-                      : 'w-9 bg-surface-low text-muted-foreground hover:text-foreground'
-                  )}
-                >
-                  {sec.icon}
-                  {isActive && <span>{sec.label}</span>}
-                </button>
-              );
-            })}
+            <div
+              role="tablist"
+              data-study-tablist="true"
+              aria-label="Passage study sections"
+              onKeyDown={handleSectionTabKeyDown}
+              className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5"
+            >
+              {sectionsConfig.map((sec) => {
+                const isActive = activeSectionTab === sec.id;
+                const tabId = `${tabBaseId}-tab-${sec.id}`;
+                return (
+                  <button
+                    key={sec.id}
+                    ref={(el) => {
+                      tabBtnRefs.current[sec.id] = el;
+                    }}
+                    type="button"
+                    role="tab"
+                    id={tabId}
+                    aria-selected={isActive}
+                    aria-label={sec.label}
+                    title={sec.label}
+                    tabIndex={isActive ? 0 : -1}
+                    onClick={() => selectSectionTab(sec.id)}
+                    className={cn(
+                      'min-h-9 py-1 rounded-full inline-flex items-center justify-center gap-1.5 text-xs font-bold transition-all duration-200 overflow-hidden whitespace-nowrap shrink-0',
+                      isActive
+                        ? 'px-3.5 bg-secondary text-secondary-foreground'
+                        : 'w-9 bg-surface-low text-muted-foreground hover:text-foreground'
+                    )}
+                  >
+                    {sec.icon}
+                    {isActive && <span>{sec.label}</span>}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Active Study Section Panel (no outer gaps between hidden panels) */}
-          <div className="mt-3">
+          <div className="mt-2.5">
             {sectionsConfig.map((sec) => {
               const isActive = activeSectionTab === sec.id;
               const tabId = `${tabBaseId}-tab-${sec.id}`;
