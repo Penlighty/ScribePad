@@ -3,11 +3,17 @@
 @tailwind utilities;
 
 @font-face {
-  font-family: 'Caveat';
+  font-family: 'Excalifont';
   font-style: normal;
-  font-weight: 400 700;
+  font-weight: 400;
   font-display: swap;
-  src: url('/fonts/Caveat.woff2') format('woff2');
+  src: url('/fonts/Excalifont.woff2') format('woff2');
+}
+
+@layer utilities {
+  .font-script {
+    font-size-adjust: from-font;
+  }
 }
 
 @layer base {

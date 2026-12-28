@@ -172,7 +172,7 @@ export function App() {
       sans: 'Inter, system-ui, -apple-system, sans-serif',
       serif: 'Newsreader, Georgia, serif',
       mono: '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace',
-      script: 'Caveat, cursive',
+      script: '"Excalifont", cursive',
     } as const;
     const activeAppFont = settings.appFont ?? 'sans';
     root.style.setProperty('--sp-app-font-family', fontMap[activeAppFont] || fontMap.sans);
