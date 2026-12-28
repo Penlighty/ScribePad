@@ -456,6 +456,9 @@ export function BiblePane({
       .filter((v) => sorted.includes(v.verse))
       .map((v) => (sorted.length > 1 ? `[${v.verse}] ${v.text}` : v.text))
       .join(' ');
+    const appliedColor = sorted
+      .map((v) => verseHighlights[makeHighlightKey(activeVersion, bookId, chapter, v)])
+      .find((c): c is HighlightColor => Boolean(c));
 
     onCreateAnchor({
       reference,
@@ -465,7 +468,7 @@ export function BiblePane({
       verses: sorted,
       version: activeVersion.toUpperCase(),
       textSnapshot,
-      color: selectedColor,
+      color: appliedColor || selectedColor,
       mode,
     });
 
@@ -1412,11 +1415,28 @@ export function BiblePane({
         };
         const primaryColors: HighlightColor[] = ['yellow', 'green', 'blue'];
         const extraColors: HighlightColor[] = ['orange', 'pink', 'purple'];
+        const appliedHighlightColors = Array.from(
+          new Set(
+            selectedVerses
+              .map((v) => verseHighlights[makeHighlightKey(activeVersion, bookId, chapter, v)])
+              .filter((c): c is HighlightColor => Boolean(c))
+          )
+        );
+        const allSelectedShareColor =
+          appliedHighlightColors.length === 1 &&
+          selectedVerses.every(
+            (v) =>
+              verseHighlights[makeHighlightKey(activeVersion, bookId, chapter, v)] ===
+              appliedHighlightColors[0]
+          );
+        const hasExtraAppliedColor = appliedHighlightColors.some((c) => extraColors.includes(c));
+        const showAllHighlightColors = expandColors || hasExtraAppliedColor;
 
         return (
           <div className="shrink-0 z-30 rounded-t-[26px] bg-card border-t border-border/50 sheet-shadow sheet-enter">
             {/* Drag/Close handle */}
             <button
+              type="button"
               onClick={() => {
                 setSelectedVerses([]);
                 setExpandColors(false);
@@ -1431,9 +1451,17 @@ export function BiblePane({
             </button>
 
             {/* Horizontally scrollable single row of color capsule + rounded icon+label tiles */}
-            <div className="flex items-stretch gap-2 px-3.5 pt-1 pb-3.5 overflow-x-auto hide-scrollbar">
+            <div
+              role="toolbar"
+              aria-label="Verse highlight and actions"
+              className="flex items-stretch gap-2 px-3.5 pt-1 pb-3.5 overflow-x-auto hide-scrollbar"
+            >
               {/* Color Capsule */}
-              <div className="shrink-0 flex items-center gap-2 px-3 py-2 rounded-2xl bg-surface-low">
+              <div
+                role="group"
+                aria-label="Highlight colors"
+                className="shrink-0 flex items-center gap-2 px-3 py-2 rounded-2xl bg-surface-low"
+              >
                 <button
                   type="button"
                   onClick={() => {
@@ -1443,41 +1471,78 @@ export function BiblePane({
                       verses: selectedVerses,
                       version: activeVersion,
                     });
-                    setSelectedVerses([]);
-                    setExpandColors(false);
                   }}
-                  className="w-8 h-8 rounded-full shrink-0 border border-foreground/30 bg-card hover:bg-surface-mid text-foreground/75 flex items-center justify-center transition-transform active:scale-90"
+                  className={cn(
+                    'w-8 h-8 rounded-full shrink-0 border bg-card hover:bg-surface-mid flex items-center justify-center transition-transform active:scale-90',
+                    appliedHighlightColors.length > 0
+                      ? 'border-foreground/55 text-foreground'
+                      : 'border-foreground/25 text-foreground/65'
+                  )}
                   title="Clear highlight"
                   aria-label="Clear highlight"
                 >
-                  <X className="w-3.5 h-3.5 stroke-[2.2]" />
+                  <X className="w-3.5 h-3.5 stroke-[2.2]" aria-hidden="true" />
                 </button>
-                {(expandColors ? [...primaryColors, ...extraColors] : primaryColors).map((c) => (
+                {(showAllHighlightColors ? [...primaryColors, ...extraColors] : primaryColors).map((c) => {
+                  const isApplied = appliedHighlightColors.includes(c);
+                  const canToggleOff = allSelectedShareColor && isApplied;
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      aria-pressed={isApplied}
+                      aria-label={
+                        canToggleOff
+                          ? `Remove ${HIGHLIGHT_COLORS[c].label} highlight`
+                          : `Highlight ${HIGHLIGHT_COLORS[c].label}`
+                      }
+                      onClick={() => {
+                        if (canToggleOff) {
+                          onRemoveHighlight?.({
+                            bookId,
+                            chapter,
+                            verses: selectedVerses,
+                            version: activeVersion,
+                          });
+                        } else {
+                          setSelectedColor(c);
+                          onApplyVerseHighlight?.({
+                            version: activeVersion,
+                            bookId,
+                            chapter,
+                            verses: selectedVerses,
+                            color: c,
+                          });
+                        }
+                      }}
+                      className={cn(
+                        'w-8 h-8 rounded-full shrink-0 transition-transform active:scale-90 hover:scale-105 flex items-center justify-center',
+                        HIGHLIGHT_COLORS[c].dot,
+                        isApplied &&
+                          'ring-2 ring-offset-2 ring-offset-surface-low ring-foreground scale-105'
+                      )}
+                      title={
+                        canToggleOff
+                          ? `Remove ${HIGHLIGHT_COLORS[c].label} highlight`
+                          : `Highlight ${HIGHLIGHT_COLORS[c].label}`
+                      }
+                    >
+                      {isApplied && (
+                        <Check
+                          className="w-3.5 h-3.5 text-foreground/90 stroke-[2.6]"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+                {!showAllHighlightColors && (
                   <button
-                    key={c}
-                    onClick={() => {
-                      setSelectedColor(c);
-                      onApplyVerseHighlight?.({
-                        version: activeVersion,
-                        bookId,
-                        chapter,
-                        verses: selectedVerses,
-                        color: c,
-                      });
-                    }}
-                    className={cn(
-                      'w-8 h-8 rounded-full shrink-0 transition-transform active:scale-90',
-                      HIGHLIGHT_COLORS[c].dot,
-                      selectedColor === c && 'ring-2 ring-offset-2 ring-foreground/60 scale-105'
-                    )}
-                    title={`Highlight ${HIGHLIGHT_COLORS[c].label}`}
-                  />
-                ))}
-                {!expandColors && (
-                  <button
+                    type="button"
                     onClick={() => setExpandColors(true)}
                     className="flex items-center -space-x-2 pl-1 pr-0.5 py-1 hover:opacity-80 transition-opacity shrink-0"
                     title="More highlight colors"
+                    aria-label="More highlight colors"
                   >
                     <span className="w-4 h-4 rounded-full bg-[#e68a5c] ring-1 ring-surface-low" />
                     <span className="w-4 h-4 rounded-full bg-[#e26d9f] ring-1 ring-surface-low" />

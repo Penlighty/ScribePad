@@ -6,6 +6,7 @@ import {
   ArrowUpDown,
   Bold,
   BookOpen,
+  Check,
   ChevronDown,
   ChevronUp,
   Eraser,
@@ -105,6 +106,280 @@ const UNDERLINE_HEX: Record<HighlightColor, string> = {
   purple: '#8d6ee8',
   yellow: '#e0a82e',
 };
+
+interface ActiveEditorFormats {
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  strike: boolean;
+  heading: 'H1' | 'H2' | 'H3' | null;
+  link: boolean;
+  ul: boolean;
+  ol: boolean;
+  blockquote: boolean;
+  highlights: HighlightColor[];
+}
+
+const EMPTY_ACTIVE_FORMATS: ActiveEditorFormats = {
+  bold: false,
+  italic: false,
+  underline: false,
+  strike: false,
+  heading: null,
+  link: false,
+  ul: false,
+  ol: false,
+  blockquote: false,
+  highlights: [],
+};
+
+function parseCssColorToRgb(colorStr: string | null | undefined): [number, number, number] | null {
+  if (!colorStr) return null;
+  const s = colorStr.trim().toLowerCase();
+  if (!s || s === 'transparent' || s === 'none' || s === 'inherit' || s === 'initial') {
+    return null;
+  }
+  const rgbaMatch = s.match(
+    /^rgba?\(\s*(\d+(?:\.\d+)?)\s*[,\s]\s*(\d+(?:\.\d+)?)\s*[,\s]\s*(\d+(?:\.\d+)?)(?:\s*[,/]\s*([\d.]+))?\s*\)$/
+  );
+  if (rgbaMatch) {
+    const alpha = rgbaMatch[4] !== undefined ? parseFloat(rgbaMatch[4]) : 1;
+    if (alpha <= 0.01) return null;
+    return [Number(rgbaMatch[1]), Number(rgbaMatch[2]), Number(rgbaMatch[3])];
+  }
+  const hexMatch = s.match(/^#([0-9a-f]{6})$/);
+  if (hexMatch) {
+    const n = parseInt(hexMatch[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  return null;
+}
+
+const HIGHLIGHT_RGB_ENTRIES: [HighlightColor, [number, number, number]][] = (
+  Object.entries(HIGHLIGHT_HEX) as [HighlightColor, string][]
+).map(([k, hex]) => [k, parseCssColorToRgb(hex) || [0, 0, 0]]);
+
+function matchHighlightColor(colorStr: string | null | undefined): HighlightColor | null {
+  const rgb = parseCssColorToRgb(colorStr);
+  if (!rgb) return null;
+  let best: HighlightColor | null = null;
+  let bestDist = Infinity;
+  for (const [key, target] of HIGHLIGHT_RGB_ENTRIES) {
+    const dr = rgb[0] - target[0];
+    const dg = rgb[1] - target[1];
+    const db = rgb[2] - target[2];
+    const dist = dr * dr + dg * dg + db * db;
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = key;
+    }
+  }
+  return bestDist <= 250 ? best : null;
+}
+
+function findEnclosingHighlightSpan(node: Node | null, root: HTMLElement): HTMLElement | null {
+  let cur: HTMLElement | null =
+    node?.nodeType === Node.ELEMENT_NODE ? (node as HTMLElement) : node?.parentElement || null;
+  while (cur && cur !== root) {
+    if (cur.classList.contains('sp-scripture-block')) return null;
+    if (matchHighlightColor(cur.style?.backgroundColor)) {
+      return cur;
+    }
+    cur = cur.parentElement;
+  }
+  return null;
+}
+
+function detectActiveEditorFormats(
+  root: HTMLElement,
+  range: Range | null
+): ActiveEditorFormats {
+  if (!range || !root.contains(range.startContainer)) {
+    return EMPTY_ACTIVE_FORMATS;
+  }
+
+  const startEl =
+    range.startContainer.nodeType === Node.ELEMENT_NODE
+      ? (range.startContainer as HTMLElement)
+      : range.startContainer.parentElement;
+
+  if (startEl?.closest('.sp-scripture-block')) {
+    return EMPTY_ACTIVE_FORMATS;
+  }
+
+  let heading: 'H1' | 'H2' | 'H3' | null = null;
+  let blockquote = false;
+  let ul = false;
+  let ol = false;
+  let link = false;
+
+  // Inspect block & list hierarchy walking upward from selection start
+  let cur: HTMLElement | null = startEl;
+  let foundList = false;
+  while (cur && cur !== root) {
+    const tag = cur.tagName;
+    if (!heading && (tag === 'H1' || tag === 'H2' || tag === 'H3')) {
+      heading = tag;
+    }
+    if (tag === 'BLOCKQUOTE') {
+      blockquote = true;
+    }
+    if (!foundList && (tag === 'UL' || tag === 'OL')) {
+      foundList = true;
+      if (tag === 'UL') ul = true;
+      else ol = true;
+    }
+    if (tag === 'A' && cur.hasAttribute('href')) {
+      link = true;
+    }
+    cur = cur.parentElement;
+  }
+
+  const highlights = new Set<HighlightColor>();
+  const inspectInlineChain = (node: Node | null) => {
+    let n: HTMLElement | null =
+      node?.nodeType === Node.ELEMENT_NODE ? (node as HTMLElement) : node?.parentElement || null;
+    let nodeBold = false;
+    let nodeItalic = false;
+    let nodeUnder = false;
+    let nodeStrike = false;
+
+    while (n && n !== root && !n.classList.contains('sp-scripture-block')) {
+      const tag = n.tagName;
+      if (tag === 'B' || tag === 'STRONG') nodeBold = true;
+      else if (tag === 'I' || tag === 'EM') nodeItalic = true;
+      else if (tag === 'U') nodeUnder = true;
+      else if (tag === 'S' || tag === 'STRIKE' || tag === 'DEL') nodeStrike = true;
+      else if (tag === 'A' && n.hasAttribute('href')) link = true;
+
+      if (n.style) {
+        if (n.style.fontWeight === 'bold' || Number(n.style.fontWeight) >= 600) nodeBold = true;
+        if (n.style.fontStyle === 'italic') nodeItalic = true;
+        if (n.style.textDecorationLine?.includes('underline') || n.style.textDecoration?.includes('underline')) {
+          if (!n.classList.contains('sp-inline-ref')) nodeUnder = true;
+        }
+        if (n.style.textDecorationLine?.includes('line-through') || n.style.textDecoration?.includes('line-through')) {
+          nodeStrike = true;
+        }
+        const matched = matchHighlightColor(n.style.backgroundColor);
+        if (matched) highlights.add(matched);
+      }
+      if (tag === 'SPAN' || tag === 'FONT' || tag === 'MARK') {
+        const compBg = window.getComputedStyle(n).backgroundColor;
+        const matchedComp = matchHighlightColor(compBg);
+        if (matchedComp) highlights.add(matchedComp);
+      }
+      n = n.parentElement;
+    }
+
+    return { nodeBold, nodeItalic, nodeUnder, nodeStrike };
+  };
+
+  let domBold = false;
+  let domItalic = false;
+  let domUnder = false;
+  let domStrike = false;
+
+  if (range.collapsed) {
+    const res = inspectInlineChain(range.startContainer);
+    domBold = res.nodeBold;
+    domItalic = res.nodeItalic;
+    domUnder = res.nodeUnder;
+    domStrike = res.nodeStrike;
+  } else {
+    const ancestor =
+      range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
+        ? range.commonAncestorContainer
+        : range.commonAncestorContainer.parentElement || root;
+    const walker = document.createTreeWalker(ancestor, NodeFilter.SHOW_TEXT);
+    let anyBold = false;
+    let anyItalic = false;
+    let anyUnder = false;
+    let anyStrike = false;
+    let allBold = true;
+    let allItalic = true;
+    let allUnder = true;
+    let allStrike = true;
+    let touchedAny = false;
+
+    let t = walker.nextNode() as Text | null;
+    while (t) {
+      const len = t.nodeValue?.length ?? 0;
+      const isEdgeBefore = t === range.startContainer && range.startOffset >= len;
+      const isEdgeAfter = t === range.endContainer && range.endOffset <= 0;
+      if (len > 0 && !isEdgeBefore && !isEdgeAfter && range.intersectsNode(t)) {
+        const hasVisibleChars = (t.nodeValue || '').trim().length > 0;
+        const res = inspectInlineChain(t);
+        if (hasVisibleChars || range.startContainer === range.endContainer) {
+          touchedAny = true;
+          if (res.nodeBold) anyBold = true;
+          else allBold = false;
+          if (res.nodeItalic) anyItalic = true;
+          else allItalic = false;
+          if (res.nodeUnder) anyUnder = true;
+          else allUnder = false;
+          if (res.nodeStrike) anyStrike = true;
+          else allStrike = false;
+        }
+      }
+      t = walker.nextNode() as Text | null;
+    }
+
+    if (touchedAny) {
+      domBold = anyBold && allBold;
+      domItalic = anyItalic && allItalic;
+      domUnder = anyUnder && allUnder;
+      domStrike = anyStrike && allStrike;
+    } else {
+      const res = inspectInlineChain(range.startContainer);
+      domBold = res.nodeBold;
+      domItalic = res.nodeItalic;
+      domUnder = res.nodeUnder;
+      domStrike = res.nodeStrike;
+    }
+  }
+
+  // Combine with live queryCommandState when selection is currently inside editorRoot
+  const sel = window.getSelection();
+  const isLiveSelection = Boolean(
+    sel && sel.rangeCount > 0 && root.contains(sel.getRangeAt(0).commonAncestorContainer)
+  );
+  let cmdBold = false;
+  let cmdItalic = false;
+  let cmdUnder = false;
+  let cmdStrike = false;
+  let cmdUl = false;
+  let cmdOl = false;
+
+  if (isLiveSelection) {
+    try {
+      cmdBold = document.queryCommandState('bold');
+      cmdItalic = document.queryCommandState('italic');
+      cmdUnder = document.queryCommandState('underline');
+      cmdStrike = document.queryCommandState('strikeThrough');
+      cmdUl = document.queryCommandState('insertUnorderedList');
+      cmdOl = document.queryCommandState('insertOrderedList');
+      const cmdBg = document.queryCommandValue('backColor');
+      const matchedCmdBg = matchHighlightColor(cmdBg);
+      if (matchedCmdBg) highlights.add(matchedCmdBg);
+    } catch {
+      // ignore
+    }
+  }
+
+  return {
+    bold: cmdBold || domBold,
+    italic: cmdItalic || domItalic,
+    underline: cmdUnder || domUnder,
+    strike: cmdStrike || domStrike,
+    heading,
+    link,
+    ul: ul || cmdUl,
+    ol: ol || cmdOl,
+    blockquote,
+    highlights: Array.from(highlights),
+  };
+}
 
 function escapeHTML(str: string): string {
   return str
@@ -999,6 +1274,7 @@ export function NoteEditorPane({
 
   const [toolbarExpanded, setToolbarExpanded] = useState(true);
   const [showHighlights, setShowHighlights] = useState(false);
+  const [activeFormats, setActiveFormats] = useState<ActiveEditorFormats>(EMPTY_ACTIVE_FORMATS);
   const [showTagPicker, setShowTagPicker] = useState(false);
   const [newTagDraft, setNewTagDraft] = useState('');
   const [showMoreMenu, setShowMoreMenu] = useState(false);
@@ -1658,6 +1934,7 @@ export function NoteEditorPane({
         }
       }
       updateActiveInlineRef();
+      refreshActiveFormats();
 
       onUpdateNote({
         ...note,
@@ -1720,6 +1997,39 @@ export function NoteEditorPane({
     noteHistoryStore.set(note.id, nextState);
     applyHistorySnapshot(nextEntry);
     syncHistoryButtons(note.id);
+  };
+
+  const refreshActiveFormats = (rangeOverride?: Range | null) => {
+    const el = editorRef.current;
+    if (!el) return;
+    let range: Range | null = rangeOverride ?? null;
+    if (!range) {
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+        range = sel.getRangeAt(0);
+      } else if (savedRangeRef.current && el.contains(savedRangeRef.current.startContainer)) {
+        range = savedRangeRef.current;
+      }
+    }
+    const next = detectActiveEditorFormats(el, range);
+    setActiveFormats((prev) => {
+      if (
+        prev.bold === next.bold &&
+        prev.italic === next.italic &&
+        prev.underline === next.underline &&
+        prev.strike === next.strike &&
+        prev.heading === next.heading &&
+        prev.link === next.link &&
+        prev.ul === next.ul &&
+        prev.ol === next.ol &&
+        prev.blockquote === next.blockquote &&
+        prev.highlights.length === next.highlights.length &&
+        prev.highlights.every((c, i) => c === next.highlights[i])
+      ) {
+        return prev;
+      }
+      return next;
+    });
   };
 
   const updateActiveInlineRef = () => {
@@ -1789,6 +2099,7 @@ export function NoteEditorPane({
         }
       }
       updateActiveInlineRef();
+      refreshActiveFormats(range);
     };
     document.addEventListener('selectionchange', onSelectionChange);
     return () => document.removeEventListener('selectionchange', onSelectionChange);
@@ -1840,6 +2151,7 @@ export function NoteEditorPane({
         const persistedDesc = savedCaretByNote.get(note.id);
         savedRangeRef.current = persistedDesc ? resolveRangeFromDescriptor(el, persistedDesc) : null;
         setActiveInlineRef(null);
+        setActiveFormats(EMPTY_ACTIVE_FORMATS);
         lastCommitWasTypingRef.current = false;
         lastTypingPushAtRef.current = 0;
         forceDiscreteNextInputRef.current = false;
@@ -2475,29 +2787,81 @@ export function NoteEditorPane({
       document.execCommand(command, false, value);
     });
     saveSelection();
+    refreshActiveFormats();
     emitEditorContent('discrete');
   };
 
   const applyHighlight = (color: HighlightColor) => {
+    const el = editorRef.current;
     const selection = window.getSelection();
-    if (!selection || selection.isCollapsed) return;
-    editorRef.current?.focus();
+    if (!el || !selection || selection.rangeCount === 0) return;
+    if (selection.isCollapsed) {
+      const span = findEnclosingHighlightSpan(selection.anchorNode, el);
+      if (!span) return;
+      el.focus();
+      span.style.backgroundColor = HIGHLIGHT_HEX[color];
+      saveSelection();
+      refreshActiveFormats();
+      emitEditorContent('discrete');
+      return;
+    }
+    el.focus();
     runWithQuoteFormatAllowed(() => {
       document.execCommand('hiliteColor', false, HIGHLIGHT_HEX[color]);
     });
     saveSelection();
+    refreshActiveFormats();
     emitEditorContent('discrete');
   };
 
   const clearHighlight = () => {
+    const el = editorRef.current;
     const selection = window.getSelection();
-    if (!selection || selection.isCollapsed) return;
-    editorRef.current?.focus();
+    if (!el || !selection || selection.rangeCount === 0) return;
+    el.focus();
+
+    if (selection.isCollapsed) {
+      const span = findEnclosingHighlightSpan(selection.anchorNode, el);
+      if (!span) return;
+      const caretDesc = getCaretDescriptorIn(el);
+      span.style.backgroundColor = '';
+      if (span.getAttribute('style')?.trim() === '') {
+        span.removeAttribute('style');
+      }
+      if (span.tagName === 'SPAN' && span.attributes.length === 0 && span.parentNode) {
+        while (span.firstChild) {
+          span.parentNode.insertBefore(span.firstChild, span);
+        }
+        span.remove();
+      }
+      if (caretDesc) setCaretDescriptorIn(el, caretDesc);
+      saveSelection();
+      refreshActiveFormats();
+      emitEditorContent('discrete');
+      return;
+    }
+
     runWithQuoteFormatAllowed(() => {
       document.execCommand('hiliteColor', false, 'transparent');
       document.execCommand('backColor', false, 'transparent');
+      // Strip residual transparent spans inside selection if Chromium leaves empty inline wrappers
+      const curSel = window.getSelection();
+      const range = curSel && curSel.rangeCount > 0 ? curSel.getRangeAt(0) : null;
+      if (range) {
+        el.querySelectorAll('span[style*="background"]').forEach((node) => {
+          const spanEl = node as HTMLElement;
+          if (!range.intersectsNode(spanEl)) return;
+          if (!matchHighlightColor(spanEl.style.backgroundColor)) {
+            spanEl.style.backgroundColor = '';
+            if (spanEl.getAttribute('style')?.trim() === '') {
+              spanEl.removeAttribute('style');
+            }
+          }
+        });
+      }
     });
     saveSelection();
+    refreshActiveFormats();
     emitEditorContent('discrete');
   };
 
@@ -2508,6 +2872,7 @@ export function NoteEditorPane({
       document.execCommand('hiliteColor', false, 'transparent');
     });
     saveSelection();
+    refreshActiveFormats();
     emitEditorContent('discrete');
   };
 
@@ -2515,12 +2880,63 @@ export function NoteEditorPane({
     if (isSelectionInsideQuote()) return;
     editorRef.current?.focus();
     const block = (document.queryCommandValue('formatBlock') || '').toLowerCase();
-    if (block.includes(level.toLowerCase())) {
+    if (activeFormats.heading === level || block.includes(level.toLowerCase())) {
       document.execCommand('formatBlock', false, 'P');
     } else {
       document.execCommand('formatBlock', false, level);
     }
     saveSelection();
+    refreshActiveFormats();
+    emitEditorContent('discrete');
+  };
+
+  const toggleBlockquote = () => {
+    if (isSelectionInsideQuote()) return;
+    const el = editorRef.current;
+    if (!el) return;
+    el.focus();
+    const sel = window.getSelection();
+    const anchorEl =
+      sel && sel.rangeCount > 0
+        ? sel.anchorNode?.nodeType === Node.ELEMENT_NODE
+          ? (sel.anchorNode as HTMLElement)
+          : sel.anchorNode?.parentElement
+        : null;
+    const existingBq = anchorEl?.closest('blockquote') as HTMLElement | null;
+    const isInBq = Boolean(
+      existingBq && el.contains(existingBq) && !existingBq.closest('.sp-scripture-block')
+    );
+    runWithQuoteFormatAllowed(() => {
+      if (isInBq && existingBq) {
+        document.execCommand('formatBlock', false, 'P');
+        if (existingBq.isConnected && el.contains(existingBq)) {
+          const caretDesc = getCaretDescriptorIn(el);
+          const parent = existingBq.parentNode;
+          if (parent) {
+            const frag = document.createDocumentFragment();
+            while (existingBq.firstChild) {
+              const child = existingBq.firstChild;
+              if (
+                child.nodeType === Node.ELEMENT_NODE &&
+                ['P', 'DIV'].includes((child as HTMLElement).tagName)
+              ) {
+                frag.appendChild(child);
+              } else {
+                const p = document.createElement('p');
+                p.appendChild(child);
+                frag.appendChild(p);
+              }
+            }
+            parent.replaceChild(frag, existingBq);
+            if (caretDesc) setCaretDescriptorIn(el, caretDesc);
+          }
+        }
+      } else {
+        document.execCommand('formatBlock', false, 'BLOCKQUOTE');
+      }
+    });
+    saveSelection();
+    refreshActiveFormats();
     emitEditorContent('discrete');
   };
 
@@ -3218,6 +3634,7 @@ export function NoteEditorPane({
                 reconcileInlineRefsAtSelection();
                 updateActiveInlineRef();
                 saveSelection();
+                refreshActiveFormats();
                 emitEditorContent();
               }
             }}
@@ -3248,6 +3665,7 @@ export function NoteEditorPane({
                 updateActiveInlineRef();
               }
               saveSelection();
+              refreshActiveFormats();
               emitEditorContent();
             }}
             onPaste={(e) => {
@@ -3264,19 +3682,25 @@ export function NoteEditorPane({
               reconcileInlineRefsAtSelection({ forceAutoLink: true });
               updateActiveInlineRef();
               saveSelection();
+              refreshActiveFormats();
               emitEditorContent('discrete');
             }}
             onKeyUp={() => {
               saveSelection();
               updateActiveInlineRef();
+              refreshActiveFormats();
             }}
             onMouseUp={() => {
               saveSelection();
               updateActiveInlineRef();
+              refreshActiveFormats();
             }}
             onTouchEnd={() => {
               saveSelection();
-              window.setTimeout(updateActiveInlineRef, 0);
+              window.setTimeout(() => {
+                updateActiveInlineRef();
+                refreshActiveFormats();
+              }, 0);
             }}
             onBlur={() => {
               if (editorRef.current) {
@@ -3576,46 +4000,97 @@ export function NoteEditorPane({
             </button>
 
             {/* Single horizontally scrollable row: Highlight capsule + icon/label tiles */}
-            <div className="flex items-stretch gap-2 px-3.5 pt-1 pb-2 overflow-x-auto hide-scrollbar">
+            <div
+              role="toolbar"
+              aria-label="Note formatting tools"
+              className="flex items-stretch gap-2 px-3.5 pt-1 pb-2 overflow-x-auto hide-scrollbar"
+            >
               {/* Highlight Color Capsule (clear X circle + color circles + expand cluster) */}
-              <div className="shrink-0 flex items-center gap-2 px-3 py-2 rounded-2xl bg-surface-low">
+              <div
+                role="group"
+                aria-label="Highlight colors"
+                className="shrink-0 flex items-center gap-2 px-3 py-2 rounded-2xl bg-surface-low"
+              >
                 <button
                   type="button"
                   onMouseDown={(e) => {
                     e.preventDefault();
                     clearHighlight();
                   }}
-                  className="w-8 h-8 rounded-full shrink-0 border border-foreground/30 bg-card hover:bg-surface-mid text-foreground/75 flex items-center justify-center transition-transform active:scale-90"
+                  className={cn(
+                    'w-8 h-8 rounded-full shrink-0 border bg-card hover:bg-surface-mid flex items-center justify-center transition-transform active:scale-90',
+                    activeFormats.highlights.length > 0
+                      ? 'border-foreground/55 text-foreground'
+                      : 'border-foreground/25 text-foreground/65'
+                  )}
                   title="Clear highlight"
                   aria-label="Clear highlight"
                 >
-                  <X className="w-3.5 h-3.5 stroke-[2.2]" />
+                  <X className="w-3.5 h-3.5 stroke-[2.2]" aria-hidden="true" />
                 </button>
-                {(showHighlights
-                  ? (['yellow', 'green', 'blue', 'orange', 'pink', 'purple'] as HighlightColor[])
-                  : (['yellow', 'green', 'blue'] as HighlightColor[])
-                ).map((c) => (
+                {(
+                  showHighlights ||
+                  activeFormats.highlights.some(
+                    (c) => c === 'orange' || c === 'pink' || c === 'purple'
+                  )
+                    ? (['yellow', 'green', 'blue', 'orange', 'pink', 'purple'] as HighlightColor[])
+                    : (['yellow', 'green', 'blue'] as HighlightColor[])
+                ).map((c) => {
+                  const isActiveHighlight = activeFormats.highlights.includes(c);
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      aria-pressed={isActiveHighlight}
+                      aria-label={
+                        isActiveHighlight
+                          ? `Remove ${HIGHLIGHT_COLORS[c].label} highlight`
+                          : `Highlight ${HIGHLIGHT_COLORS[c].label}`
+                      }
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        if (isActiveHighlight) {
+                          clearHighlight();
+                        } else {
+                          applyHighlight(c);
+                        }
+                      }}
+                      className={cn(
+                        'w-8 h-8 rounded-full shrink-0 transition-transform active:scale-90 hover:scale-105 flex items-center justify-center',
+                        HIGHLIGHT_COLORS[c].dot,
+                        isActiveHighlight &&
+                          'ring-2 ring-offset-2 ring-offset-surface-low ring-foreground scale-105'
+                      )}
+                      title={
+                        isActiveHighlight
+                          ? `Remove ${HIGHLIGHT_COLORS[c].label} highlight`
+                          : `Highlight ${HIGHLIGHT_COLORS[c].label}`
+                      }
+                    >
+                      {isActiveHighlight && (
+                        <Check
+                          className="w-3.5 h-3.5 text-foreground/90 stroke-[2.6]"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+                {!(
+                  showHighlights ||
+                  activeFormats.highlights.some(
+                    (c) => c === 'orange' || c === 'pink' || c === 'purple'
+                  )
+                ) && (
                   <button
-                    key={c}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      applyHighlight(c);
-                    }}
-                    className={cn(
-                      'w-8 h-8 rounded-full shrink-0 transition-transform active:scale-90 hover:scale-105',
-                      HIGHLIGHT_COLORS[c].dot
-                    )}
-                    title={`Highlight ${HIGHLIGHT_COLORS[c].label}`}
-                  />
-                ))}
-                {!showHighlights && (
-                  <button
+                    type="button"
                     onMouseDown={(e) => {
                       e.preventDefault();
                       setShowHighlights(true);
                     }}
                     className="flex items-center -space-x-2 pl-1 pr-0.5 py-1 hover:opacity-80 transition-opacity shrink-0"
                     title="More highlight colors"
+                    aria-label="More highlight colors"
                   >
                     <span className="w-4 h-4 rounded-full bg-[#e68a5c] ring-1 ring-surface-low" />
                     <span className="w-4 h-4 rounded-full bg-[#e26d9f] ring-1 ring-surface-low" />
@@ -3660,6 +4135,8 @@ export function NoteEditorPane({
 
               {/* Bible Quick-Toggle Tile (opens/closes resizable Bible below on portrait or side-by-side on landscape) */}
               <button
+                type="button"
+                aria-pressed={isBibleOpen}
                 onMouseDown={(e) => {
                   e.preventDefault();
                   saveSelection();
@@ -3678,45 +4155,68 @@ export function NoteEditorPane({
               </button>
 
               {/* Formatting Action Tiles */}
-              {[
-                { label: 'Bold', icon: Bold, onClick: () => runCmd('bold') },
-                { label: 'Italic', icon: Italic, onClick: () => runCmd('italic') },
-                { label: 'Under', icon: Underline, onClick: () => runCmd('underline') },
-                { label: 'Strike', icon: Strikethrough, onClick: () => runCmd('strikeThrough') },
-                { label: 'H1', icon: Heading1, onClick: () => toggleHeadingLevel('H1') },
-                { label: 'H2', icon: Heading2, onClick: () => toggleHeadingLevel('H2') },
-                { label: 'H3', icon: Heading3, onClick: () => toggleHeadingLevel('H3') },
-                { label: 'Link', icon: Link2, onClick: openLinkModal },
-                { label: 'Bullets', icon: List, onClick: () => runCmd('insertUnorderedList') },
-                { label: 'Numbers', icon: ListOrdered, onClick: () => runCmd('insertOrderedList') },
-                { label: 'Quote', icon: Quote, onClick: () => runCmd('formatBlock', 'BLOCKQUOTE') },
-                { label: 'Clear', icon: Eraser, onClick: clearFormatting },
-                { label: 'Undo', icon: Undo2, onClick: handleUndo, disabled: !canUndo },
-                { label: 'Redo', icon: Redo2, onClick: handleRedo, disabled: !canRedo },
-              ].map((item) => {
-                const Icon = item.icon;
-                return (
-                  <button
-                    key={item.label}
-                    type="button"
-                    disabled={item.disabled}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      if (!item.disabled) item.onClick();
-                    }}
-                    className={cn(
-                      'shrink-0 min-w-[60px] px-2.5 py-2 rounded-2xl flex flex-col items-center justify-center gap-1 transition-colors',
-                      item.disabled
-                        ? 'bg-surface-low/60 text-muted-foreground/40 cursor-not-allowed'
-                        : 'bg-surface-low hover:bg-surface-mid active:scale-95'
-                    )}
-                    title={item.label}
-                  >
-                    <Icon className="w-4 h-4" />
-                    <span className="text-[10px] font-semibold">{item.label}</span>
-                  </button>
-                );
-              })}
+              <div role="group" aria-label="Text formatting" className="contents">
+                {(
+                  [
+                    { label: 'Bold', icon: Bold, onClick: () => runCmd('bold'), isToggle: true, active: activeFormats.bold },
+                    { label: 'Italic', icon: Italic, onClick: () => runCmd('italic'), isToggle: true, active: activeFormats.italic },
+                    { label: 'Under', icon: Underline, onClick: () => runCmd('underline'), isToggle: true, active: activeFormats.underline },
+                    { label: 'Strike', icon: Strikethrough, onClick: () => runCmd('strikeThrough'), isToggle: true, active: activeFormats.strike },
+                    { label: 'H1', icon: Heading1, onClick: () => toggleHeadingLevel('H1'), isToggle: true, active: activeFormats.heading === 'H1' },
+                    { label: 'H2', icon: Heading2, onClick: () => toggleHeadingLevel('H2'), isToggle: true, active: activeFormats.heading === 'H2' },
+                    { label: 'H3', icon: Heading3, onClick: () => toggleHeadingLevel('H3'), isToggle: true, active: activeFormats.heading === 'H3' },
+                    {
+                      label: 'Link',
+                      icon: Link2,
+                      onClick: () => (activeFormats.link ? runCmd('unlink') : openLinkModal()),
+                      isToggle: true,
+                      active: activeFormats.link,
+                      title: activeFormats.link ? 'Remove link' : 'Link',
+                    },
+                    { label: 'Bullets', icon: List, onClick: () => runCmd('insertUnorderedList'), isToggle: true, active: activeFormats.ul },
+                    { label: 'Numbers', icon: ListOrdered, onClick: () => runCmd('insertOrderedList'), isToggle: true, active: activeFormats.ol },
+                    { label: 'Quote', icon: Quote, onClick: toggleBlockquote, isToggle: true, active: activeFormats.blockquote },
+                    { label: 'Clear', icon: Eraser, onClick: clearFormatting, isToggle: false, active: false },
+                    { label: 'Undo', icon: Undo2, onClick: handleUndo, disabled: !canUndo, isToggle: false, active: false },
+                    { label: 'Redo', icon: Redo2, onClick: handleRedo, disabled: !canRedo, isToggle: false, active: false },
+                  ] as {
+                    label: string;
+                    icon: React.ElementType;
+                    onClick: () => void;
+                    disabled?: boolean;
+                    isToggle: boolean;
+                    active: boolean;
+                    title?: string;
+                  }[]
+                ).map((item) => {
+                  const Icon = item.icon;
+                  const isActive = item.isToggle && item.active;
+                  return (
+                    <button
+                      key={item.label}
+                      type="button"
+                      disabled={item.disabled}
+                      aria-pressed={item.isToggle ? item.active : undefined}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        if (!item.disabled) item.onClick();
+                      }}
+                      className={cn(
+                        'shrink-0 min-w-[60px] px-2.5 py-2 rounded-2xl flex flex-col items-center justify-center gap-1 transition-colors',
+                        item.disabled
+                          ? 'bg-surface-low/60 text-muted-foreground/40 cursor-not-allowed'
+                          : isActive
+                            ? 'bg-secondary text-secondary-foreground ring-2 ring-primary/50 shadow-sm active:scale-95'
+                            : 'bg-surface-low hover:bg-surface-mid active:scale-95'
+                      )}
+                      title={item.title ?? item.label}
+                    >
+                      <Icon className="w-4 h-4" aria-hidden="true" />
+                      <span className="text-[10px] font-semibold">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <button
