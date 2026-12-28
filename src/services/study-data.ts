@@ -14,6 +14,7 @@
 
 import { BIBLE_BOOKS } from '@/services/bible';
 import { getBookIntro } from '@/data/book-intros';
+import { readDeviceFileSafe, writeDeviceFileChunked } from '@/lib/streaming-json';
 
 export type StudyPackId = 'places' | 'timeline' | 'crossrefs' | 'people' | 'chapters';
 
@@ -896,13 +897,7 @@ export async function downloadStudyPack(
   const fs = getCapFS();
   if (fs) {
     try {
-      await fs.writeFile({
-        path: `${DEVICE_DIR}/${info.filename}`,
-        directory: 'DOCUMENTS',
-        data: text,
-        encoding: 'utf8',
-        recursive: true,
-      });
+      await writeDeviceFileChunked(fs, `${DEVICE_DIR}/${info.filename}`, text);
     } catch {
       // ignore mirror failures; IndexedDB already has the processed pack
     }
@@ -955,13 +950,9 @@ async function tryUpgradePackFromDeviceOrOnline<T>(
   const fs = getCapFS();
   if (fs && info) {
     try {
-      const file = await fs.readFile({
-        path: `${DEVICE_DIR}/${info.filename}`,
-        directory: 'DOCUMENTS',
-        encoding: 'utf8',
-      });
-      if (file?.data) {
-        const parsed = parser(file.data);
+      const data = await readDeviceFileSafe(fs, `${DEVICE_DIR}/${info.filename}`);
+      if (data) {
+        const parsed = parser(data);
         await idbSet(id, parsed);
         const allMeta = getDownloadedStudyMeta();
         if (allMeta[id]) {

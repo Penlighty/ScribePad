@@ -6,6 +6,8 @@
  * for instant (<2ms) offline chapter loading & offline keyword search.
  */
 
+import { readDeviceFileSafe, writeDeviceFileChunked } from '@/lib/streaming-json';
+
 const DB_NAME = 'scribepad_offline_bibles_v1';
 const STORE_NAME = 'translations';
 const META_KEY = 'scribepad_offline_meta_v1';
@@ -242,13 +244,7 @@ async function saveBibleToDevice(ver: string, chapters: Record<string, OfflineVe
   const fs = getCapFS();
   if (!fs) return;
   try {
-    await fs.writeFile({
-      path: `${BIBLES_DIR}/${ver}.json`,
-      data: JSON.stringify(chapters),
-      directory: 'DOCUMENTS',
-      encoding: 'utf8',
-      recursive: true,
-    });
+    await writeDeviceFileChunked(fs, `${BIBLES_DIR}/${ver}.json`, JSON.stringify(chapters));
     await fs.writeFile({
       path: BIBLES_META_FILE,
       data: JSON.stringify(allMeta, null, 2),
@@ -336,12 +332,8 @@ export async function hydrateOfflineBiblesFromDevice(): Promise<string[]> {
     const db = await openDB();
     for (const ver of missingVersions) {
       try {
-        const f = await fs.readFile({
-          path: `${BIBLES_DIR}/${ver}.json`,
-          directory: 'DOCUMENTS',
-          encoding: 'utf8',
-        });
-        const chapters = JSON.parse(f?.data || '{}') as Record<string, OfflineVerse[]>;
+        const raw = await readDeviceFileSafe(fs, `${BIBLES_DIR}/${ver}.json`);
+        const chapters = JSON.parse(raw || '{}') as Record<string, OfflineVerse[]>;
         if (!chapters || Object.keys(chapters).length === 0) continue;
 
         await new Promise<void>((resolve, reject) => {

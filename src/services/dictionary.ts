@@ -12,6 +12,11 @@
  */
 
 import DOMPurify from 'dompurify';
+import {
+  readDeviceFileSafe,
+  streamJsonArrayItems,
+  writeDeviceFileChunked,
+} from '@/lib/streaming-json';
 
 export type DictionaryId = 'BDBT' | 'SECE' | 'SCGES' | 'EASTON';
 
@@ -38,6 +43,7 @@ export interface DownloadedDictMeta {
   downloadedAt: string;
   entryCount: number;
   sizeBytes: number;
+  shardCount?: number;
 }
 
 export interface StrongsWordToken {
@@ -91,6 +97,8 @@ export const DICTIONARIES: DictionaryInfo[] = [
 
 const DB_NAME = 'scribepad_dictionaries_v1';
 const STORE_NAME = 'dicts';
+const SHARD_STORE = 'shards';
+const DICT_SHARD_SIZE = 600;
 const META_KEY = 'scribepad_dict_meta_v1';
 const DEVICE_DIR = 'ScribePad/dictionaries';
 const DIRECT_BASE = 'https://bolls.life';
@@ -119,11 +127,14 @@ function openDB(): Promise<IDBDatabase> {
       reject(new Error('Offline storage is unavailable on this device.'));
       return;
     }
-    const req = indexedDB.open(DB_NAME, 1);
+    const req = indexedDB.open(DB_NAME, 2);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         db.createObjectStore(STORE_NAME);
+      }
+      if (!db.objectStoreNames.contains(SHARD_STORE)) {
+        db.createObjectStore(SHARD_STORE);
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -198,6 +209,45 @@ interface StoredRawItem {
   definition: string;
 }
 
+async function putDictShardToIDB(
+  db: IDBDatabase,
+  id: DictionaryId,
+  shardIndex: number,
+  items: StoredRawItem[]
+): Promise<void> {
+  const key = `${id}::${shardIndex}`;
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(SHARD_STORE, 'readwrite');
+    tx.objectStore(SHARD_STORE).put(items, key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error('Failed to save dictionary shard'));
+  });
+}
+
+async function deleteDictionaryData(id: DictionaryId): Promise<void> {
+  try {
+    const db = await openDB();
+    const stores: string[] = [];
+    if (db.objectStoreNames.contains(SHARD_STORE)) stores.push(SHARD_STORE);
+    if (db.objectStoreNames.contains(STORE_NAME)) stores.push(STORE_NAME);
+    if (stores.length > 0) {
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(stores, 'readwrite');
+        if (stores.includes(SHARD_STORE)) {
+          tx.objectStore(SHARD_STORE).delete(IDBKeyRange.bound(`${id}::`, `${id}::\uffff`));
+        }
+        if (stores.includes(STORE_NAME)) {
+          tx.objectStore(STORE_NAME).delete(id);
+        }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+    }
+  } catch {
+    // ignore
+  }
+}
+
 export async function downloadDictionary(
   id: DictionaryId,
   onProgress?: (pct: number) => void
@@ -228,109 +278,139 @@ export async function downloadDictionary(
     throw lastErr instanceof Error ? lastErr : new Error(`Could not download ${info.shortLabel}`);
   }
 
-  let rawText = '';
-  const reader = res.body?.getReader();
+  const db = await openDB();
+  const fs = getCapFS();
   const expected = Number(res.headers.get('content-length') || info.expectedBytes);
-  if (reader) {
-    const decoder = new TextDecoder();
-    let read = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        read += value.byteLength;
-        rawText += decoder.decode(value, { stream: true });
-        if (onProgress && expected > 0) {
-          onProgress(Math.min(96, Math.round((read * 100) / expected)));
-        }
+
+  await deleteDictionaryData(id);
+  if (fs) {
+    try {
+      await fs.rmdir({ path: `${DEVICE_DIR}/${id}`, directory: 'DOCUMENTS', recursive: true });
+    } catch {
+      // ignore if absent
+    }
+  }
+
+  let shardBuffer: StoredRawItem[] = [];
+  let shardCount = 0;
+  let entryCount = 0;
+  let androidMirrorOk = Boolean(fs);
+
+  const flushShard = async () => {
+    if (shardBuffer.length === 0) return;
+    const shardToSave = shardBuffer;
+    const shardIdx = shardCount;
+    shardBuffer = [];
+    shardCount++;
+    entryCount += shardToSave.length;
+
+    await putDictShardToIDB(db, id, shardIdx, shardToSave);
+
+    if (fs && androidMirrorOk) {
+      try {
+        await writeDeviceFileChunked(
+          fs,
+          `${DEVICE_DIR}/${id}/${shardIdx}.json`,
+          JSON.stringify(shardToSave)
+        );
+      } catch {
+        androidMirrorOk = false;
       }
     }
-    rawText += decoder.decode();
-  } else {
-    rawText = await res.text();
-  }
+  };
 
-  const parsed = JSON.parse(rawText);
-  let normalized: StoredRawItem[] = [];
+  let totalBytes = 0;
+  try {
+    const streamed = await streamJsonArrayItems(
+      res,
+      null,
+      expected,
+      async (itemsJson, _bytesRead, pct) => {
+        for (const itemJson of itemsJson) {
+          let row: any;
+          try {
+            row = JSON.parse(itemJson);
+          } catch {
+            continue;
+          }
+          const topic =
+            id === 'EASTON'
+              ? String(row?.fields?.termLabel || row?.fields?.dictLookup || '').trim()
+              : String(row?.topic || '').trim();
+          const definition =
+            id === 'EASTON'
+              ? String(row?.fields?.dictText || '').trim()
+              : String(row?.definition || '').trim();
 
-  if (id === 'EASTON') {
-    if (Array.isArray(parsed)) {
-      normalized = parsed
-        .map((row: any) => ({
-          topic: String(row?.fields?.termLabel || row?.fields?.dictLookup || '').trim(),
-          definition: String(row?.fields?.dictText || '').trim(),
-        }))
-        .filter((x) => x.topic && x.definition);
+          if (!topic || !definition) continue;
+          shardBuffer.push({ topic, definition });
+          if (shardBuffer.length >= DICT_SHARD_SIZE) {
+            await flushShard();
+          }
+        }
+
+        if (onProgress) {
+          onProgress(Math.min(98, Math.max(1, Math.round(pct * 0.98))));
+        }
+      }
+    );
+
+    totalBytes = streamed.totalBytes;
+    await flushShard();
+
+    if (entryCount === 0) {
+      throw new Error(`Invalid data received for ${info.shortLabel}`);
     }
-  } else if (Array.isArray(parsed)) {
-    normalized = parsed
-      .map((row: any) => ({
-        topic: String(row?.topic || '').trim(),
-        definition: String(row?.definition || '').trim(),
-      }))
-      .filter((x) => x.topic && x.definition);
+  } catch (err) {
+    await deleteDictionaryData(id);
+    if (fs) {
+      try {
+        await fs.rmdir({ path: `${DEVICE_DIR}/${id}`, directory: 'DOCUMENTS', recursive: true });
+      } catch {
+        // ignore
+      }
+    }
+    throw err;
   }
 
-  if (normalized.length === 0) {
-    throw new Error(`Invalid data received for ${info.shortLabel}`);
+  if (fs) {
+    try {
+      await fs.deleteFile({ path: `${DEVICE_DIR}/${id}.json`, directory: 'DOCUMENTS' });
+    } catch {
+      // ignore if absent
+    }
   }
 
-  const db = await openDB();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).put(normalized, id);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error || new Error('Failed to save dictionary'));
-  });
-
+  onProgress?.(99);
   const meta: DownloadedDictMeta = {
     id,
     downloadedAt: new Date().toISOString(),
-    entryCount: normalized.length,
-    sizeBytes: rawText.length,
+    entryCount,
+    sizeBytes: totalBytes || info.expectedBytes,
+    shardCount,
   };
   const all = getDownloadedDictionariesMeta();
   all[id] = meta;
   saveDictMetaMap(all);
-
-  // Mirror compact JSON to Documents/ScribePad/dictionaries/ on Android for update persistence
-  const fs = getCapFS();
-  if (fs) {
-    try {
-      await fs.writeFile({
-        path: `${DEVICE_DIR}/${id}.json`,
-        data: JSON.stringify(normalized),
-        directory: 'DOCUMENTS',
-        encoding: 'utf8',
-        recursive: true,
-      });
-    } catch {
-      // IndexedDB copy already saved
-    }
-  }
 
   onProgress?.(100);
   return meta;
 }
 
 export async function removeDictionary(id: DictionaryId): Promise<void> {
-  try {
-    const db = await openDB();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).delete(id);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-  } catch {
-    // ignore
-  }
+  await deleteDictionaryData(id);
+
   const all = getDownloadedDictionariesMeta();
   delete all[id];
   saveDictMetaMap(all);
 
   const fs = getCapFS();
   if (fs) {
+    try {
+      await fs.rmdir({ path: `${DEVICE_DIR}/${id}`, directory: 'DOCUMENTS', recursive: true });
+    } catch {
+      // ignore
+    }
     try {
       await fs.deleteFile({ path: `${DEVICE_DIR}/${id}.json`, directory: 'DOCUMENTS' });
     } catch {
@@ -342,13 +422,15 @@ export async function removeDictionary(id: DictionaryId): Promise<void> {
 async function readOfflineDict(id: DictionaryId): Promise<StoredRawItem[] | null> {
   try {
     const db = await openDB();
-    const data = await new Promise<StoredRawItem[] | undefined>((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const req = tx.objectStore(STORE_NAME).get(id);
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-    });
-    if (Array.isArray(data) && data.length > 0) return data;
+    if (db.objectStoreNames.contains(STORE_NAME)) {
+      const data = await new Promise<StoredRawItem[] | undefined>((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const req = tx.objectStore(STORE_NAME).get(id);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      if (Array.isArray(data) && data.length > 0) return data;
+    }
   } catch {
     // try device vault fallback
   }
@@ -356,17 +438,109 @@ async function readOfflineDict(id: DictionaryId): Promise<StoredRawItem[] | null
   const fs = getCapFS();
   if (fs) {
     try {
-      const file = await fs.readFile({
-        path: `${DEVICE_DIR}/${id}.json`,
-        directory: 'DOCUMENTS',
-        encoding: 'utf8',
-      });
-      const parsed = JSON.parse(file?.data || '[]');
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      const raw = await readDeviceFileSafe(fs, `${DEVICE_DIR}/${id}.json`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
     } catch {
       // not stored
     }
   }
+  return null;
+}
+
+async function searchOfflineDictionary(
+  id: DictionaryId,
+  qLower: string,
+  qUpper: string
+): Promise<StoredRawItem[] | null> {
+  const exact: StoredRawItem[] = [];
+  const prefix: StoredRawItem[] = [];
+  const contains: StoredRawItem[] = [];
+  const isEaston = id === 'EASTON';
+
+  const scanItems = (items: StoredRawItem[]): boolean => {
+    for (const item of items) {
+      const tLower = item.topic.toLowerCase();
+      if (tLower === qLower || item.topic.toUpperCase() === qUpper) {
+        exact.push(item);
+      } else if (tLower.startsWith(qLower) && prefix.length < 15) {
+        prefix.push(item);
+      } else if (
+        contains.length < 12 &&
+        (tLower.includes(qLower) || (!isEaston && item.definition.toLowerCase().includes(qLower)))
+      ) {
+        contains.push(item);
+      }
+      if (exact.length >= 5 && prefix.length >= 10) return true;
+    }
+    return false;
+  };
+
+  // 1a. Stream across sharded IndexedDB records (1 shard in RAM at a time)
+  try {
+    const db = await openDB();
+    if (db.objectStoreNames.contains(SHARD_STORE)) {
+      const foundShards = await new Promise<boolean>((resolve) => {
+        let foundAny = false;
+        const tx = db.transaction(SHARD_STORE, 'readonly');
+        const range = IDBKeyRange.bound(`${id}::`, `${id}::\uffff`);
+        const req = tx.objectStore(SHARD_STORE).openCursor(range);
+        req.onsuccess = () => {
+          const cursor = req.result;
+          if (!cursor) {
+            resolve(foundAny);
+            return;
+          }
+          foundAny = true;
+          const items = cursor.value;
+          if (Array.isArray(items) && scanItems(items)) {
+            resolve(true);
+            return;
+          }
+          cursor.continue();
+        };
+        req.onerror = () => resolve(foundAny);
+      });
+      if (foundShards) {
+        return [...exact, ...prefix, ...contains].slice(0, 15);
+      }
+    }
+  } catch {
+    // try Android shard backup / legacy monolithic fallback
+  }
+
+  // 1b. Android sharded Documents vault backup
+  const fs = getCapFS();
+  const meta = getDownloadedDictionariesMeta()[id];
+  if (fs && meta?.shardCount && meta.shardCount > 0) {
+    let foundAny = false;
+    for (let i = 0; i < meta.shardCount; i++) {
+      try {
+        const raw = await readDeviceFileSafe(fs, `${DEVICE_DIR}/${id}/${i}.json`);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          foundAny = true;
+          if (scanItems(parsed)) break;
+        }
+      } catch {
+        // ignore missing shard
+      }
+    }
+    if (foundAny) {
+      return [...exact, ...prefix, ...contains].slice(0, 15);
+    }
+  }
+
+  // 1c. Legacy monolithic offline dictionary fallback
+  const legacy = await readOfflineDict(id);
+  if (legacy && legacy.length > 0) {
+    scanItems(legacy);
+    return [...exact, ...prefix, ...contains].slice(0, 15);
+  }
+
   return null;
 }
 
@@ -379,29 +553,9 @@ export async function lookupDictionary(
   const qLower = query.toLowerCase();
   const qUpper = query.toUpperCase();
 
-  // 1. Check offline database first (<2ms, works 100% offline)
-  const offline = await readOfflineDict(id);
-  if (offline && offline.length > 0) {
-    const exact: StoredRawItem[] = [];
-    const prefix: StoredRawItem[] = [];
-    const contains: StoredRawItem[] = [];
-
-    for (const item of offline) {
-      const tLower = item.topic.toLowerCase();
-      if (tLower === qLower || item.topic.toUpperCase() === qUpper) {
-        exact.push(item);
-      } else if (tLower.startsWith(qLower) && prefix.length < 15) {
-        prefix.push(item);
-      } else if (
-        contains.length < 12 &&
-        (tLower.includes(qLower) || (id !== 'EASTON' && item.definition.toLowerCase().includes(qLower)))
-      ) {
-        contains.push(item);
-      }
-      if (exact.length >= 5 && prefix.length >= 10) break;
-    }
-
-    const picked = [...exact, ...prefix, ...contains].slice(0, 15);
+  // 1. Check offline database first (<4ms across shards, works 100% offline)
+  const picked = await searchOfflineDictionary(id, qLower, qUpper);
+  if (picked !== null) {
     const entries: DictionaryEntry[] = picked.map((item) => {
       const formatted =
         id === 'EASTON'

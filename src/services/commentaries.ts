@@ -18,6 +18,11 @@
  */
 
 import { getBookById } from '@/services/bible';
+import {
+  readDeviceFileSafe,
+  streamJsonArrayItems,
+  writeDeviceFileChunked,
+} from '@/lib/streaming-json';
 
 export type CommentaryId =
   | 'tyndale'
@@ -228,6 +233,7 @@ export const COMMENTARIES: CommentaryInfo[] = [
 const API_BASE = 'https://bible.helloao.org/api/c';
 const DB_NAME = 'scribepad_commentaries_v1';
 const PACK_STORE = 'packs';
+const BOOK_STORE = 'books';
 const CHAPTER_STORE = 'chapters';
 const META_KEY = 'scribepad_commentary_meta_v1';
 const ACTIVE_COMMENTARY_KEY = 'scribepad_active_commentary_v1';
@@ -238,9 +244,12 @@ type CompactChapterPayload = {
   sections: CommentarySection[];
 };
 
+type CompactBookPack = Record<number, CompactChapterPayload>;
 type CompactCommentaryPack = Record<string, CompactChapterPayload>;
 
-// Bounded in-memory caches for instant navigation between chapters/tabs
+// Bounded in-memory caches for instant navigation between chapters/tabs.
+// Offline downloads are stored and cached per-book (~700 KB avg) instead of one ~45 MB blob.
+const offlineBookMemCache = new Map<string, CompactBookPack>();
 const offlinePackMemCache = new Map<CommentaryId, CompactCommentaryPack>();
 const chapterMemCache = new Map<string, CommentaryChapterData | null>();
 
@@ -316,11 +325,14 @@ function openDB(): Promise<IDBDatabase> {
       reject(new Error('Offline storage is unavailable on this device.'));
       return;
     }
-    const req = indexedDB.open(DB_NAME, 1);
+    const req = indexedDB.open(DB_NAME, 2);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(PACK_STORE)) {
         db.createObjectStore(PACK_STORE);
+      }
+      if (!db.objectStoreNames.contains(BOOK_STORE)) {
+        db.createObjectStore(BOOK_STORE);
       }
       if (!db.objectStoreNames.contains(CHAPTER_STORE)) {
         db.createObjectStore(CHAPTER_STORE);
@@ -395,6 +407,106 @@ function extractSections(rawContent: unknown): CommentarySection[] {
     }));
 }
 
+function rememberOfflineBook(cacheKey: string, pack: CompactBookPack): void {
+  if (offlineBookMemCache.size >= 6) {
+    const oldestKey = offlineBookMemCache.keys().next().value;
+    if (oldestKey) offlineBookMemCache.delete(oldestKey);
+  }
+  offlineBookMemCache.set(cacheKey, pack);
+}
+
+async function readOfflineBook(
+  id: CommentaryId,
+  bookAbbr: string
+): Promise<CompactBookPack | null> {
+  const abbr = bookAbbr.toUpperCase();
+  const cacheKey = `${id}:${abbr}`;
+  const mem = offlineBookMemCache.get(cacheKey);
+  if (mem) return mem;
+
+  try {
+    const db = await openDB();
+    if (db.objectStoreNames.contains(BOOK_STORE)) {
+      const data = await new Promise<CompactBookPack | undefined>((resolve, reject) => {
+        const tx = db.transaction(BOOK_STORE, 'readonly');
+        const req = tx.objectStore(BOOK_STORE).get(cacheKey);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      if (data && typeof data === 'object' && Object.keys(data).length > 0) {
+        rememberOfflineBook(cacheKey, data);
+        return data;
+      }
+    }
+  } catch {
+    // try device Documents fallback
+  }
+
+  const fs = getCapFS();
+  if (fs) {
+    try {
+      const raw = await readDeviceFileSafe(fs, `${DEVICE_DIR}/${id}/${abbr}.json`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as CompactBookPack;
+        if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
+          rememberOfflineBook(cacheKey, parsed);
+          return parsed;
+        }
+      }
+    } catch {
+      // not stored on device vault
+    }
+  }
+
+  return null;
+}
+
+async function putBookToIDB(
+  db: IDBDatabase,
+  id: CommentaryId,
+  bookAbbr: string,
+  bookPack: CompactBookPack
+): Promise<void> {
+  const key = `${id}:${bookAbbr}`;
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(BOOK_STORE, 'readwrite');
+    tx.objectStore(BOOK_STORE).put(bookPack, key);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error || new Error('Failed to save commentary book offline.'));
+  });
+}
+
+async function deleteCommentaryData(id: CommentaryId): Promise<void> {
+  for (const key of Array.from(offlineBookMemCache.keys())) {
+    if (key.startsWith(`${id}:`)) {
+      offlineBookMemCache.delete(key);
+    }
+  }
+  offlinePackMemCache.delete(id);
+
+  try {
+    const db = await openDB();
+    const stores: string[] = [];
+    if (db.objectStoreNames.contains(BOOK_STORE)) stores.push(BOOK_STORE);
+    if (db.objectStoreNames.contains(PACK_STORE)) stores.push(PACK_STORE);
+    if (stores.length > 0) {
+      await new Promise<void>((resolve) => {
+        const tx = db.transaction(stores, 'readwrite');
+        if (stores.includes(BOOK_STORE)) {
+          tx.objectStore(BOOK_STORE).delete(IDBKeyRange.bound(`${id}:`, `${id}:\uffff`));
+        }
+        if (stores.includes(PACK_STORE)) {
+          tx.objectStore(PACK_STORE).delete(id);
+        }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+      });
+    }
+  } catch {
+    // ignore
+  }
+}
+
 async function readOfflinePack(id: CommentaryId): Promise<CompactCommentaryPack | null> {
   const mem = offlinePackMemCache.get(id);
   if (mem) return mem;
@@ -409,15 +521,17 @@ async function readOfflinePack(id: CommentaryId): Promise<CompactCommentaryPack 
 
   try {
     const db = await openDB();
-    const data = await new Promise<CompactCommentaryPack | undefined>((resolve, reject) => {
-      const tx = db.transaction(PACK_STORE, 'readonly');
-      const req = tx.objectStore(PACK_STORE).get(id);
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-    });
-    if (data && typeof data === 'object' && Object.keys(data).length > 0) {
-      remember(data);
-      return data;
+    if (db.objectStoreNames.contains(PACK_STORE)) {
+      const data = await new Promise<CompactCommentaryPack | undefined>((resolve, reject) => {
+        const tx = db.transaction(PACK_STORE, 'readonly');
+        const req = tx.objectStore(PACK_STORE).get(id);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+      if (data && typeof data === 'object' && Object.keys(data).length > 0) {
+        remember(data);
+        return data;
+      }
     }
   } catch {
     // try device Documents fallback
@@ -426,15 +540,13 @@ async function readOfflinePack(id: CommentaryId): Promise<CompactCommentaryPack 
   const fs = getCapFS();
   if (fs) {
     try {
-      const file = await fs.readFile({
-        path: `${DEVICE_DIR}/${id}.json`,
-        directory: 'DOCUMENTS',
-        encoding: 'utf8',
-      });
-      const parsed = JSON.parse(file?.data || '{}');
-      if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
-        remember(parsed);
-        return parsed;
+      const raw = await readDeviceFileSafe(fs, `${DEVICE_DIR}/${id}.json`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
+          remember(parsed);
+          return parsed;
+        }
       }
     } catch {
       // not stored on device vault
@@ -502,117 +614,128 @@ export async function downloadCommentary(
     throw new Error(`Could not download ${info.shortLabel} (HTTP ${res.status}).`);
   }
 
-  let rawText = '';
-  const reader = res.body?.getReader();
+  const db = await openDB();
+  const fs = getCapFS();
   const expected = Number(res.headers.get('content-length') || info.expectedBytes);
-  if (reader) {
-    const decoder = new TextDecoder();
-    let received = 0;
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (value) {
-        received += value.byteLength;
-        rawText += decoder.decode(value, { stream: true });
-        if (onProgress && expected > 0) {
-          onProgress(Math.min(92, Math.round((received * 92) / expected)));
-        }
-      }
-    }
-    rawText += decoder.decode();
-  } else {
-    rawText = await res.text();
-  }
 
-  onProgress?.(94);
-  const parsed = JSON.parse(rawText);
-  const booksList = Array.isArray(parsed?.books) ? parsed.books : [];
-  const compact: CompactCommentaryPack = {};
   let chapterCount = 0;
   let entryCount = 0;
+  let totalBytes = 0;
+  let androidMirrorOk = Boolean(fs);
 
-  for (const bk of booksList) {
-    const bookAbbr = String(bk?.id || '').toUpperCase().trim();
-    if (!bookAbbr || !Array.isArray(bk?.chapters)) continue;
-    for (const chWrapper of bk.chapters) {
-      const chObj = chWrapper?.chapter;
-      const chNum = Number(chObj?.number);
-      if (!Number.isFinite(chNum) || chNum < 1) continue;
-      const intro =
-        typeof chObj?.introduction === 'string' && chObj.introduction.trim()
-          ? chObj.introduction.replace(/\r\n/g, '\n').trim()
-          : null;
-      const sections = extractSections(chObj?.content);
-      if (!intro && sections.length === 0) continue;
-      compact[`${bookAbbr}:${chNum}`] = { intro, sections };
-      chapterCount++;
-      entryCount += sections.length;
+  // Clear any prior copies before writing fresh per-book entries
+  await deleteCommentaryData(id);
+  if (fs) {
+    try {
+      await fs.rmdir({ path: `${DEVICE_DIR}/${id}`, directory: 'DOCUMENTS', recursive: true });
+    } catch {
+      // ignore if missing
     }
   }
 
-  if (chapterCount === 0) {
-    throw new Error(`Received invalid commentary archive for ${info.shortLabel}.`);
+  try {
+    const streamed = await streamJsonArrayItems(
+      res,
+      'books',
+      expected,
+      async (itemsJson, _bytesRead, pct) => {
+        for (const itemJson of itemsJson) {
+          let bk: any;
+          try {
+            bk = JSON.parse(itemJson);
+          } catch {
+            continue;
+          }
+          const bookAbbr = String(bk?.id || '').toUpperCase().trim();
+          if (!bookAbbr || !Array.isArray(bk?.chapters)) continue;
+
+          const bookPack: CompactBookPack = {};
+          let bookHasData = false;
+
+          for (const chWrapper of bk.chapters) {
+            const chObj = chWrapper?.chapter;
+            const chNum = Number(chObj?.number);
+            if (!Number.isFinite(chNum) || chNum < 1) continue;
+            const intro =
+              typeof chObj?.introduction === 'string' && chObj.introduction.trim()
+                ? chObj.introduction.replace(/\r\n/g, '\n').trim()
+                : null;
+            const sections = extractSections(chObj?.content);
+            if (!intro && sections.length === 0) continue;
+            bookPack[chNum] = { intro, sections };
+            chapterCount++;
+            entryCount += sections.length;
+            bookHasData = true;
+          }
+
+          if (!bookHasData) continue;
+
+          await putBookToIDB(db, id, bookAbbr, bookPack);
+
+          if (fs && androidMirrorOk) {
+            try {
+              await writeDeviceFileChunked(
+                fs,
+                `${DEVICE_DIR}/${id}/${bookAbbr}.json`,
+                JSON.stringify(bookPack)
+              );
+            } catch {
+              androidMirrorOk = false;
+            }
+          }
+        }
+
+        if (onProgress) {
+          onProgress(Math.min(98, Math.max(1, Math.round(pct * 0.98))));
+        }
+      }
+    );
+
+    totalBytes = streamed.totalBytes;
+
+    if (chapterCount === 0) {
+      throw new Error(`Received invalid commentary archive for ${info.shortLabel}.`);
+    }
+  } catch (err) {
+    // Clean up any partial per-book shards if the download failed mid-stream
+    await deleteCommentaryData(id);
+    if (fs) {
+      try {
+        await fs.rmdir({ path: `${DEVICE_DIR}/${id}`, directory: 'DOCUMENTS', recursive: true });
+      } catch {
+        // ignore
+      }
+    }
+    throw err;
   }
 
-  onProgress?.(97);
-  const db = await openDB();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(PACK_STORE, 'readwrite');
-    tx.objectStore(PACK_STORE).put(compact, id);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error || new Error('Failed to save commentary offline.'));
-  });
-
-  if (offlinePackMemCache.size >= 2) {
-    const oldestKey = offlinePackMemCache.keys().next().value;
-    if (oldestKey) offlinePackMemCache.delete(oldestKey);
+  // Remove any legacy monolithic file backup if replacing an older install
+  if (fs) {
+    try {
+      await fs.deleteFile({ path: `${DEVICE_DIR}/${id}.json`, directory: 'DOCUMENTS' });
+    } catch {
+      // ignore if absent
+    }
   }
-  offlinePackMemCache.set(id, compact);
 
+  onProgress?.(99);
   const meta: DownloadedCommentaryMeta = {
     id,
     downloadedAt: new Date().toISOString(),
     chapterCount,
     entryCount,
-    sizeBytes: rawText.length,
+    sizeBytes: totalBytes || info.expectedBytes,
   };
   const all = getDownloadedCommentariesMeta();
   all[id] = meta;
   saveCommentaryMetaMap(all);
-
-  // Mirror to Android Documents/ScribePad/commentaries/ so app upgrades preserve offline packs
-  const fs = getCapFS();
-  if (fs) {
-    try {
-      await fs.writeFile({
-        path: `${DEVICE_DIR}/${id}.json`,
-        data: JSON.stringify(compact),
-        directory: 'DOCUMENTS',
-        encoding: 'utf8',
-        recursive: true,
-      });
-    } catch {
-      // IndexedDB copy already persisted
-    }
-  }
 
   onProgress?.(100);
   return meta;
 }
 
 export async function removeCommentary(id: CommentaryId): Promise<void> {
-  offlinePackMemCache.delete(id);
-  try {
-    const db = await openDB();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(PACK_STORE, 'readwrite');
-      tx.objectStore(PACK_STORE).delete(id);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-  } catch {
-    // ignore
-  }
+  await deleteCommentaryData(id);
 
   const all = getDownloadedCommentariesMeta();
   delete all[id];
@@ -620,6 +743,11 @@ export async function removeCommentary(id: CommentaryId): Promise<void> {
 
   const fs = getCapFS();
   if (fs) {
+    try {
+      await fs.rmdir({ path: `${DEVICE_DIR}/${id}`, directory: 'DOCUMENTS', recursive: true });
+    } catch {
+      // ignore
+    }
     try {
       await fs.deleteFile({ path: `${DEVICE_DIR}/${id}.json`, directory: 'DOCUMENTS' });
     } catch {
@@ -648,7 +776,31 @@ export async function getCommentaryChapter(
     };
   }
 
-  // 1. Check downloaded full offline commentary pack first (instant, works offline)
+  // 1. Check per-book downloaded offline commentary storage (fast, low RAM)
+  const offlineBook = await readOfflineBook(id, book.abbr);
+  if (offlineBook) {
+    const entry = offlineBook[chapter];
+    if (!entry) {
+      return {
+        chapterData: null,
+        fromOffline: true,
+        unavailableReason: `${info.shortLabel} has no notes recorded for ${book.name} ${chapter}.`,
+      };
+    }
+    return {
+      chapterData: {
+        bookId: book.id,
+        bookName: book.name,
+        bookAbbr: book.abbr,
+        chapter,
+        intro: entry.intro,
+        sections: entry.sections,
+      },
+      fromOffline: true,
+    };
+  }
+
+  // 1b. Backward-compatible fallback for packs downloaded prior to per-book storage
   const offlinePack = await readOfflinePack(id);
   if (offlinePack) {
     const entry = offlinePack[`${book.abbr}:${chapter}`];
@@ -669,6 +821,18 @@ export async function getCommentaryChapter(
         sections: entry.sections,
       },
       fromOffline: true,
+    };
+  }
+
+  if (
+    Boolean(getDownloadedCommentariesMeta()[id]) &&
+    typeof navigator !== 'undefined' &&
+    navigator.onLine === false
+  ) {
+    return {
+      chapterData: null,
+      fromOffline: true,
+      unavailableReason: `${info.shortLabel} has no notes recorded for ${book.name} ${chapter}.`,
     };
   }
 

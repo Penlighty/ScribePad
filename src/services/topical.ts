@@ -7,6 +7,7 @@
  */
 
 import { BIBLE_BOOKS, findBookByName } from '@/services/bible';
+import { readDeviceFileSafe, writeDeviceFileChunked } from '@/lib/streaming-json';
 
 export interface TopicReference {
   displayRef: string;
@@ -428,13 +429,7 @@ export async function downloadTopicsPack(
   const fs = getCapFS();
   if (fs) {
     try {
-      await fs.writeFile({
-        path: DEVICE_FILE,
-        data: JSON.stringify(parsed),
-        directory: 'DOCUMENTS',
-        encoding: 'utf8',
-        recursive: true,
-      });
+      await writeDeviceFileChunked(fs, DEVICE_FILE, JSON.stringify(parsed));
     } catch {
       // IndexedDB saved
     }
@@ -494,12 +489,8 @@ async function ensureTopicsLoaded(): Promise<CompactTopicRecord[] | null> {
   const fs = getCapFS();
   if (fs) {
     try {
-      const file = await fs.readFile({
-        path: DEVICE_FILE,
-        directory: 'DOCUMENTS',
-        encoding: 'utf8',
-      });
-      const parsed = JSON.parse(file?.data || '[]');
+      const raw = await readDeviceFileSafe(fs, DEVICE_FILE);
+      const parsed = JSON.parse(raw || '[]');
       if (Array.isArray(parsed) && parsed.length > 0) {
         topicsCache = parsed;
         return parsed;
