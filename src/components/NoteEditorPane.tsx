@@ -1245,11 +1245,14 @@ export function NoteEditorPane({
   onJumpToScripture,
 }: NoteEditorPaneProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const canvasScrollRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<HTMLDivElement | null>(null);
   const lastNoteIdRef = useRef<string | null>(null);
   const lastRichLenRef = useRef<number>(0);
   const lastScrollTopRef = useRef<number>(0);
   const savedRangeRef = useRef<Range | null>(null);
+  const restoreEditorCaretOnToggleRef = useRef(false);
+  const suppressScrollCollapseUntilRef = useRef(0);
   const consumedInsertIdRef = useRef<number>(0);
   const voiceSessionRef = useRef<ActiveSpeechSession | null>(null);
   const allowQuoteFormatRef = useRef(false);
@@ -1760,6 +1763,79 @@ export function NoteEditorPane({
     }
   };
 
+  const handleToolbarTogglePointerDown = () => {
+    const el = editorRef.current;
+    const isEditingBody = Boolean(el && document.activeElement === el);
+    restoreEditorCaretOnToggleRef.current = isEditingBody;
+    if (isEditingBody) {
+      saveSelection();
+    }
+  };
+
+  const keepEditorCaretAlive = (shouldScrollCaretIntoView: boolean) => {
+    const el = editorRef.current;
+    if (!el) return;
+    if (document.activeElement !== el) {
+      el.focus({ preventScroll: true });
+    }
+    const sel = window.getSelection();
+    const hasLiveInEditor =
+      sel &&
+      sel.rangeCount > 0 &&
+      el.contains(sel.getRangeAt(0).commonAncestorContainer);
+    if (!hasLiveInEditor && sel) {
+      if (savedRangeRef.current && el.contains(savedRangeRef.current.startContainer)) {
+        try {
+          sel.removeAllRanges();
+          sel.addRange(savedRangeRef.current);
+        } catch {
+          const desc = savedCaretByNote.get(note.id);
+          if (desc) setCaretDescriptorIn(el, desc);
+        }
+      } else {
+        const desc = savedCaretByNote.get(note.id);
+        if (desc) setCaretDescriptorIn(el, desc);
+      }
+    }
+    refreshActiveFormats();
+    updateActiveInlineRef();
+
+    if (shouldScrollCaretIntoView && canvasScrollRef.current && sel && sel.rangeCount > 0) {
+      const range = sel.getRangeAt(0);
+      if (el.contains(range.commonAncestorContainer)) {
+        let caretRect = range.getBoundingClientRect();
+        if (caretRect.height === 0 && range.getClientRects().length > 0) {
+          caretRect = range.getClientRects()[0];
+        }
+        if (caretRect.bottom > 0) {
+          const canvasRect = canvasScrollRef.current.getBoundingClientRect();
+          if (caretRect.bottom > canvasRect.bottom - 12) {
+            suppressScrollCollapseUntilRef.current = performance.now() + 320;
+            canvasScrollRef.current.scrollTop += caretRect.bottom - canvasRect.bottom + 20;
+          }
+        }
+      }
+    }
+  };
+
+  const handleSetToolbarExpanded = (expanded: boolean) => {
+    const el = editorRef.current;
+    const shouldRestore =
+      restoreEditorCaretOnToggleRef.current || Boolean(el && document.activeElement === el);
+    restoreEditorCaretOnToggleRef.current = false;
+    if (shouldRestore) {
+      saveSelection();
+    }
+    if (!expanded) {
+      setShowHighlights(false);
+    }
+    setToolbarExpanded(expanded);
+    if (shouldRestore) {
+      keepEditorCaretAlive(false);
+      requestAnimationFrame(() => keepEditorCaretAlive(expanded));
+    }
+  };
+
   const syncHistoryButtons = (noteId: string) => {
     const st = noteHistoryStore.get(noteId);
     setCanUndo(Boolean(st && st.past.length > 0));
@@ -2107,6 +2183,10 @@ export function NoteEditorPane({
 
   const handleCanvasScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const st = e.currentTarget.scrollTop;
+    if (performance.now() < suppressScrollCollapseUntilRef.current) {
+      lastScrollTopRef.current = st;
+      return;
+    }
     const delta = st - lastScrollTopRef.current;
     if (delta > 18 && toolbarExpanded) {
       setShowHighlights(false);
@@ -3412,6 +3492,7 @@ export function NoteEditorPane({
 
       {/* Dedicated Full-Page Writing Canvas (no outer card boxes) */}
       <div
+        ref={canvasScrollRef}
         onScroll={handleCanvasScroll}
         className="flex-1 overflow-y-auto px-5 sm:px-10 pt-7 pb-24"
       >
@@ -3938,7 +4019,10 @@ export function NoteEditorPane({
         {!toolbarExpanded ? (
           <div className="w-full py-2 px-4 bg-card/95 backdrop-blur-md border-t border-border/50 flex items-center justify-between gap-2">
             <button
-              onClick={() => setToolbarExpanded(true)}
+              type="button"
+              onPointerDown={handleToolbarTogglePointerDown}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => handleSetToolbarExpanded(true)}
               className="flex-1 py-1 flex items-center justify-center gap-1.5 text-[11px] font-semibold text-muted-foreground hover:text-foreground transition-colors"
               title="Show rich text formatting"
             >
@@ -3969,6 +4053,11 @@ export function NoteEditorPane({
               <span>{speechState === 'listening' ? 'Stop' : 'Voice'}</span>
             </button>
             <button
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                saveSelection();
+              }}
               onClick={onToggleBible}
               className={cn(
                 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold transition-colors shrink-0',
@@ -3986,10 +4075,10 @@ export function NoteEditorPane({
           <div className="rounded-t-[26px] bg-card border-t border-border/50 sheet-shadow sheet-enter">
             {/* Drag / Minimize handle */}
             <button
-              onClick={() => {
-                setShowHighlights(false);
-                setToolbarExpanded(false);
-              }}
+              type="button"
+              onPointerDown={handleToolbarTogglePointerDown}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => handleSetToolbarExpanded(false)}
               className="w-full pt-2.5 pb-1 flex flex-col items-center gap-2 focus:outline-none"
               title="Minimize formatting sheet"
             >
@@ -4220,10 +4309,10 @@ export function NoteEditorPane({
             </div>
 
             <button
-              onClick={() => {
-                setShowHighlights(false);
-                setToolbarExpanded(false);
-              }}
+              type="button"
+              onPointerDown={handleToolbarTogglePointerDown}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => handleSetToolbarExpanded(false)}
               className="w-full pb-2.5 pt-0.5 flex items-center justify-center gap-1 text-[10px] font-semibold text-muted-foreground/80 hover:text-foreground transition-colors"
             >
               <ChevronDown className="w-3 h-3" />

@@ -238,7 +238,10 @@ export function BibleMapsTab({
       </div>
 
       {/* Interactive SVG Map */}
-      <div className="relative rounded-2xl border border-border/60 overflow-hidden bg-[#d8e6ef] dark:bg-[#232f38] select-none">
+      <div
+        data-no-tab-swipe="true"
+        className="relative rounded-2xl border border-border/60 overflow-hidden bg-[#d8e6ef] dark:bg-[#232f38] select-none"
+      >
         <div
           className="w-full h-[250px] touch-none cursor-grab active:cursor-grabbing"
           onPointerDown={(e) => {

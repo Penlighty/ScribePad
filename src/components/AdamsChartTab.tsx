@@ -461,7 +461,10 @@ export function AdamsChartTab() {
 
           {/* Viewport */}
           {viewMode === 'deepzoom' && !fullscreen ? (
-            <div className="relative h-[400px] bg-[#efe7d8] dark:bg-[#2c2824] overflow-hidden">
+            <div
+              data-no-tab-swipe="true"
+              className="relative h-[400px] bg-[#efe7d8] dark:bg-[#2c2824] overflow-hidden"
+            >
               <div ref={osdContainerRef} className="w-full h-full" />
 
               {!osdReady && !osdError && (
@@ -530,6 +533,7 @@ export function AdamsChartTab() {
             </div>
           ) : (
             <div
+              data-no-tab-swipe="true"
               className="relative h-[400px] bg-[#efe7d8] dark:bg-[#2c2824] overflow-hidden touch-none select-none cursor-grab active:cursor-grabbing flex items-center justify-center"
               onPointerDown={(e) => {
                 if (zoom <= 1) return;
@@ -643,7 +647,7 @@ export function AdamsChartTab() {
 
       {/* Fullscreen Lightbox */}
       {fullscreen && (
-        <div className="fixed inset-0 z-50 bg-black flex flex-col">
+        <div data-no-tab-swipe="true" className="fixed inset-0 z-50 bg-black flex flex-col">
           <div className="px-4 h-12 flex items-center justify-between text-white border-b border-white/15 shrink-0">
             <span className="text-xs font-bold truncate">
               {viewMode === 'key'

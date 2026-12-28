@@ -762,27 +762,79 @@ export function App() {
     window.addEventListener('pointercancel', onUp);
   };
 
-  // Seamless left/right touch swipe between Note and Bible (portrait single-pane mode)
-  const handleSwipeStart = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (isSideBySide || companionOpen) return;
-    const target = e.target as HTMLElement;
-    if (target.closest('input, select, .overflow-x-auto')) return;
+  // Seamless left/right touch swipe across Note/Notes ⇄ Bible ⇄ Study
+  const handleSwipeStart = (
+    e: React.TouchEvent<HTMLDivElement>,
+    allowWhenSplitLayout = false
+  ) => {
+    if (!allowWhenSplitLayout && (isSideBySide || companionOpen)) return;
+    if (e.touches.length !== 1) {
+      swipeStartRef.current = null;
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    if (
+      !target ||
+      target.closest(
+        'input, textarea, select, dialog, [role="dialog"], [role="slider"], .overflow-x-auto, .overflow-x-scroll, .openseadragon-container, [data-no-tab-swipe="true"]'
+      )
+    ) {
+      swipeStartRef.current = null;
+      return;
+    }
     const touch = e.touches[0];
     swipeStartRef.current = { x: touch.clientX, y: touch.clientY };
   };
 
-  const handleSwipeEnd = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (!swipeStartRef.current || isSideBySide || companionOpen) return;
-    const touch = e.changedTouches[0];
-    const dx = touch.clientX - swipeStartRef.current.x;
-    const dy = touch.clientY - swipeStartRef.current.y;
+  const handleSwipeEnd = (
+    e: React.TouchEvent<HTMLDivElement>,
+    currentTab: 'note' | 'bible' | 'study',
+    allowWhenSplitLayout = false
+  ) => {
+    const start = swipeStartRef.current;
     swipeStartRef.current = null;
-    if (Math.abs(dx) < 64 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
-    if (dx < 0 && primaryTab === 'note') {
-      setIsBibleOpen(true);
-      setPrimaryTab('bible');
-    } else if (dx > 0 && primaryTab === 'bible') {
-      setPrimaryTab('note');
+    if (!start) return;
+    if (!allowWhenSplitLayout && (isSideBySide || companionOpen)) return;
+    const touch = e.changedTouches[0];
+    if (!touch) return;
+    const dx = touch.clientX - start.x;
+    const dy = touch.clientY - start.y;
+    if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+
+    if (dx < 0) {
+      // Swipe left: Note/Notes -> Bible -> Study
+      if (currentTab === 'note') {
+        setIsBibleOpen(true);
+        if (activeNote) {
+          setPrimaryTab('bible');
+        } else {
+          setPendingBibleAnchor(null);
+          handleOpenBibleDirect();
+        }
+      } else if (currentTab === 'bible') {
+        handleOpenSyncedStudy();
+      }
+    } else {
+      // Swipe right: Study -> Bible -> Note/Notes
+      if (currentTab === 'study') {
+        setIsBibleOpen(true);
+        setDictionaryTarget(null);
+        if (activeNote) {
+          setPrimaryTab('bible');
+          setCompanionOpen(false);
+          setSplitFlipped(false);
+        } else {
+          setBibleOnlyMode(true);
+        }
+      } else if (currentTab === 'bible') {
+        if (activeNote) {
+          setPrimaryTab('note');
+        } else {
+          setBibleOnlyMode(false);
+          setBibleImmersive(false);
+          setShowNotesPage(true);
+        }
+      }
     }
   };
 
@@ -1108,7 +1160,22 @@ export function App() {
           </Suspense>
         </div>
       ) : dictionaryTarget ? (
-        <div className="flex-1 flex flex-col overflow-hidden">
+        <div
+          className="flex-1 flex flex-col overflow-hidden"
+          onTouchStart={
+            (dictionaryTarget.mode || 'global') === 'global'
+              ? (e) => handleSwipeStart(e, true)
+              : undefined
+          }
+          onTouchEnd={
+            (dictionaryTarget.mode || 'global') === 'global'
+              ? (e) => handleSwipeEnd(e, 'study', true)
+              : undefined
+          }
+          onTouchCancel={() => {
+            swipeStartRef.current = null;
+          }}
+        >
           {(dictionaryTarget.mode || 'global') === 'global' && (
             <WorkspaceTabBar
               activeTab="study"
@@ -1298,7 +1365,14 @@ export function App() {
             }}
             onSelectStudy={handleOpenSyncedStudy}
           />
-          <div className="flex-1 overflow-y-auto">
+          <div
+            className="flex-1 overflow-y-auto"
+            onTouchStart={(e) => handleSwipeStart(e, true)}
+            onTouchEnd={(e) => handleSwipeEnd(e, 'note', true)}
+            onTouchCancel={() => {
+              swipeStartRef.current = null;
+            }}
+          >
             <Suspense fallback={pageFallback}>
               <NotesPage
                 notes={notes}
@@ -1375,19 +1449,10 @@ export function App() {
           />
           <div
             className="flex-1 overflow-hidden"
-            onTouchStart={handleSwipeStart}
-            onTouchEnd={(e) => {
-              if (!swipeStartRef.current) return;
-              const touch = e.changedTouches[0];
-              const dx = touch.clientX - swipeStartRef.current.x;
-              const dy = touch.clientY - swipeStartRef.current.y;
+            onTouchStart={(e) => handleSwipeStart(e, true)}
+            onTouchEnd={(e) => handleSwipeEnd(e, 'bible', true)}
+            onTouchCancel={() => {
               swipeStartRef.current = null;
-              if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
-              if (dx > 0) {
-                setBibleOnlyMode(false);
-                setBibleImmersive(false);
-                setShowNotesPage(true);
-              }
             }}
           >
             {renderBiblePane()}
@@ -1467,8 +1532,11 @@ export function App() {
           {/* Split Container: Side-by-Side (Landscape / Desktop) OR Sliding Track / Resizable Bottom Pane (Portrait) */}
           <div
             ref={splitContainerRef}
-            onTouchStart={handleSwipeStart}
-            onTouchEnd={handleSwipeEnd}
+            onTouchStart={(e) => handleSwipeStart(e)}
+            onTouchEnd={(e) => handleSwipeEnd(e, primaryTab)}
+            onTouchCancel={() => {
+              swipeStartRef.current = null;
+            }}
             className={cn(
               'flex-1 flex overflow-hidden relative',
               isSideBySide ? 'flex-row' : 'flex-col',
