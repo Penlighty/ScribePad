@@ -49,7 +49,8 @@ import {
   startVoiceTypingSession,
   type VoiceEngine,
 } from '@/services/speech-to-text';
-import { enhanceVoiceDraft } from '@/services/voice-cleanup';
+import { buildAsrContextTerms } from '@/services/bible-voice-lexicon';
+import { enhanceVoiceDraft, normalizeSpokenScriptureRefs } from '@/services/voice-cleanup';
 import { cn, formatRelativeDate } from '@/lib/utils';
 import { BibleIcon } from '@/components/icons/ScribeIcons';
 import { CircleBackButton } from '@/components/ui/BackButton';
@@ -1504,6 +1505,29 @@ export function NoteEditorPane({
     return true;
   };
 
+  const collectVoiceContext = () => {
+    const contextSet = new Set<string>();
+    for (const a of note.anchors || []) {
+      if (a.textSnapshot?.trim()) contextSet.add(a.textSnapshot.trim());
+    }
+    editorRef.current?.querySelectorAll('.sp-scripture-text').forEach((el) => {
+      const txt = el.textContent?.trim();
+      if (txt) contextSet.add(txt);
+    });
+    const noteBodySnippet = (editorRef.current?.innerText || '').trim().slice(0, 1200);
+    if (noteBodySnippet) contextSet.add(noteBodySnippet);
+
+    const contextTexts = Array.from(contextSet);
+    const contextTerms = buildAsrContextTerms({
+      noteTitle: note.title,
+      noteSeries: note.series,
+      noteSpeaker: note.speaker,
+      anchors: note.anchors,
+      contextTexts,
+    });
+    return { contextTexts, contextTerms };
+  };
+
   const startVoiceCapture = async (resetTimer: boolean) => {
     // Save current caret before mic starts if voice box wasn't already open
     if (!voiceBoxOpen) {
@@ -1515,15 +1539,17 @@ export function NoteEditorPane({
     if (resetTimer || voiceSecondsLeft <= 0) {
       setVoiceSecondsLeft(MAX_VOICE_SECONDS);
     }
+    const { contextTerms } = collectVoiceContext();
     const session = await startVoiceTypingSession({
       engine: voiceEngine,
       preferredOfflineModel: offlineSpeechModel,
+      contextTerms,
       onPartial: (text) => setSpeechPartial(text),
       onFinal: (text) => {
-        const trimmed = text.trim();
-        if (!trimmed) return;
+        const cleaned = normalizeSpokenScriptureRefs(text).trim();
+        if (!cleaned) return;
         setVoiceRawBeforeEnhance(null);
-        setVoiceDraft((prev) => (prev.trim() ? `${prev.trim()} ${trimmed}` : trimmed));
+        setVoiceDraft((prev) => (prev.trim() ? `${prev.trim()} ${cleaned}` : cleaned));
         setSpeechPartial('');
       },
       onStateChange: (st) => {
@@ -1576,20 +1602,14 @@ export function NoteEditorPane({
     if (!rawCombined) return;
 
     setIsEnhancingVoice(true);
-    setSpeechNotice('Cleaning punctuation & checking note flow…');
+    setSpeechNotice('Cleaning Bible names, punctuation & flow…');
     try {
-      const contextSet = new Set<string>();
-      for (const a of note.anchors || []) {
-        if (a.textSnapshot?.trim()) contextSet.add(a.textSnapshot.trim());
-      }
-      editorRef.current?.querySelectorAll('.sp-scripture-text').forEach((el) => {
-        const txt = el.textContent?.trim();
-        if (txt) contextSet.add(txt);
-      });
+      const { contextTexts, contextTerms } = collectVoiceContext();
 
       const res = await enhanceVoiceDraft(rawCombined, {
         organizeAsPoints: true,
-        contextTexts: Array.from(contextSet),
+        contextTexts,
+        contextTerms,
       });
       setVoiceRawBeforeEnhance((prev) => prev ?? rawCombined);
       setVoiceDraft(res.text);
@@ -3854,7 +3874,7 @@ export function NoteEditorPane({
                   )}
                   <span className="text-[11px] font-bold tracking-tight truncate">
                     {speechState === 'loading'
-                      ? 'Loading Moonshine Tiny…'
+                      ? `Loading ${offlineSpeechModel === 'whisper-base' ? 'Whisper Base' : 'Speech AI'}…`
                       : speechState === 'processing'
                       ? 'Finishing transcription…'
                       : speechState === 'listening'
@@ -3864,7 +3884,11 @@ export function NoteEditorPane({
                       : 'Voice Draft'}
                   </span>
                   <span className="px-1.5 py-0.5 rounded-md bg-surface-low text-[10px] font-bold text-muted-foreground uppercase shrink-0">
-                    {voiceEngine === 'offline' ? 'Offline' : 'Native'}
+                    {voiceEngine === 'offline'
+                      ? offlineSpeechModel === 'whisper-base'
+                        ? 'Whisper'
+                        : 'Offline'
+                      : 'Native'}
                   </span>
                 </div>
 

@@ -58,6 +58,9 @@ public class ScribePadNativePlugin extends Plugin {
     private boolean isListening = false;
     private boolean keepListening = false;
     private boolean preferOfflineSpeech = false;
+    private String speechLanguageTag = null;
+    private final ArrayList<String> speechBiasingStrings = new ArrayList<>();
+    private String latestPartialText = "";
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private Runnable restartRunnable = null;
     private boolean chimeMutedByPlugin = false;
@@ -199,6 +202,24 @@ public class ScribePadNativePlugin extends Plugin {
     @PluginMethod
     public void startSpeechRecognition(PluginCall call) {
         preferOfflineSpeech = call.getBoolean("preferOffline", false);
+        speechLanguageTag = call.getString("language", null);
+        latestPartialText = "";
+        speechBiasingStrings.clear();
+        JSArray biasArray = call.getArray("biasingStrings");
+        if (biasArray != null) {
+            int max = Math.min(100, biasArray.length());
+            for (int i = 0; i < max; i++) {
+                try {
+                    String term = biasArray.getString(i);
+                    if (term != null) {
+                        String trimmed = term.trim();
+                        if (!trimmed.isEmpty()) {
+                            speechBiasingStrings.add(trimmed);
+                        }
+                    }
+                } catch (Exception ignored) {}
+            }
+        }
         if (getPermissionState("microphone") != PermissionState.GRANTED) {
             requestPermissionForAlias("microphone", call, "micPermissionCallback");
             return;
@@ -219,13 +240,23 @@ public class ScribePadNativePlugin extends Plugin {
     private Intent createRecognizerIntent() {
         Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag());
+        String activeLang = (speechLanguageTag != null && !speechLanguageTag.trim().isEmpty())
+            ? speechLanguageTag.trim()
+            : Locale.getDefault().toLanguageTag();
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, activeLang);
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, activeLang);
         intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
-        intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+        intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5);
         // Longer silence tolerances reduce mid-sentence splits and restarts
         intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4500L);
         intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L);
         intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 3000L);
+        if (Build.VERSION.SDK_INT >= 33 && !speechBiasingStrings.isEmpty()) {
+            intent.putStringArrayListExtra(
+                "android.speech.extra.BIASING_STRINGS",
+                new ArrayList<>(speechBiasingStrings)
+            );
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && preferOfflineSpeech) {
             intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
         }
@@ -395,6 +426,19 @@ public class ScribePadNativePlugin extends Plugin {
                             error == SpeechRecognizer.ERROR_CLIENT ||
                             error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY;
 
+                        if (recoverable && error != SpeechRecognizer.ERROR_RECOGNIZER_BUSY && !latestPartialText.isEmpty()) {
+                            String flushed = latestPartialText;
+                            latestPartialText = "";
+                            JSObject partialCommit = new JSObject();
+                            partialCommit.put("text", flushed);
+                            JSArray singleAlt = new JSArray();
+                            singleAlt.put(flushed);
+                            partialCommit.put("alternatives", singleAlt);
+                            notifyListeners("speechResult", partialCommit);
+                        } else {
+                            latestPartialText = "";
+                        }
+
                         if (keepListening && recoverable) {
                             scheduleRestart(error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ? 350 : 200);
                             return;
@@ -413,12 +457,22 @@ public class ScribePadNativePlugin extends Plugin {
                     @Override
                     public void onResults(Bundle results) {
                         isListening = false;
+                        latestPartialText = "";
                         ArrayList<String> matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                         if (matches != null && !matches.isEmpty()) {
-                            String best = matches.get(0);
-                            if (best != null && !best.trim().isEmpty()) {
+                            JSArray alternatives = new JSArray();
+                            String firstNonEmpty = null;
+                            for (String item : matches) {
+                                if (item == null) continue;
+                                String cleaned = item.trim();
+                                if (cleaned.isEmpty()) continue;
+                                if (firstNonEmpty == null) firstNonEmpty = cleaned;
+                                alternatives.put(cleaned);
+                            }
+                            if (firstNonEmpty != null) {
                                 JSObject data = new JSObject();
-                                data.put("text", best.trim());
+                                data.put("text", firstNonEmpty);
+                                data.put("alternatives", alternatives);
                                 notifyListeners("speechResult", data);
                             }
                         }
@@ -436,6 +490,10 @@ public class ScribePadNativePlugin extends Plugin {
                         if (matches != null && !matches.isEmpty()) {
                             String partial = matches.get(0);
                             if (partial != null) {
+                                String trimmed = partial.trim();
+                                if (!trimmed.isEmpty()) {
+                                    latestPartialText = trimmed;
+                                }
                                 JSObject data = new JSObject();
                                 data.put("text", partial);
                                 notifyListeners("speechPartial", data);

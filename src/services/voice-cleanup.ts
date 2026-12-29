@@ -15,6 +15,10 @@
 
 import { BIBLE_BOOKS } from './bible';
 import {
+  isKnownBiblicalProperNoun,
+  repairBiblicalVocabulary,
+} from './bible-voice-lexicon';
+import {
   VOICE_EDIT_MODEL_REPO,
   getAiPackStatus,
   loadTransformersRuntime,
@@ -80,28 +84,39 @@ const BOOK_NAME_PATTERNS: Array<{ pattern: string; canonical: string }> = [
   { pattern: 'palms', canonical: 'Psalms' },
   { pattern: 'revelations', canonical: 'Revelation' },
   { pattern: 'phillipians', canonical: 'Philippians' },
+  { pattern: 'philipians', canonical: 'Philippians' },
+  { pattern: 'filippians', canonical: 'Philippians' },
   { pattern: 'colosians', canonical: 'Colossians' },
   { pattern: 'galations', canonical: 'Galatians' },
   { pattern: 'ephesian', canonical: 'Ephesians' },
+  { pattern: 'ecclesiastics', canonical: 'Ecclesiastes' },
+  { pattern: 'habakuk', canonical: 'Habakkuk' },
   { pattern: 'song of songs', canonical: 'Song of Solomon' },
-  { pattern: 'first samuel', canonical: '1 Samuel' },
-  { pattern: 'second samuel', canonical: '2 Samuel' },
-  { pattern: 'first kings', canonical: '1 Kings' },
-  { pattern: 'second kings', canonical: '2 Kings' },
-  { pattern: 'first chronicles', canonical: '1 Chronicles' },
-  { pattern: 'second chronicles', canonical: '2 Chronicles' },
-  { pattern: 'first corinthians', canonical: '1 Corinthians' },
-  { pattern: 'second corinthians', canonical: '2 Corinthians' },
-  { pattern: 'first thessalonians', canonical: '1 Thessalonians' },
-  { pattern: 'second thessalonians', canonical: '2 Thessalonians' },
-  { pattern: 'first timothy', canonical: '1 Timothy' },
-  { pattern: 'second timothy', canonical: '2 Timothy' },
-  { pattern: 'first peter', canonical: '1 Peter' },
-  { pattern: 'second peter', canonical: '2 Peter' },
+  { pattern: 'songs of solomon', canonical: 'Song of Solomon' },
+  ...(['Samuel', 'Kings', 'Chronicles', 'Corinthians', 'Thessalonians', 'Timothy', 'Peter'] as const).flatMap(
+    (bk) => [
+      { pattern: `first ${bk.toLowerCase()}`, canonical: `1 ${bk}` },
+      { pattern: `1st ${bk.toLowerCase()}`, canonical: `1 ${bk}` },
+      { pattern: `one ${bk.toLowerCase()}`, canonical: `1 ${bk}` },
+      { pattern: `second ${bk.toLowerCase()}`, canonical: `2 ${bk}` },
+      { pattern: `2nd ${bk.toLowerCase()}`, canonical: `2 ${bk}` },
+      { pattern: `two ${bk.toLowerCase()}`, canonical: `2 ${bk}` },
+    ]
+  ),
   { pattern: 'first john', canonical: '1 John' },
+  { pattern: '1st john', canonical: '1 John' },
+  { pattern: 'one john', canonical: '1 John' },
   { pattern: 'second john', canonical: '2 John' },
+  { pattern: '2nd john', canonical: '2 John' },
+  { pattern: 'two john', canonical: '2 John' },
   { pattern: 'third john', canonical: '3 John' },
+  { pattern: '3rd john', canonical: '3 John' },
+  { pattern: 'three john', canonical: '3 John' },
 ].sort((a, b) => b.pattern.length - a.pattern.length);
+
+const BOOK_META_BY_CANONICAL = new Map(
+  BIBLE_BOOKS.map((b) => [b.name.toLowerCase(), b])
+);
 
 const NUM_PURE_ALT =
   '(?:\\d{1,3}|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred)';
@@ -113,7 +128,17 @@ const BOOK_REGEX_ALT = BOOK_NAME_PATTERNS.map((x) =>
 ).join('|');
 
 const SPOKEN_REF_RE = new RegExp(
-  `\\b(${BOOK_REGEX_ALT})\\s+(?:chapter\\s+)?(${NUM_GROUP_ALT})(?:\\s+(?:verses?|vs\\.?)\\s+(${NUM_GROUP_ALT})(?:\\s+(?:to|through|and|-)\\s+(${NUM_GROUP_ALT}))?)?\\b`,
+  `\\b(${BOOK_REGEX_ALT})\\s+(?:(chapter|chap\\.?)\\s+)?(${NUM_GROUP_ALT})(?:(?:\\s*,\\s*|\\s+)(?:verses?|vs\\.?)\\s+(${NUM_GROUP_ALT})(?:\\s+(?:to|through|until|till|and|-)\\s+(${NUM_GROUP_ALT}))?)?\\b`,
+  'gi'
+);
+
+const SINGLE_CHAPTER_VERSE_ONLY_RE = new RegExp(
+  `\\b(Obadiah|Philemon|2\\s+John|Second\\s+John|2nd\\s+John|3\\s+John|Third\\s+John|3rd\\s+John|Jude)\\s+(?:verses?|vs\\.?)\\s+(${NUM_GROUP_ALT})(?:\\s+(?:to|through|until|till|and|-)\\s+(${NUM_GROUP_ALT}))?\\b`,
+  'gi'
+);
+
+const COMMA_CHAPTER_VERSE_RE = new RegExp(
+  `\\b(${BOOK_REGEX_ALT})\\s+(\\d{1,3})\\s*,\\s*(\\d{1,3})(?:\\s*[-–]\\s*(\\d{1,3}))?\\b(?!(?:\\s+(?:verses?|times|days|weeks|months|years|minutes|hours|chapters?|books?)\\b))`,
   'gi'
 );
 
@@ -123,12 +148,51 @@ function findCanonicalBook(rawBook: string): string {
 }
 
 export function normalizeSpokenScriptureRefs(input: string): string {
-  // Handle "book chapter X verse Y" cleanly first
-  let out = input.replace(SPOKEN_REF_RE, (full, bookRaw, chRaw, vStartRaw, vEndRaw) => {
+  // 1. Single-chapter books cited without "chapter 1" ("Jude verse 24" -> "Jude 1:24")
+  let out = input.replace(
+    SINGLE_CHAPTER_VERSE_ONLY_RE,
+    (full, bookRaw, vStartRaw, vEndRaw) => {
+      const canonical = findCanonicalBook(bookRaw);
+      const vStartNum = parseSpokenNumberTokenList(String(vStartRaw).trim().split(/\s+/));
+      const vEndNum = vEndRaw ? parseSpokenNumberTokenList(String(vEndRaw).trim().split(/\s+/)) : null;
+      if (!vStartNum || vStartNum > 176) return full;
+      if (vEndNum && vEndNum > vStartNum && vEndNum <= 176) {
+        return `${canonical} 1:${vStartNum}-${vEndNum}`;
+      }
+      return `${canonical} 1:${vStartNum}`;
+    }
+  );
+
+  // 2. Spoken "Book 3, 16" comma-style ASR outputs ("Romans 8, 28-30" -> "Romans 8:28-30")
+  out = out.replace(COMMA_CHAPTER_VERSE_RE, (full, bookRaw, chStr, vStartStr, vEndStr) => {
+    const canonical = findCanonicalBook(bookRaw);
+    const meta = BOOK_META_BY_CANONICAL.get(canonical.toLowerCase());
+    const chNum = parseInt(chStr, 10);
+    const vStart = parseInt(vStartStr, 10);
+    const vEnd = vEndStr ? parseInt(vEndStr, 10) : null;
+    if (!meta || chNum < 1 || chNum > meta.chapters || vStart < 1 || vStart > 176) {
+      return full;
+    }
+    if (vEnd && vEnd > vStart && vEnd <= 176) {
+      return `${canonical} ${chNum}:${vStart}-${vEnd}`;
+    }
+    return `${canonical} ${chNum}:${vStart}`;
+  });
+
+  // 3. Standard spoken citations ("Habakkuk chapter 2 verse 4", "John three sixteen", etc.)
+  out = out.replace(SPOKEN_REF_RE, (full, bookRaw, chapterKw, chRaw, vStartRaw, vEndRaw, offset, whole) => {
     const chTokens = String(chRaw).trim().split(/\s+/);
     let chNum = parseSpokenNumberTokenList(chTokens);
     let vStartNum = vStartRaw ? parseSpokenNumberTokenList(String(vStartRaw).trim().split(/\s+/)) : null;
     const vEndNum = vEndRaw ? parseSpokenNumberTokenList(String(vEndRaw).trim().split(/\s+/)) : null;
+
+    const afterMatch = whole.slice(offset + full.length);
+    const hasTrailingUnit = /^\s+(?:times|days|weeks|months|years|minutes|hours|seconds|people|men|women|percent|dollars|naira|miles|kilometers|meters)\b/i.test(
+      afterMatch
+    );
+    if (!chapterKw && !vStartRaw && hasTrailingUnit) {
+      return full;
+    }
 
     // Handle compact spoken ref without "verse" keyword, e.g., "john three sixteen" or "james two twenty six"
     if (!vStartRaw && chTokens.length >= 2) {
@@ -145,6 +209,11 @@ export function normalizeSpokenScriptureRefs(input: string): string {
 
     if (!chNum) return full;
     const canonical = findCanonicalBook(bookRaw);
+    const meta = BOOK_META_BY_CANONICAL.get(canonical.toLowerCase());
+    if (meta && !chapterKw && !vStartNum && chNum > meta.chapters) {
+      return full;
+    }
+
     if (vStartNum && vEndNum && vEndNum > vStartNum) {
       return `${canonical} ${chNum}:${vStartNum}-${vEndNum}`;
     }
@@ -154,7 +223,7 @@ export function normalizeSpokenScriptureRefs(input: string): string {
     return `${canonical} ${chNum}`;
   });
 
-  // Also fix lowercase existing refs like "james 2:26" -> "James 2:26"
+  // 4. Fix lowercase/ordinal existing colon refs like "1st corinthians 13:4" or "james 2:26"
   const refPrefixRe = new RegExp(`\\b(${BOOK_REGEX_ALT})\\s+(\\d{1,3}:\\d{1,3}(?:-\\d{1,3})?)\\b`, 'gi');
   out = out.replace(refPrefixRe, (_m, bk, nums) => `${findCanonicalBook(bk)} ${nums}`);
   return out;
@@ -162,22 +231,38 @@ export function normalizeSpokenScriptureRefs(input: string): string {
 
 function fixCommonTermsAndFillers(input: string): string {
   let out = input
-    // Strip true oral fillers cleanly without deleting genuine opening conjunctions ("So that...", "So then...")
-    .replace(/\b(?:um+|uh+|er+|ah+|hmm+)\b[,\s]*/gi, ' ')
+    // Strip true oral fillers cleanly without deleting genuine conjunctions
+    .replace(/\b(?:um+|uh+|uh-huh|er+|ah+|hmm+)\b[,\s]*/gi, ' ')
     .replace(/^(?:okay|ok|alright|so|well),\s+(?=[a-z0-9])/i, '')
-    .replace(/^(?:okay|ok|alright)\s+(?=(?:pastor|so|we|i|today|let's|god|the)\b)/i, '')
-    // Collapse accidental duplicate adjacent words ("the the", "is is")
+    .replace(/^(?:okay|ok|alright)\s+(?=(?:pastor|so|we|i|today|let's|god|the|in)\b)/i, '')
+    .replace(/,\s*(?:you know|i mean|like i said)\s*,/gi, ',')
+    // Collapse accidental duplicate adjacent words ("the the", "is is", "that that")
     .replace(/\b([a-z]{1,10})\s+\1\b/gi, '$1')
     // Common sermon grammar & speech-to-text slips
     .replace(/\bfaith without work\b(?=\s+(?:is|are|dead))/gi, 'faith without works')
     .replace(/\bfaith without works\s+(?:dead|are dead)\b/gi, 'faith without works is dead')
-    .replace(/\b(pastor|preacher|speaker|he|she|david|paul|peter|john|jesus)\s+say\s+(?=(?:yesterday|earlier|last|that|today)\b)/gi, '$1 said ')
+    .replace(/\b(the\s+bible|scripture)\s+say\b/gi, '$1 says')
+    .replace(/\b(pastor|preacher|speaker|he|she|david|paul|peter|john|jesus|moses|abraham|elijah|solomon)\s+say\s+(?=(?:yesterday|earlier|last|that|today|unto|to)\b)/gi, '$1 said ')
     .replace(/\bgod\s+provide\b(?!\s+(?:for|us|a|the)\b|\s*to\b)/gi, 'God provides')
-    .replace(/\bhe\s+(call|talk|say|pray|walk|love|give|bless)\s+(?=(?:us|to|about|with|through|that)\b)/gi, (_m, v) => `he ${v}s `)
+    .replace(/\bgod\s+love\s+us\b/gi, 'God loves us')
+    .replace(/\bhe\s+(call|talk|say|pray|walk|love|give|bless|teach|lead|make|know)\s+(?=(?:us|to|about|with|through|that|his|our|every)\b)/gi, (_m, v) => {
+      if (v === 'teach') return 'he teaches ';
+      if (v === 'bless') return 'he blesses ';
+      return `he ${v}s `;
+    })
+    .replace(/\bin jesus name\b/gi, "in Jesus' name")
+    .replace(/\bpraise the lord\b/gi, 'Praise the Lord')
     // Common contractions missed by speech engines
     .replace(/\bdont\b/gi, "don't")
     .replace(/\bcant\b/gi, "can't")
     .replace(/\bwont\b/gi, "won't")
+    .replace(/\bthats\b/gi, "that's")
+    .replace(/\btheres\b/gi, "there's")
+    .replace(/\bhes\b/gi, "he's")
+    .replace(/\bshes\b/gi, "she's")
+    .replace(/\btheyre\b/gi, "they're")
+    .replace(/\byoure\b/gi, "you're")
+    .replace(/\bweve\b/gi, "we've")
     .replace(/\bim\b/gi, "I'm")
     .replace(/\bive\b/gi, "I've")
     .replace(/\bid\b/gi, "I'd")
@@ -198,15 +283,68 @@ function fixCommonTermsAndFillers(input: string): string {
     .replace(/\bjesus\b/gi, 'Jesus')
     .replace(/\bchrist\b/gi, 'Christ')
     .replace(/\bholy spirit\b/gi, 'Holy Spirit')
+    .replace(/\bholy ghost\b/gi, 'Holy Ghost')
     .replace(/\bbible\b/gi, 'Bible')
-    .replace(/\bscripture\b/gi, 'Scripture')
+    .replace(/\bscriptures?\b/gi, (m) => (m.toLowerCase() === 'scriptures' ? 'Scriptures' : 'Scripture'))
     .replace(/\bamen\b/gi, 'Amen')
     .replace(/\bhallelujah\b/gi, 'Hallelujah')
     .replace(/\bchristian(s)?\b/gi, (_m, s) => `Christian${s || ''}`)
-    .replace(/\s+/g, ' ')
+    .replace(/[ \t]+/g, ' ')
     .trim();
 
   return out;
+}
+
+/**
+ * Adds natural sentence boundaries and clause commas to unpunctuated continuous ASR streams
+ * without tearing cohesive prose apart.
+ */
+function smoothPunctuationAndRunOns(input: string): string {
+  const processLine = (line: string): string => {
+    let s = line.trim();
+    if (!s) return '';
+
+    const wordCount = s.split(/\s+/).length;
+    const punctCount = (s.match(/[.!?]/g) || []).length;
+
+    // If long continuous dictation lacks sentence breaks, insert periods before strong independent discourse shifts
+    if (wordCount >= 14 && punctCount <= Math.floor(wordCount / 18)) {
+      s = s.replace(
+        /([^.!?]{24,}?)\s+(?=(?:therefore|however|meanwhile|furthermore|moreover|nevertheless|remember that|for example|for instance|that is why|because of this|in addition|in conclusion|above all)\b)/gi,
+        (full, left: string) => {
+          const leftTrim = left.trim();
+          const lastWord = leftTrim.split(/\s+/).pop()?.toLowerCase() || '';
+          if (/^(?:and|or|but|because|since|so|that|which|if|when|while|,)$/.test(lastWord)) {
+            return full;
+          }
+          return `${leftTrim.replace(/[,;:\s]+$/, '')}. `;
+        }
+      );
+    }
+
+    // Comma after sentence-opening discourse transitions ("Therefore we..." -> "Therefore, we..."), avoiding "First point" / "Second point"
+    s = s.replace(
+      /(^|[.!?]\s+)(Therefore|However|Meanwhile|Furthermore|Moreover|Nevertheless|For example|For instance|In addition|In conclusion|Above all|Finally|First|Second|Third)(?!(?:,|\s+(?:point|points|lesson|lessons|thing|things|reason|reasons|step|steps|item|items)\b))\s+(?=[A-Za-z0-9“"])/gi,
+      (_m, lead: string, adv: string) =>
+        `${lead}${adv.charAt(0).toUpperCase()}${adv.slice(1).toLowerCase()}, `
+    );
+
+    // Comma before coordinating conjunctions joining substantial independent clauses
+    s = s.replace(
+      /([^.!?,;:\n]{28,}?)\s+\b(but|yet|so)\b(?=\s+(?:I|we|you|he|she|it|they|God|Jesus|the|this|that|there|many|some|most)\b)/gi,
+      (_m, left: string, conj: string) => `${left.trimEnd()}, ${conj.toLowerCase()}`
+    );
+
+    // Capitalize character right after sentence-ending punctuation
+    s = s.replace(/([.!?]\s+)([a-z])/g, (_m, sep: string, ch: string) => `${sep}${ch.toUpperCase()}`);
+    return s;
+  };
+
+  return input
+    .split(/\n+/)
+    .map(processLine)
+    .filter(Boolean)
+    .join('\n');
 }
 
 const SINGLE_POINT_CUE_ALT =
@@ -215,7 +353,6 @@ const SINGLE_POINT_CUE_ALT =
   '|(?:point|number)\\s+(?:one|two|three|four|five|six|seven|1|2|3|4|5|6|7)\\s*[:,]?\\s*' +
   '|(?:firstly|secondly|thirdly|fourthly|lastly|finally)\\s*[:,]?\\s*' +
   '|in\\s+addition\\s*[:,]?\\s*' +
-  '|also\\s+remember\\s+(?:that\\s+)?' +
   ')';
 
 const POINT_CUE_RE = new RegExp(
@@ -225,89 +362,105 @@ const POINT_CUE_RE = new RegExp(
 
 function splitIntoDraftSegments(
   cleaned: string,
-  options?: { allowImplicitSentenceBullets?: boolean }
+  options?: { allowExplicitBullets?: boolean }
 ): {
   intro: string | null;
   points: string[];
 } {
-  // Respect existing line breaks first if user already split lines
   const preLines = cleaned
     .split(/\n+/)
-    .map((l) => l.replace(/^[\-•*]\s+/, '').trim())
+    .map((l) => l.trim())
     .filter(Boolean);
 
-  const rawChunks: string[] = [];
-  for (const line of preLines) {
-    const marked = line.replace(POINT_CUE_RE, '\n||PT||\n');
-    for (const part of marked.split('\n||PT||\n')) {
-      const trimmed = part.trim();
-      if (trimmed) rawChunks.push(trimmed);
-    }
-  }
+  const hadExplicitListMarkers =
+    preLines.filter((l) => /^(?:[-•*]|\d+[.)])\s+/.test(l)).length >= 2;
+  const normalizedLines = preLines.map((l) => l.replace(/^(?:[-•*]|\d+[.)])\s+/, '').trim());
 
   POINT_CUE_RE.lastIndex = 0;
   const hasExplicitCues = POINT_CUE_RE.test(cleaned);
   POINT_CUE_RE.lastIndex = 0;
 
-  if (!hasExplicitCues && options?.allowImplicitSentenceBullets === false && rawChunks.length <= 1) {
-    return { intro: rawChunks[0] || cleaned, points: [] };
-  }
+  // Only segment into bullet points when explicit sermon-point cues or list markers exist
+  if ((hasExplicitCues || hadExplicitListMarkers) && options?.allowExplicitBullets !== false) {
+    const rawChunks: string[] = [];
+    for (const line of normalizedLines) {
+      const marked = line.replace(POINT_CUE_RE, '\n||PT||\n');
+      for (const part of marked.split('\n||PT||\n')) {
+        const trimmed = part.trim();
+        if (trimmed) rawChunks.push(trimmed);
+      }
+    }
 
-  // Also split chunks cleanly by existing sentence delimiters if multi-sentence prose
-  const finalSegments: string[] = [];
-  for (const ch of rawChunks) {
-    const sentences = ch
-      .split(/(?<=[.!?])\s+(?=[A-Z0-9“"])/)
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (sentences.length > 1) {
-      finalSegments.push(...sentences);
-    } else {
-      finalSegments.push(ch);
+    const finalPoints: string[] = [];
+    for (const ch of rawChunks) {
+      const sentences = ch
+        .split(/(?<=[.!?])\s+(?=[A-Z0-9“"])/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (sentences.length > 1 && rawChunks.length === 1) {
+        finalPoints.push(...sentences);
+      } else {
+        finalPoints.push(ch);
+      }
+    }
+
+    if (finalPoints.length >= 2) {
+      // Keep lead-in framing before explicit cues as intro sentence above bullet points
+      if (
+        hasExplicitCues &&
+        finalPoints.length >= 3 &&
+        !/^(?:point|number|firstly|first\s+point|[-•*]|\d+[.)])/i.test(cleaned)
+      ) {
+        return { intro: finalPoints[0], points: finalPoints.slice(1) };
+      }
+      return { intro: null, points: finalPoints };
     }
   }
 
-  if (finalSegments.length <= 1) {
-    // If single very long run-on (> 28 words) split politely on natural conjunction cues
-    const only = finalSegments[0] || cleaned;
-    const conjSplit = only
-      .split(/\s+(?=(?:also|then|and also)\b)/i)
-      .map((s) => s.replace(/^(?:also|then|and)\s+/i, '').trim())
-      .filter((s) => s.split(/\s+/).length >= 3);
-    if (conjSplit.length >= 2) {
-      return { intro: null, points: conjSplit };
-    }
-    return { intro: only, points: [] };
-  }
+  // Cohesive narrative prose: preserve paragraph cohesion instead of chopping into bullets
+  const cohesive = normalizedLines.join(' ');
+  const sentences = cohesive
+    .split(/(?<=[.!?])\s+(?=[A-Z0-9“"])/)
+    .map((s) => s.trim())
+    .filter(Boolean);
 
-  // When speech starts with framing before bullet markers ("Pastor said today... ||PT|| ..."), keep first line as concise lead-in
-  if (hasExplicitCues && finalSegments.length >= 3 && !/^(?:point|number|firstly|first)/i.test(cleaned)) {
-    return { intro: finalSegments[0], points: finalSegments.slice(1) };
+  if (sentences.length <= 1) {
+    return { intro: cohesive, points: [] };
   }
-  return { intro: null, points: finalSegments };
+  return { intro: sentences.join(' '), points: [] };
 }
 
 function finalizeSegmentPolish(seg: string): string {
-  let s = seg
+  const cleanSingleSentence = (raw: string): string => {
+    let s = raw
+      .trim()
+      .replace(/\s+([,.;:!?])/g, '$1')
+      .replace(/[,;:\s]+\b(?:and|but|then|so)\s*$/i, '')
+      .replace(/[,;:\s]+$/, '')
+      .trim();
+    if (!s) return '';
+    s = s.charAt(0).toUpperCase() + s.slice(1);
+    if (!/[.!?…]$/.test(s)) {
+      const words = s.split(/\s+/);
+      const isClearQuestion =
+        words.length >= 2 &&
+        words.length <= 13 &&
+        /^(?:what|why|how|who|whom|whose|which|where|when|did|do|does|is|are|was|were|can|could|will|would|shall|should|have|has)\b/i.test(
+          s
+        ) &&
+        !/^(?:when|where|while)\b[^,]+,\s+/i.test(s) &&
+        !/^(?:that|so|because|if|since|although)\b/i.test(s);
+      s += isClearQuestion ? '?' : '.';
+    }
+    return s;
+  };
+
+  const sentences = seg
     .trim()
-    .replace(/\s+([,.;:!?])/g, '$1')
-    .replace(/[,;:\s]+\b(?:and|but|then|so)\s*$/i, '')
-    .replace(/[,;:\s]+$/, '')
-    .trim();
-  if (!s) return '';
-  s = s.charAt(0).toUpperCase() + s.slice(1);
-  if (!/[.!?…]$/.test(s)) {
-    // Only apply '?' on clear standalone questions (never mid-clause fragments or statements starting with subordinating conjunctions)
-    const words = s.split(/\s+/);
-    const isClearQuestion =
-      words.length >= 2 &&
-      words.length <= 13 &&
-      /^(?:what|why|how|who|whom|whose|which|where|when|did|do|does|is|are|was|were|can|could|will|would|shall|should|have|has)\b/i.test(s) &&
-      !/^(?:when|where|while)\b[^,]+,\s+/i.test(s) &&
-      !/^(?:that|so|because|if|since|although)\b/i.test(s);
-    s += isClearQuestion ? '?' : '.';
-  }
-  return s;
+    .split(/(?<=[.!?])\s+(?=[A-Z0-9“"])/)
+    .map(cleanSingleSentence)
+    .filter(Boolean);
+  return sentences.join(' ');
 }
 
 // -----------------------------------------------------------------------------
@@ -547,15 +700,26 @@ function alignWithNoteContext(
   return { text: rebuilt, recovered: true };
 }
 
-function normalizeSpuriousAsrCaps(input: string): string {
-  const preserveRe = /^(?:I|I'm|I've|I'd|I'll|God|Lord|Jesus|Christ|Father|Spirit|Bible|Scripture|Christian|Christians|Amen|Hallelujah|[A-Z]{2,}|[123]?[A-Z][a-z]+(?:\s+\d+:\d+))$/;
-  const bookSet = new Set(BIBLE_BOOKS.map((b) => b.name.toLowerCase()));
-  return input.replace(/([.!?]\s+|^)|(\s+)([A-Z][a-z']{1,15})\b/g, (full, boundary, space, word) => {
-    if (boundary !== undefined) return boundary;
-    if (!word) return full;
-    if (preserveRe.test(word) || bookSet.has(word.toLowerCase())) return full;
-    return `${space}${word.toLowerCase()}`;
-  });
+function normalizeSpuriousAsrCaps(input: string, extraHints?: string[]): string {
+  const preserveRe =
+    /^(?:I|I'm|I've|I'd|I'll|God|Lord|Jesus|Christ|Father|Son|Spirit|Holy|Bible|Scripture|Scriptures|Testament|Gospel|Christian|Christians|Amen|Hallelujah|Mount|River|Sea|Garden|Valley|Covenant|Passover|Pentecost|Sabbath|Pastor|Apostle|Prophet|Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|January|February|March|April|June|July|August|September|October|November|December|[A-Z]{2,}|[123]?[A-Z][a-z]+(?:\s+\d+:\d+))$/;
+  const bookSet = new Set(BIBLE_BOOKS.map((b) => b.name.replace(/^[123]\s+/, '').toLowerCase()));
+  return input.replace(
+    /([.!?]\s+|\n+|^)|(\s+)([A-Z][a-z'’-]{1,20})\b/g,
+    (full, boundary, space, word: string) => {
+      if (boundary !== undefined) return boundary;
+      if (!word) return full;
+      const base = word.replace(/['’]s?$/i, '');
+      if (
+        preserveRe.test(base) ||
+        bookSet.has(base.toLowerCase()) ||
+        isKnownBiblicalProperNoun(base, extraHints)
+      ) {
+        return full;
+      }
+      return `${space}${word.toLowerCase()}`;
+    }
+  );
 }
 
 function detectLowCoherenceNoise(text: string): boolean {
@@ -621,67 +785,115 @@ function extractContentStems(s: string): string[] {
     .filter((w) => w.length >= 3 && !STOPWORDS_KEEP.has(w));
 }
 
-async function polishSegmentWithAI(pipe: any, rawSeg: string): Promise<string> {
-  const inputWords = rawSeg.trim().split(/\s+/).length;
-  if (inputWords < 3) return rawSeg;
+async function polishSingleSentenceWithAI(
+  pipe: any,
+  rawSentence: string,
+  contextTerms?: string[]
+): Promise<string> {
+  const inputWords = rawSentence.trim().split(/\s+/).length;
+  if (inputWords < 3) return rawSentence;
 
-  // Preserve scripture references across model editing
-  const refMatches = rawSeg.match(/\b(?:[123]\s+)?[A-Z][a-z]+(?:\s+of\s+[A-Z][a-z]+)?\s+\d{1,3}:\d{1,3}(?:-\d{1,3})?\b/g) || [];
+  // Preserve scripture references & Biblical proper nouns across CoEdIT editing
+  const refMatches =
+    rawSentence.match(
+      /\b(?:[123]\s+)?[A-Z][a-z]+(?:\s+of\s+[A-Z][a-z]+)?\s+\d{1,3}:\d{1,3}(?:-\d{1,3})?\b/g
+    ) || [];
+  const bibleNamesInInput = Array.from(
+    new Set(
+      (rawSentence.match(/\b[A-Z][a-z]{3,}\b/g) || []).filter((w) =>
+        isKnownBiblicalProperNoun(w, contextTerms)
+      )
+    )
+  );
 
-  const promptSeg = rawSeg.trim();
+  const promptSeg = rawSentence.trim();
   const cappedInput = promptSeg.charAt(0).toUpperCase() + promptSeg.slice(1);
-  // CoEdIT's exact multi-task instruction works far better than generic instructions
   const prompt = `Fix grammatical errors in this sentence: ${cappedInput}`;
   const out = await pipe(prompt, {
-    max_new_tokens: Math.min(96, Math.max(36, inputWords * 2 + 12)),
+    max_new_tokens: Math.min(112, Math.max(40, inputWords * 2 + 16)),
   });
-  const candidate = String(out?.[0]?.generated_text || '').trim();
-  if (!candidate) return rawSeg;
+  const generated = String(out?.[0]?.generated_text || '').trim();
+  if (!generated) return rawSentence;
+
+  // Re-apply Biblical spelling restoration immediately in case CoEdIT corrupted an uncommon name
+  const candidate = normalizeSpokenScriptureRefs(
+    repairBiblicalVocabulary(generated, contextTerms)
+  );
 
   const outWords = candidate.split(/\s+/).length;
   const ratio = outWords / Math.max(1, inputWords);
-  // Hallucination / truncation safeguard
   if (ratio < 0.72 || ratio > 1.45) {
-    return rawSeg;
+    return rawSentence;
   }
 
   for (const r of refMatches) {
     if (!candidate.includes(r)) {
-      return rawSeg;
+      return rawSentence;
+    }
+  }
+  const candLower = candidate.toLowerCase();
+  for (const bn of bibleNamesInInput) {
+    if (!candLower.includes(bn.toLowerCase())) {
+      return rawSentence;
     }
   }
 
-  // Strict content-word retention check (prevents dropping words like "yesterday" or flipping "there" -> "has")
   const inStems = extractContentStems(cappedInput);
   if (inStems.length >= 3) {
-    const outLow = candidate.toLowerCase();
     let kept = 0;
     for (const stem of inStems) {
       const prefix = stem.slice(0, Math.min(4, stem.length));
-      if (outLow.includes(prefix)) kept++;
+      if (candLower.includes(prefix)) kept++;
     }
-    if (kept / inStems.length < 0.8) {
-      return rawSeg;
+    if (kept / inStems.length < 0.78) {
+      return rawSentence;
     }
   }
 
-  // Reject excessive comma fragmentation inserted on ambiguous fragments
   const inCommas = (cappedInput.match(/,/g) || []).length;
   const outCommas = (candidate.match(/,/g) || []).length;
   if (outCommas - inCommas >= 3 && outCommas > inputWords / 3.5) {
-    return rawSeg;
+    return rawSentence;
   }
 
   return candidate;
 }
 
+async function polishSegmentWithAI(
+  pipe: any,
+  rawSeg: string,
+  contextTerms?: string[]
+): Promise<string> {
+  // Split multi-sentence segments so CoEdIT's output budget never truncates long notes
+  const sentences = rawSeg
+    .trim()
+    .split(/(?<=[.!?])\s+(?=[A-Z0-9“"])/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (sentences.length <= 1) {
+    return polishSingleSentenceWithAI(pipe, rawSeg, contextTerms);
+  }
+
+  const outSentences: string[] = [];
+  for (const sent of sentences) {
+    outSentences.push(await polishSingleSentenceWithAI(pipe, sent, contextTerms));
+  }
+  return outSentences.join(' ');
+}
+
 /**
  * Cleans up and organizes voice-typed draft text.
- * Uses note Scripture context recovery + deterministic flow polishing + CoEdIT Small (~93 MB) when downloaded.
+ * Uses Biblical lexicon repair + note Scripture context recovery + flow punctuation + CoEdIT Small when downloaded.
  */
 export async function enhanceVoiceDraft(
   rawText: string,
-  options?: { organizeAsPoints?: boolean; preferAI?: boolean; contextTexts?: string[] }
+  options?: {
+    organizeAsPoints?: boolean;
+    preferAI?: boolean;
+    contextTexts?: string[];
+    contextTerms?: string[];
+  }
 ): Promise<VoiceEnhanceResult> {
   const t0 = performance.now();
   const original = rawText.trim();
@@ -689,14 +901,23 @@ export async function enhanceVoiceDraft(
     return { text: '', modeUsed: 'smart-rules', bulletCount: 0, durationMs: 0 };
   }
 
-  // Stage 0: Check if the spoken draft corresponds phonetically to an anchored Scripture card in the current note
-  const ctxAligned = alignWithNoteContext(original, options?.contextTexts);
+  // Stage 0: Repair spoken Biblical names & misheard Bible books first so Scripture citations & anchors align cleanly
+  const vocabRepaired = repairBiblicalVocabulary(original, options?.contextTerms);
+
+  // Stage 1: Check if the spoken draft corresponds phonetically to an anchored Scripture card in the current note
+  const ctxAligned = alignWithNoteContext(vocabRepaired, options?.contextTexts);
   const workingText = ctxAligned.text;
 
+  // Stage 2: Convert spoken references ("1st corinthians 13 verse 4"), repair grammar & flow punctuation
   const normalizedRefs = normalizeSpokenScriptureRefs(workingText);
-  const preCleaned = normalizeSpuriousAsrCaps(fixCommonTermsAndFillers(normalizedRefs));
-  const { intro, points } = splitIntoDraftSegments(preCleaned, {
-    allowImplicitSentenceBullets: !ctxAligned.recovered,
+  const termsFixed = fixCommonTermsAndFillers(normalizedRefs);
+  const capsNormalized = normalizeSpuriousAsrCaps(termsFixed, options?.contextTerms);
+  const flowSmoothed = smoothPunctuationAndRunOns(
+    repairBiblicalVocabulary(capsNormalized, options?.contextTerms)
+  );
+
+  const { intro, points } = splitIntoDraftSegments(flowSmoothed, {
+    allowExplicitBullets: options?.organizeAsPoints !== false && !ctxAligned.recovered,
   });
 
   // If clean exact Scripture context already recovered the whole draft cleanly, no need for noisy CoEdIT rewriting
@@ -715,20 +936,20 @@ export async function enhanceVoiceDraft(
   const cleanSegment = async (seg: string): Promise<string> => {
     if (pipe) {
       try {
-        const aiText = await polishSegmentWithAI(pipe, seg);
+        const aiText = await polishSegmentWithAI(pipe, seg, options?.contextTerms);
         modeUsed = 'ai';
-        return finalizeSegmentPolish(aiText);
+        return finalizeSegmentPolish(repairBiblicalVocabulary(aiText, options?.contextTerms));
       } catch {
         // fall through to deterministic polish
       }
     }
-    return finalizeSegmentPolish(seg);
+    return finalizeSegmentPolish(repairBiblicalVocabulary(seg, options?.contextTerms));
   };
 
   const organizeBullets = options?.organizeAsPoints !== false;
 
   if (points.length === 0) {
-    const single = await cleanSegment(intro || preCleaned);
+    const single = await cleanSegment(intro || flowSmoothed);
     return {
       text: single,
       modeUsed,

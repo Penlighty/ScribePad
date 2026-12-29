@@ -19,6 +19,12 @@ import {
   getAiPackStatus,
   loadTransformersRuntime,
 } from './ai-runtime';
+import {
+  buildWhisperDomainPrompt,
+  getAndroidBiasingStrings,
+  pickBestAsrCandidate,
+  repairBiblicalVocabulary,
+} from './bible-voice-lexicon';
 
 export type VoiceEngine = 'native' | 'offline';
 export type SpeechState = 'idle' | 'listening' | 'processing' | 'loading';
@@ -355,11 +361,30 @@ async function loadWhisperPipeline(): Promise<any> {
   }
 }
 
-function resampleTo16kHz(buffer: Float32Array, sourceRate: number): Float32Array {
+export function resampleTo16kHz(buffer: Float32Array, sourceRate: number): Float32Array {
   if (sourceRate === 16000) return buffer;
   const ratio = sourceRate / 16000;
   const targetLen = Math.max(1, Math.round(buffer.length / ratio));
   const out = new Float32Array(targetLen);
+
+  // Box-average antialiasing window prevents 44.1k/48k high-frequency fricatives from aliasing
+  if (ratio >= 1.5) {
+    const halfWin = Math.max(1, Math.floor(ratio / 2));
+    for (let i = 0; i < targetLen; i++) {
+      const center = Math.round(i * ratio);
+      const start = Math.max(0, center - halfWin);
+      const end = Math.min(buffer.length - 1, center + halfWin);
+      let acc = 0;
+      let cnt = 0;
+      for (let j = start; j <= end; j++) {
+        acc += buffer[j];
+        cnt++;
+      }
+      out[i] = cnt > 0 ? acc / cnt : 0;
+    }
+    return out;
+  }
+
   for (let i = 0; i < targetLen; i++) {
     const pos = i * ratio;
     const idx = Math.floor(pos);
@@ -371,9 +396,255 @@ function resampleTo16kHz(buffer: Float32Array, sourceRate: number): Float32Array
   return out;
 }
 
+/**
+ * Conditions raw 16kHz mic PCM for Whisper Base / Moonshine Tiny:
+ * 1. Removes DC offset & low-frequency room/handling rumble (< 85 Hz)
+ * 2. Detects speech frames vs ambient noise floor
+ * 3. Trims dead air and compresses > 900ms pauses to prevent Whisper silence hallucinations
+ * 4. Normalizes active speech RMS toward ~0.11 with soft peak limiting
+ */
+export function preprocessPcmForAsr(pcm16k: Float32Array): {
+  audio: Float32Array;
+  hasSpeech: boolean;
+} {
+  if (!pcm16k || pcm16k.length < 1600) {
+    return { audio: new Float32Array(0), hasSpeech: false };
+  }
+
+  // 1. DC offset removal + 1st-order ~85 Hz high-pass filter @ 16kHz (RC coeff ~0.967)
+  let mean = 0;
+  for (let i = 0; i < pcm16k.length; i++) mean += pcm16k[i];
+  mean /= pcm16k.length;
+
+  const filtered = new Float32Array(pcm16k.length);
+  const alpha = 0.967;
+  let prevX = pcm16k[0] - mean;
+  let prevY = prevX;
+  filtered[0] = prevY;
+  for (let i = 1; i < pcm16k.length; i++) {
+    const x = pcm16k[i] - mean;
+    const y = alpha * (prevY + x - prevX);
+    filtered[i] = y;
+    prevX = x;
+    prevY = y;
+  }
+
+  // 2. Frame-level RMS over 20ms windows (320 samples @ 16kHz)
+  const frameSize = 320;
+  const numFrames = Math.floor(filtered.length / frameSize);
+  if (numFrames < 2) {
+    return { audio: new Float32Array(0), hasSpeech: false };
+  }
+
+  const frameRms = new Float32Array(numFrames);
+  let maxRms = 0;
+  for (let f = 0; f < numFrames; f++) {
+    const base = f * frameSize;
+    let sumSq = 0;
+    for (let k = 0; k < frameSize; k++) {
+      const s = filtered[base + k];
+      sumSq += s * s;
+    }
+    const rms = Math.sqrt(sumSq / frameSize);
+    frameRms[f] = rms;
+    if (rms > maxRms) maxRms = rms;
+  }
+
+  const sortedRms = Array.from(frameRms).sort((a, b) => a - b);
+  const noiseFloor = sortedRms[Math.floor(numFrames * 0.15)] || 0;
+  const activeThresh = Math.max(0.0045, noiseFloor * 2.4, maxRms * 0.08);
+
+  const isActive = new Uint8Array(numFrames);
+  let activeCount = 0;
+  for (let f = 0; f < numFrames; f++) {
+    if (frameRms[f] >= activeThresh) {
+      isActive[f] = 1;
+      activeCount++;
+    }
+  }
+
+  // Require real speech energy above ambient mic hiss
+  if (maxRms < 0.0085 || activeCount < 3) {
+    return { audio: new Float32Array(0), hasSpeech: false };
+  }
+
+  // Dilate speech mask by ±8 frames (~160ms) to preserve initial/final consonants cleanly
+  const padFrames = 8;
+  const keep = new Uint8Array(numFrames);
+  for (let f = 0; f < numFrames; f++) {
+    if (isActive[f]) {
+      const lo = Math.max(0, f - padFrames);
+      const hi = Math.min(numFrames - 1, f + padFrames);
+      for (let g = lo; g <= hi; g++) keep[g] = 1;
+    }
+  }
+
+  // Keep leading active region..trailing active region while compressing > 700ms interior silence down to 280ms
+  const keptSegments: Float32Array[] = [];
+  const maxSilentFrames = 14; // 280ms
+  let f = 0;
+  let seenSpeech = false;
+  while (f < numFrames) {
+    if (keep[f]) {
+      seenSpeech = true;
+      const start = f;
+      while (f < numFrames && keep[f]) f++;
+      keptSegments.push(filtered.subarray(start * frameSize, f * frameSize));
+    } else {
+      const silStart = f;
+      while (f < numFrames && !keep[f]) f++;
+      const hasMoreSpeech = f < numFrames;
+      if (seenSpeech && hasMoreSpeech) {
+        const takeFrames = Math.min(f - silStart, maxSilentFrames);
+        keptSegments.push(filtered.subarray(silStart * frameSize, (silStart + takeFrames) * frameSize));
+      }
+    }
+  }
+
+  const totalKept = keptSegments.reduce((s, seg) => s + seg.length, 0);
+  if (totalKept < 1600) {
+    return { audio: new Float32Array(0), hasSpeech: false };
+  }
+
+  const compacted = new Float32Array(totalKept);
+  let writeIdx = 0;
+  for (const seg of keptSegments) {
+    compacted.set(seg, writeIdx);
+    writeIdx += seg.length;
+  }
+
+  // 3. Measure RMS of active speech frames for gentle AGC normalization (target RMS = 0.11)
+  let speechSumSq = 0;
+  let speechSamples = 0;
+  for (let i = 0; i < numFrames; i++) {
+    if (isActive[i]) {
+      speechSumSq += frameRms[i] * frameRms[i] * frameSize;
+      speechSamples += frameSize;
+    }
+  }
+  const activeRms = speechSamples > 0 ? Math.sqrt(speechSumSq / speechSamples) : maxRms;
+  const gain = Math.min(12, Math.max(1.0, 0.11 / Math.max(0.005, activeRms)));
+
+  // Soft-limiter gain curve prevents harsh clipping on loud plosives
+  for (let i = 0; i < compacted.length; i++) {
+    const v = compacted[i] * gain;
+    if (v > 0.85) {
+      compacted[i] = 0.85 + 0.07 * Math.tanh((v - 0.85) * 4);
+    } else if (v < -0.85) {
+      compacted[i] = -0.85 + 0.07 * Math.tanh((v + 0.85) * 4);
+    } else {
+      compacted[i] = v;
+    }
+  }
+
+  // Guarantee minimum 1.05s duration so Moonshine's max_new_tokens = floor(sec)*6 never evaluates to 0
+  if (compacted.length < 16800) {
+    const padded = new Float32Array(16800);
+    padded.set(compacted, 0);
+    return { audio: padded, hasSpeech: true };
+  }
+
+  return { audio: compacted, hasSpeech: true };
+}
+
+function isLikelyWhisperHallucination(text: string): boolean {
+  const clean = text.trim();
+  if (!clean) return true;
+  if (/^\[(?:blank_audio|silence|music|applause|noise)\]$/i.test(clean)) return true;
+  if (/^(?:thank you(?:\s+for\s+(?:watching|listening))?\.?|you\.?|\.+|bye\.?|subtitles by .+)$/i.test(clean)) {
+    return true;
+  }
+  return false;
+}
+
+async function runWhisperOnChunk(
+  transcriber: any,
+  pcm16k: Float32Array,
+  promptText: string
+): Promise<string> {
+  // For <= 29s chunks, try domain prompt conditioning via <|startofprev|>...<|startoftranscript|><|notimestamps|>
+  if (pcm16k.length <= 29 * 16000 && promptText.trim()) {
+    try {
+      const { Tensor } = await loadTransformersRuntime();
+      const tokenizer = transcriber?.tokenizer;
+      const processor = transcriber?.processor;
+      const model = transcriber?.model;
+      if (tokenizer && processor && model && Tensor && typeof tokenizer.convert_tokens_to_ids === 'function') {
+        const specialIds: number[] = tokenizer.convert_tokens_to_ids([
+          '<|startofprev|>',
+          '<|startoftranscript|>',
+          '<|notimestamps|>',
+        ]);
+        const [startPrevId, startTranscriptId, noTimestampsId] = specialIds || [];
+        if (
+          Number.isInteger(startPrevId) &&
+          Number.isInteger(startTranscriptId) &&
+          Number.isInteger(noTimestampsId) &&
+          startPrevId > 0 &&
+          startTranscriptId > 0 &&
+          noTimestampsId > 0
+        ) {
+          const encodedPrompt = tokenizer(promptText, {
+            add_special_tokens: false,
+            return_tensor: false,
+          });
+          const rawIds: number[] = Array.isArray(encodedPrompt?.input_ids)
+            ? encodedPrompt.input_ids
+            : Array.from(encodedPrompt?.input_ids?.data || []).map(Number);
+
+          // Cap prompt tokens cleanly so decoder keeps > 340 tokens for transcription output
+          const clippedPrompt = rawIds.filter((n) => Number.isFinite(n) && n >= 0).slice(-72);
+          if (clippedPrompt.length > 0) {
+            const prefixIds = [startPrevId, ...clippedPrompt, startTranscriptId, noTimestampsId];
+            const procOut = await processor(pcm16k);
+            const decoderInputIds = new Tensor(
+              'int64',
+              BigInt64Array.from(prefixIds.map((id) => BigInt(id))),
+              [1, prefixIds.length]
+            );
+            const genOut = await model.generate({
+              inputs: procOut.input_features,
+              decoder_input_ids: decoderInputIds,
+              no_repeat_ngram_size: 3,
+              repetition_penalty: 1.08,
+              max_new_tokens: 224,
+            });
+            const row = genOut?.[0];
+            const tokenList: number[] =
+              typeof row?.tolist === 'function'
+                ? row.tolist().map(Number)
+                : Array.from(row?.data || []).map(Number);
+            if (tokenList.length >= prefixIds.length) {
+              const transcriptTokens = tokenList.slice(prefixIds.length);
+              const decoded = String(
+                tokenizer.decode(transcriptTokens, { skip_special_tokens: true }) || ''
+              ).trim();
+              if (decoded) return decoded;
+            }
+          }
+        }
+      }
+    } catch {
+      // Fall back cleanly to standard Whisper pipeline
+    }
+  }
+
+  const res = await transcriber(pcm16k, {
+    chunk_length_s: 28,
+    stride_length_s: 5,
+    no_repeat_ngram_size: 3,
+    repetition_penalty: 1.08,
+  });
+  return String(res?.text || '').trim();
+}
+
 export interface SpeechSessionOptions {
   engine: VoiceEngine;
   preferredOfflineModel?: 'moonshine-tiny' | 'whisper-base';
+  /** Dynamic proper nouns / Bible book hints extracted from active note & open chapter */
+  contextTerms?: string[];
+  /** Optional BCP-47 speech locale override */
+  language?: string;
   onPartial?: (text: string) => void;
   onFinal: (text: string) => void;
   onStateChange?: (state: SpeechState) => void;
@@ -386,8 +657,8 @@ export interface ActiveSpeechSession {
 
 /**
  * Starts a voice typing session using the selected engine:
- * - 'native': Android SpeechRecognizer (APK) or Web Speech API (browser)
- * - 'offline': Whisper Base (.en) or Moonshine Tiny ONNX (falls back to native preferOffline if needed)
+ * - 'native': Android SpeechRecognizer (APK) with N-best + biasing or Web Speech API (browser)
+ * - 'offline': Whisper Base (.en) or Moonshine Tiny ONNX with VAD preprocessing & Bible vocabulary repair
  */
 export async function startVoiceTypingSession(
   opts: SpeechSessionOptions
@@ -421,18 +692,129 @@ export async function startVoiceTypingSession(
           throw new Error('Microphone recording is not available on this device.');
         }
 
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        let stream: MediaStream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+              channelCount: 1,
+            },
+          });
+        } catch {
+          stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        }
+
         const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
         const audioCtx = new AudioCtx();
+        const sampleRate = audioCtx.sampleRate || 48000;
         const source = audioCtx.createMediaStreamSource(stream);
         const processor = audioCtx.createScriptProcessor(4096, 1, 1);
-        const chunks: Float32Array[] = [];
+
+        let chunkBuffers: Float32Array[] = [];
+        let chunkSamples = 0;
+        let speechSeenInChunk = false;
+        let trailingSilenceMs = 0;
         let stopped = false;
+        let lastPromptTail = '';
+        let committedAny = false;
+        let decodeChain: Promise<void> = Promise.resolve();
+
+        const enqueueDecode = (rawSlice: Float32Array, isFinalFlush: boolean) => {
+          decodeChain = decodeChain.then(async () => {
+            if (rawSlice.length < 1600) return;
+            const resampled = resampleTo16kHz(rawSlice, sampleRate);
+            const { audio: cleanedAudio, hasSpeech } = preprocessPcmForAsr(resampled);
+            if (!hasSpeech || cleanedAudio.length < 1600) return;
+
+            if (!isFinalFlush) {
+              opts.onPartial?.('Transcribing segment…');
+            }
+
+            let rawText = '';
+            if (useWhisper) {
+              const prompt = buildWhisperDomainPrompt(lastPromptTail, opts.contextTerms);
+              rawText = await runWhisperOnChunk(transcriber, cleanedAudio, prompt);
+            } else {
+              // Chunk <= 20s cleanly for Moonshine Tiny
+              const maxSeg = 20 * 16000;
+              const segParts: string[] = [];
+              for (let off = 0; off < cleanedAudio.length; off += maxSeg) {
+                const seg = cleanedAudio.subarray(off, Math.min(cleanedAudio.length, off + maxSeg));
+                const padded = seg.length < 16800 ? (() => {
+                  const p = new Float32Array(16800);
+                  p.set(seg, 0);
+                  return p;
+                })() : seg;
+                const r = await transcriber(padded, {
+                  no_repeat_ngram_size: 3,
+                  repetition_penalty: 1.08,
+                });
+                const t = String(r?.text || '').trim();
+                if (t) segParts.push(t);
+              }
+              rawText = segParts.join(' ');
+            }
+
+            if (isLikelyWhisperHallucination(rawText)) {
+              if (!isFinalFlush) opts.onPartial?.('');
+              return;
+            }
+
+            const repaired = repairBiblicalVocabulary(rawText.trim(), opts.contextTerms);
+            if (repaired) {
+              committedAny = true;
+              lastPromptTail = `${lastPromptTail} ${repaired}`.trim().slice(-140);
+              opts.onFinal(repaired);
+            }
+            if (!isFinalFlush) opts.onPartial?.('');
+          });
+        };
+
+        const flushPendingSegment = (isFinalFlush: boolean) => {
+          if (chunkSamples <= 0) return;
+          const merged = new Float32Array(chunkSamples);
+          let off = 0;
+          for (const b of chunkBuffers) {
+            merged.set(b, off);
+            off += b.length;
+          }
+          chunkBuffers = [];
+          chunkSamples = 0;
+          speechSeenInChunk = false;
+          trailingSilenceMs = 0;
+          enqueueDecode(merged, isFinalFlush);
+        };
 
         processor.onaudioprocess = (ev) => {
           if (stopped) return;
           const input = ev.inputBuffer.getChannelData(0);
-          chunks.push(new Float32Array(input));
+          const copy = new Float32Array(input);
+          chunkBuffers.push(copy);
+          chunkSamples += copy.length;
+
+          // Compute frame RMS to detect natural speaking pauses
+          let sq = 0;
+          for (let i = 0; i < copy.length; i++) sq += copy[i] * copy[i];
+          const rms = Math.sqrt(sq / copy.length);
+          const frameMs = (copy.length / sampleRate) * 1000;
+
+          if (rms >= 0.012) {
+            speechSeenInChunk = true;
+            trailingSilenceMs = 0;
+          } else if (speechSeenInChunk) {
+            trailingSilenceMs += frameMs;
+          }
+
+          const chunkDurationMs = (chunkSamples / sampleRate) * 1000;
+          // Auto-segment on >= 1.15s pause after >= 4.5s spoken audio, OR hard split at 22s
+          if (
+            (speechSeenInChunk && chunkDurationMs >= 4500 && trailingSilenceMs >= 1150) ||
+            chunkDurationMs >= 22000
+          ) {
+            flushPendingSegment(false);
+          }
         };
 
         source.connect(processor);
@@ -448,33 +830,18 @@ export async function startVoiceTypingSession(
               processor.disconnect();
               source.disconnect();
               stream.getTracks().forEach((t) => t.stop());
-              const sampleRate = audioCtx.sampleRate || 48000;
               await audioCtx.close().catch(() => {});
 
-              const totalLen = chunks.reduce((n, c) => n + c.length, 0);
-              if (totalLen > 1600) {
-                const merged = new Float32Array(totalLen);
-                let offset = 0;
-                for (const c of chunks) {
-                  merged.set(c, offset);
-                  offset += c.length;
-                }
-                const pcm16k = resampleTo16kHz(merged, sampleRate);
-                const result = useWhisper
-                  ? await transcriber(pcm16k, { chunk_length_s: 30, stride_length_s: 5 })
-                  : await transcriber(pcm16k);
-                const text = String(result?.text || '').trim();
-                if (text) {
-                  opts.onFinal(text);
-                } else {
-                  opts.onError?.('No speech detected. Try speaking again.');
-                }
-              } else {
-                opts.onError?.('Recording too short. Hold/speak a bit longer.');
+              flushPendingSegment(true);
+              await decodeChain;
+
+              if (!committedAny) {
+                opts.onError?.('No speech detected. Speak clearly closer to the mic and try again.');
               }
             } catch (err: any) {
               opts.onError?.(err?.message || 'Offline transcription failed.');
             } finally {
+              opts.onPartial?.('');
               opts.onStateChange?.('idle');
             }
           },
@@ -496,7 +863,8 @@ export async function startVoiceTypingSession(
   }
 
   // Default: Web Speech API on browsers
-  const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+  const SpeechRec =
+    (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
   if (!SpeechRec) {
     opts.onStateChange?.('idle');
     opts.onError?.('Voice typing is not supported in this browser.');
@@ -504,9 +872,15 @@ export async function startVoiceTypingSession(
   }
 
   const recognition = new SpeechRec();
-  recognition.lang = navigator.language || 'en-US';
+  const resolvedLang =
+    opts.language ||
+    (navigator.language && navigator.language.toLowerCase().startsWith('en')
+      ? navigator.language
+      : 'en-US');
+  recognition.lang = resolvedLang;
   recognition.continuous = true;
   recognition.interimResults = true;
+  recognition.maxAlternatives = 5;
 
   let userStopped = false;
   let lastInterim = '';
@@ -519,14 +893,21 @@ export async function startVoiceTypingSession(
     let interim = '';
     for (let i = event.resultIndex; i < event.results.length; i++) {
       const item = event.results[i];
-      const text = item?.[0]?.transcript || '';
       if (item.isFinal) {
-        if (text.trim()) {
+        const candidates: string[] = [];
+        for (let a = 0; a < item.length; a++) {
+          const alt = item[a]?.transcript;
+          if (alt && String(alt).trim()) candidates.push(String(alt).trim());
+        }
+        const chosen = pickBestAsrCandidate(candidates, opts.contextTerms);
+        const repaired = repairBiblicalVocabulary(chosen, opts.contextTerms).trim();
+        if (repaired) {
           deliveredFinalForStop = true;
           lastInterim = '';
-          opts.onFinal(text.trim());
+          opts.onFinal(repaired);
         }
       } else {
+        const text = item?.[0]?.transcript || '';
         interim += text;
       }
     }
@@ -548,7 +929,7 @@ export async function startVoiceTypingSession(
   };
   recognition.onend = () => {
     if (!deliveredFinalForStop && lastInterim) {
-      opts.onFinal(lastInterim);
+      opts.onFinal(repairBiblicalVocabulary(lastInterim, opts.contextTerms));
       lastInterim = '';
     }
     if (!userStopped) {
@@ -588,7 +969,7 @@ export async function startVoiceTypingSession(
         recognition.stop();
       } catch {
         if (lastInterim) {
-          opts.onFinal(lastInterim);
+          opts.onFinal(repairBiblicalVocabulary(lastInterim, opts.contextTerms));
           lastInterim = '';
         }
         opts.onPartial?.('');
@@ -606,15 +987,25 @@ async function startNativeAndroidSpeech(
   const listeners: any[] = [];
   let cleanedUp = false;
   let lastPartial = '';
+  let lastCommitted = '';
   let gotFinal = false;
   let stopTimer: number | null = null;
 
+  const commitFinal = (rawCandidates: string[]) => {
+    const chosen = pickBestAsrCandidate(rawCandidates, opts.contextTerms);
+    const repaired = repairBiblicalVocabulary(chosen, opts.contextTerms).trim();
+    if (!repaired) return;
+    if (repaired === lastCommitted) return;
+    lastCommitted = repaired;
+    gotFinal = true;
+    lastPartial = '';
+    opts.onFinal(repaired);
+  };
+
   const flushPartialIfNeeded = () => {
-    if (!gotFinal && lastPartial.trim()) {
-      const fallback = lastPartial.trim();
-      gotFinal = true;
-      lastPartial = '';
-      opts.onFinal(fallback);
+    const fallback = lastPartial.trim();
+    if (fallback) {
+      commitFinal([fallback]);
     }
   };
 
@@ -645,11 +1036,15 @@ async function startNativeAndroidSpeech(
     );
     listeners.push(
       await bridge.addListener('speechResult', (d: any) => {
-        const txt = String(d?.text || '').trim();
-        if (txt) {
-          gotFinal = true;
-          lastPartial = '';
-          opts.onFinal(txt);
+        const primary = String(d?.text || '').trim();
+        const rawAlts: string[] = Array.isArray(d?.alternatives)
+          ? d.alternatives.map((x: any) => String(x || '').trim()).filter(Boolean)
+          : [];
+        if (primary && !rawAlts.includes(primary)) {
+          rawAlts.unshift(primary);
+        }
+        if (rawAlts.length > 0) {
+          commitFinal(rawAlts);
         }
         opts.onPartial?.('');
       })
@@ -667,7 +1062,6 @@ async function startNativeAndroidSpeech(
     );
     listeners.push(
       await bridge.addListener('speechError', (d: any) => {
-        // Flush any already-spoken partial text before showing error
         flushPartialIfNeeded();
         const code = Number(d?.code ?? -1);
         // Ignore silent timeout codes if we already captured text
@@ -680,7 +1074,11 @@ async function startNativeAndroidSpeech(
   }
 
   try {
-    await bridge.startSpeechRecognition({ preferOffline });
+    await bridge.startSpeechRecognition({
+      preferOffline,
+      biasingStrings: getAndroidBiasingStrings(opts.contextTerms, 95),
+      ...(opts.language ? { language: opts.language } : {}),
+    });
   } catch (err: any) {
     await cleanup();
     opts.onStateChange?.('idle');
