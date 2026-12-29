@@ -7,7 +7,7 @@ import {
   Trash2,
   WifiOff,
   X,
-  Headphones,
+  Volume2,
 } from 'lucide-react';
 import { BIBLE_TRANSLATIONS } from '@/services/bible';
 import { getBuiltinHumanNarrators } from '@/services/audio-bible';
@@ -242,7 +242,7 @@ export function BibleVersionsPage({
                         )}
                         {getBuiltinHumanNarrators(t.id).length > 0 && (
                           <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-amber-500/12 text-amber-700 dark:text-amber-300 font-medium text-[10px]">
-                            <Headphones className="w-2.5 h-2.5" />
+                            <Volume2 className="w-2.5 h-2.5" />
                             Audio ({getBuiltinHumanNarrators(t.id).length}{' '}
                             {getBuiltinHumanNarrators(t.id).length === 1 ? 'voice' : 'voices'})
                           </span>

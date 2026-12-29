@@ -1,16 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AudioLines,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
+  Clock,
   Download,
-  Headphones,
+  FastForward,
   Loader2,
   Pause,
   Play,
-  SkipBack,
-  SkipForward,
-  Square,
+  Rewind,
   Trash2,
   Volume2,
   WifiOff,
@@ -18,96 +20,130 @@ import {
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { AppSelect, type AppSelectOption } from '@/components/ui/AppSelect';
+import { getTranslationLabel } from '@/services/bible';
 import {
   type AudioDownloadProgress,
-  type AudioSourceMode,
   BibleAudioController,
   cancelOfflineAudioDownload,
   checkOfflineAudioChapter,
   deleteOfflineAudioScope,
-  type DeviceTtsVoice,
   discoverNarratorsForChapter,
   downloadBookOffline,
   downloadChapterOffline,
-  formatAudioTime,
   formatBytesCompact,
   getBuiltinHumanNarrators,
   getOfflineBookChapters,
-  HUMAN_AUDIO_TRANSLATION_SUMMARIES,
   type HumanNarratorOption,
   isNativeAndroidAudio,
-  listDeviceTtsVoices,
   loadAudioPrefs,
   saveAudioPrefs,
 } from '@/services/audio-bible';
 
 export interface BibleAudioBarProps {
   open: boolean;
+  expanded: boolean;
+  onExpandedChange: (expanded: boolean) => void;
   onClose: () => void;
   version: string;
-  onSwitchVersion?: (versionId: string) => void;
   bookId: number;
   bookName: string;
   bookAbbr: string;
   chapter: number;
   totalChapters: number;
-  verses: Array<{ verse: number; text: string }>;
+  versesCount: number;
   onPrevChapter: () => void;
   onNextChapter: () => void;
+  onOpenBookPicker: () => void;
   onActiveVerseChange: (verse: number | null) => void;
+  onPlayingChange?: (playing: boolean) => void;
   jumpToVerseRequest?: { verse: number; seq: number } | null;
-  bottomOffsetPx?: number;
+  isImmersive?: boolean;
+  hideVisual?: boolean;
 }
 
 const SPEED_OPTIONS: AppSelectOption[] = [
   { value: '0.75', label: '0.75x — Slow', triggerLabel: '0.75x' },
   { value: '0.9', label: '0.9x — Calm', triggerLabel: '0.9x' },
-  { value: '1', label: '1.0x — Normal', triggerLabel: '1.0x' },
+  { value: '1', label: '1x — Normal', triggerLabel: '1x' },
   { value: '1.15', label: '1.15x — Crisp', triggerLabel: '1.15x' },
   { value: '1.25', label: '1.25x — Fast', triggerLabel: '1.25x' },
   { value: '1.5', label: '1.5x — Study', triggerLabel: '1.5x' },
 ];
 
+const SLEEP_OPTIONS: AppSelectOption[] = [
+  { value: 'off', label: 'Timer Off', hint: 'Continue playing chapters' },
+  { value: 'chapter', label: 'End of chapter', hint: 'Stop after this chapter finishes' },
+  { value: '15', label: '15 minutes', hint: 'Pause automatically in 15 min' },
+  { value: '30', label: '30 minutes', hint: 'Pause automatically in 30 min' },
+  { value: '45', label: '45 minutes', hint: 'Pause automatically in 45 min' },
+  { value: '60', label: '60 minutes', hint: 'Pause automatically in 1 hour' },
+];
+
+function formatClockTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '00:00';
+  const total = Math.floor(seconds);
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function getEditionHeading(versionId: string): { title: string; credit: string } {
+  const upper = versionId.trim().toUpperCase();
+  if (upper === 'BSB') {
+    return { title: 'Berean Standard Bible (BSB)', credit: 'Open Use · Berean Bible' };
+  }
+  if (upper === 'KJV') {
+    return { title: 'King James Version (KJV)', credit: 'Wordproject · Classic Edition' };
+  }
+  return { title: `${getTranslationLabel(upper)} Audio Bible`, credit: 'Open License Audio' };
+}
+
 export function BibleAudioBar({
   open,
+  expanded,
+  onExpandedChange,
   onClose,
   version,
-  onSwitchVersion,
   bookId,
   bookName,
   bookAbbr,
   chapter,
   totalChapters,
-  verses,
+  versesCount,
   onPrevChapter,
   onNextChapter,
+  onOpenBookPicker,
   onActiveVerseChange,
+  onPlayingChange,
   jumpToVerseRequest,
-  bottomOffsetPx = 58,
+  isImmersive = false,
+  hideVisual = false,
 }: BibleAudioBarProps) {
   const [prefs, setPrefs] = useState(() => loadAudioPrefs());
-  const [expanded, setExpanded] = useState(false);
+  const [showOfflineTray, setShowOfflineTray] = useState(false);
 
-  // Player live status
+  // Playback state
   const [playing, setPlaying] = useState(false);
   const [loading, setLoading] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [activeVerse, setActiveVerse] = useState<number | null>(null);
   const [isOfflineFile, setIsOfflineFile] = useState(false);
-  const [sourceMode, setSourceMode] = useState<AudioSourceMode>('human');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Narrators & Device voices
+  // Sleep timer state
+  const [sleepMode, setSleepMode] = useState<'off' | 'chapter' | '15' | '30' | '45' | '60'>('off');
+  const [sleepRemainingSec, setSleepRemainingSec] = useState<number | null>(null);
+
+  // Narrators
   const [humanNarrators, setHumanNarrators] = useState<HumanNarratorOption[]>(() =>
     getBuiltinHumanNarrators(version)
   );
   const [resolvedUrls, setResolvedUrls] = useState<
     Record<string, { mp3Url: string; timingUrl: string }>
   >({});
-  const [ttsVoices, setTtsVoices] = useState<DeviceTtsVoice[]>([]);
 
-  // Offline download status (Android APK)
+  // Offline download state
   const [chapterOfflineBytes, setChapterOfflineBytes] = useState<number>(0);
   const [bookOfflineChapters, setBookOfflineChapters] = useState<number[]>([]);
   const [bookOfflineBytes, setBookOfflineBytes] = useState<number>(0);
@@ -120,8 +156,10 @@ export function BibleAudioBar({
   const lastChapterSignatureRef = useRef('');
   const onNextChapterRef = useRef(onNextChapter);
   const autoAdvanceRef = useRef(prefs.autoAdvance);
+  const sleepModeRef = useRef(sleepMode);
   onNextChapterRef.current = onNextChapter;
   autoAdvanceRef.current = prefs.autoAdvance;
+  sleepModeRef.current = sleepMode;
 
   const updatePrefs = useCallback((patch: Partial<typeof prefs>) => {
     setPrefs((prev) => {
@@ -131,17 +169,13 @@ export function BibleAudioBar({
     });
   }, []);
 
-  // Determine effective narrator / mode for current translation
-  const selectedHumanNarrator = useMemo(() => {
+  const selectedNarrator = useMemo(() => {
     if (humanNarrators.length === 0) return null;
     const savedId = prefs.narratorByTranslation[version.toUpperCase()];
     return humanNarrators.find((n) => n.id === savedId) || humanNarrators[0];
   }, [humanNarrators, prefs.narratorByTranslation, version]);
 
-  const effectiveMode: AudioSourceMode =
-    humanNarrators.length > 0 && !prefs.preferDeviceTts ? 'human' : 'tts';
-
-  // Init singleton playback controller
+  // Init controller
   useEffect(() => {
     const ctrl = new BibleAudioController({
       manageWakeLock: false,
@@ -152,11 +186,16 @@ export function BibleAudioBar({
         setDuration(st.duration);
         setActiveVerse(st.activeVerse);
         setIsOfflineFile(st.isOfflineFile);
-        setSourceMode(st.sourceMode);
         setErrorMsg(st.error);
         wasPlayingRef.current = st.playing || st.loading;
       },
       onChapterCompleted: () => {
+        if (sleepModeRef.current === 'chapter') {
+          wasPlayingRef.current = false;
+          setSleepMode('off');
+          setSleepRemainingSec(null);
+          return;
+        }
         if (autoAdvanceRef.current) {
           wasPlayingRef.current = true;
           onNextChapterRef.current();
@@ -172,20 +211,39 @@ export function BibleAudioBar({
     };
   }, []);
 
-  // Ensure playback halts cleanly when drawer is closed externally
+  // Forward playback/activeVerse state to BiblePane
+  useEffect(() => {
+    onPlayingChange?.(playing);
+    onActiveVerseChange(playing && activeVerse !== null ? activeVerse : null);
+  }, [activeVerse, playing, onActiveVerseChange, onPlayingChange]);
+
+  // Reset when closed externally
   useEffect(() => {
     if (!open && controllerRef.current) {
       wasPlayingRef.current = false;
+      setSleepMode('off');
+      setSleepRemainingSec(null);
       void controllerRef.current.stop();
     }
   }, [open]);
 
-  // Forward active verse to BiblePane for synchronized highlighting & smooth scroll
+  // Minute-based sleep timer countdown
   useEffect(() => {
-    onActiveVerseChange(playing || activeVerse !== null ? activeVerse : null);
-  }, [activeVerse, playing, onActiveVerseChange]);
+    if (!open || sleepRemainingSec === null) return;
+    if (sleepRemainingSec <= 0) {
+      setSleepMode('off');
+      setSleepRemainingSec(null);
+      wasPlayingRef.current = false;
+      void controllerRef.current?.pause();
+      return;
+    }
+    const timer = setInterval(() => {
+      setSleepRemainingSec((prev) => (prev !== null ? Math.max(0, prev - 1) : null));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [open, sleepRemainingSec]);
 
-  // Discover available narrators for the open translation + chapter
+  // Discover all narrators for this chapter
   useEffect(() => {
     let cancelled = false;
     setHumanNarrators(getBuiltinHumanNarrators(version));
@@ -199,18 +257,8 @@ export function BibleAudioBar({
     };
   }, [version, bookAbbr, chapter]);
 
-  // Lazy-load device TTS voices when drawer opens or when in TTS mode
-  useEffect(() => {
-    if (!open) return;
-    if (ttsVoices.length > 0) return;
-    void listDeviceTtsVoices().then((list) => {
-      if (list.length > 0) setTtsVoices(list);
-    });
-  }, [open, effectiveMode, ttsVoices.length]);
-
-  // Refresh offline cache status for current chapter & book
   const refreshOfflineStatus = useCallback(async () => {
-    if (!selectedHumanNarrator) {
+    if (!selectedNarrator) {
       setChapterOfflineBytes(0);
       setBookOfflineChapters([]);
       setBookOfflineBytes(0);
@@ -218,17 +266,17 @@ export function BibleAudioBar({
     }
     const [chStat, bkStat] = await Promise.all([
       checkOfflineAudioChapter(
-        selectedHumanNarrator.translationId,
-        selectedHumanNarrator.id,
+        selectedNarrator.translationId,
+        selectedNarrator.id,
         bookAbbr,
         chapter
       ),
-      getOfflineBookChapters(selectedHumanNarrator.translationId, selectedHumanNarrator.id, bookAbbr),
+      getOfflineBookChapters(selectedNarrator.translationId, selectedNarrator.id, bookAbbr),
     ]);
     setChapterOfflineBytes(chStat.exists ? chStat.size : 0);
     setBookOfflineChapters(bkStat.chapters);
     setBookOfflineBytes(bkStat.totalBytes);
-  }, [selectedHumanNarrator, bookAbbr, chapter]);
+  }, [selectedNarrator, bookAbbr, chapter]);
 
   useEffect(() => {
     if (!open) return;
@@ -236,57 +284,45 @@ export function BibleAudioBar({
   }, [open, refreshOfflineStatus]);
 
   const startPlayback = useCallback(
-    async (opts?: { startVerse?: number; overrideMode?: AudioSourceMode; overrideNarrator?: HumanNarratorOption }) => {
+    async (opts?: { startVerse?: number; overrideNarrator?: HumanNarratorOption }) => {
       const ctrl = controllerRef.current;
-      if (!ctrl) return;
+      const narr = opts?.overrideNarrator ?? selectedNarrator;
+      if (!ctrl || !narr) return;
       setErrorMsg(null);
-
-      const mode = opts?.overrideMode ?? effectiveMode;
-      const narr = opts?.overrideNarrator ?? selectedHumanNarrator;
-
-      if (mode === 'human' && narr) {
-        await ctrl.playHumanChapter({
-          narrator: narr,
-          bookId,
-          bookAbbr,
-          chapter,
-          speed: prefs.speed,
-          startVerse: opts?.startVerse,
-          resolvedUrl: resolvedUrls[narr.id],
-        });
-      } else {
-        await ctrl.playTtsChapter({
-          verses,
-          startVerse: opts?.startVerse,
-          rate: prefs.speed,
-          voiceName: prefs.ttsVoiceName,
-        });
-      }
+      await ctrl.playHumanChapter({
+        narrator: narr,
+        bookId,
+        bookAbbr,
+        chapter,
+        speed: prefs.speed,
+        startVerse: opts?.startVerse,
+        resolvedUrl: resolvedUrls[narr.id],
+      });
     },
-    [effectiveMode, selectedHumanNarrator, bookId, bookAbbr, chapter, prefs.speed, prefs.ttsVoiceName, resolvedUrls, verses]
+    [selectedNarrator, bookId, bookAbbr, chapter, prefs.speed, resolvedUrls]
   );
 
-  // Auto-continue playback cleanly when chapter/book/version advances while active
+  // Auto-advance seamlessly when chapter changes while actively listening
   useEffect(() => {
     if (!open) return;
-    const sig = `${version}:${bookAbbr}:${chapter}:${verses.length > 0 ? verses[0].verse : '0'}:${verses.length}`;
+    const sig = `${version}:${bookAbbr}:${chapter}:${versesCount}`;
     if (!lastChapterSignatureRef.current) {
       lastChapterSignatureRef.current = sig;
       return;
     }
     if (lastChapterSignatureRef.current !== sig) {
       lastChapterSignatureRef.current = sig;
-      if (wasPlayingRef.current && verses.length > 0) {
+      if (wasPlayingRef.current) {
         void startPlayback();
-      } else if (!wasPlayingRef.current) {
+      } else {
         setCurrentTime(0);
         setDuration(0);
         setActiveVerse(null);
       }
     }
-  }, [open, version, bookAbbr, chapter, verses, startPlayback]);
+  }, [open, version, bookAbbr, chapter, versesCount, startPlayback]);
 
-  // Handle "Listen from v.N" jump requests triggered from verse selection toolbar
+  // Listen from selected verse trigger
   const lastJumpSeqRef = useRef(0);
   useEffect(() => {
     if (!open || !jumpToVerseRequest) return;
@@ -303,88 +339,44 @@ export function BibleAudioBar({
     }
   }, [open, jumpToVerseRequest, playing, startPlayback]);
 
-  // Stop audio when user closes the Audio Bar
   const handleClose = useCallback(() => {
     wasPlayingRef.current = false;
+    setSleepMode('off');
+    setSleepRemainingSec(null);
     void controllerRef.current?.stop();
     onActiveVerseChange(null);
+    onPlayingChange?.(false);
     onClose();
-  }, [onActiveVerseChange, onClose]);
+  }, [onActiveVerseChange, onClose, onPlayingChange]);
 
   const handleTogglePlayPause = useCallback(async () => {
     const ctrl = controllerRef.current;
     if (!ctrl) return;
     if (playing) {
       await ctrl.pause();
-    } else if (!loading && currentTime > 0 && duration > 0 && sourceMode === effectiveMode) {
+    } else if (!loading && currentTime > 0 && duration > 0) {
       await ctrl.resume();
     } else {
       await startPlayback();
     }
-  }, [playing, loading, currentTime, duration, sourceMode, effectiveMode, startPlayback]);
+  }, [playing, loading, currentTime, duration, startPlayback]);
 
-  const handleNarratorOrVoiceChange = useCallback(
-    async (val: string) => {
-      if (val === '__tts__') {
-        updatePrefs({ preferDeviceTts: true });
-        if (playing || loading) {
-          await startPlayback({ overrideMode: 'tts' });
-        }
-        return;
-      }
-
-      if (effectiveMode === 'tts' && humanNarrators.length === 0) {
-        // Switching Android TTS Voice
-        updatePrefs({ ttsVoiceName: val });
-        if (playing || loading) {
-          await controllerRef.current?.playTtsChapter({
-            verses,
-            startVerse: activeVerse ?? verses[0]?.verse ?? 1,
-            rate: prefs.speed,
-            voiceName: val,
-          });
-        }
-        return;
-      }
-
-      // Human narrator selected OR TTS voice selected while preferDeviceTts is true on BSB/KJV
-      const foundHuman = humanNarrators.find((n) => n.id === val);
-      if (foundHuman) {
-        updatePrefs({
-          preferDeviceTts: false,
-          narratorByTranslation: {
-            ...prefs.narratorByTranslation,
-            [version.toUpperCase()]: foundHuman.id,
-          },
-        });
-        if (playing || loading) {
-          await startPlayback({ overrideMode: 'human', overrideNarrator: foundHuman });
-        }
-      } else {
-        updatePrefs({ ttsVoiceName: val, preferDeviceTts: true });
-        if (playing || loading) {
-          await controllerRef.current?.playTtsChapter({
-            verses,
-            startVerse: activeVerse ?? verses[0]?.verse ?? 1,
-            rate: prefs.speed,
-            voiceName: val,
-          });
-        }
+  const handleNarratorChange = useCallback(
+    async (narratorId: string) => {
+      const found = humanNarrators.find((n) => n.id === narratorId);
+      if (!found) return;
+      updatePrefs({
+        preferDeviceTts: false,
+        narratorByTranslation: {
+          ...prefs.narratorByTranslation,
+          [version.toUpperCase()]: found.id,
+        },
+      });
+      if (playing || loading) {
+        await startPlayback({ overrideNarrator: found });
       }
     },
-    [
-      activeVerse,
-      effectiveMode,
-      humanNarrators,
-      loading,
-      playing,
-      prefs.narratorByTranslation,
-      prefs.speed,
-      startPlayback,
-      updatePrefs,
-      verses,
-      version,
-    ]
+    [humanNarrators, loading, playing, prefs.narratorByTranslation, startPlayback, updatePrefs, version]
   );
 
   const handleSpeedChange = useCallback(
@@ -396,71 +388,33 @@ export function BibleAudioBar({
     [updatePrefs]
   );
 
-  // Build options for the unified Reader / Voice AppSelect
-  const voiceSelectOptions = useMemo<AppSelectOption[]>(() => {
-    const opts: AppSelectOption[] = [];
-    if (humanNarrators.length > 0) {
-      for (const n of humanNarrators) {
-        opts.push({
-          value: n.id,
-          label: n.name,
-          triggerLabel: n.name,
-          group: `${version.toUpperCase()} Studio Audio`,
-          hint: n.subtitle,
-          badge: n.hasVerseTimings ? 'Synced' : 'Studio',
-        });
-      }
-      opts.push({
-        value: '__tts__',
-        label: 'Device Voice (Read Aloud)',
-        triggerLabel: 'Device Voice',
-        group: 'Offline Fallback',
-        hint: 'Built-in Android / Browser speech (0 extra data)',
-      });
+  const handleSleepChange = useCallback((val: string) => {
+    const mode = val as typeof sleepMode;
+    setSleepMode(mode);
+    if (mode === 'off' || mode === 'chapter') {
+      setSleepRemainingSec(null);
+    } else {
+      const mins = Number(mode) || 15;
+      setSleepRemainingSec(mins * 60);
     }
+  }, []);
 
-    if (effectiveMode === 'tts' || humanNarrators.length === 0) {
-      if (ttsVoices.length === 0) {
-        opts.push({
-          value: '',
-          label: 'Default Device Voice',
-          triggerLabel: 'Device Voice',
-          group: 'Device Voices',
-          hint: 'System default English voice',
-        });
-      } else {
-        for (const v of ttsVoices) {
-          const shortName = v.name.replace(/-local|-network|en-us-|en-gb-/gi, '').slice(0, 28);
-          opts.push({
-            value: v.name,
-            label: `${shortName} (${v.locale})`,
-            triggerLabel: shortName,
-            group: 'Device Voices',
-            hint: v.network ? 'Online / Enhanced system voice' : 'Offline device voice',
-            badge: v.locale,
-          });
-        }
-      }
-    }
-    return opts;
-  }, [effectiveMode, humanNarrators, ttsVoices, version]);
+  const narratorOptions = useMemo<AppSelectOption[]>(() => {
+    return humanNarrators.map((n) => ({
+      value: n.id,
+      label: n.name,
+      triggerLabel: n.name,
+      group: `${version.toUpperCase()} Narrators`,
+      hint: n.subtitle,
+      badge: n.hasVerseTimings ? 'Synced' : undefined,
+    }));
+  }, [humanNarrators, version]);
 
-  const currentSelectValue = useMemo(() => {
-    if (effectiveMode === 'human' && selectedHumanNarrator) {
-      return selectedHumanNarrator.id;
-    }
-    if (prefs.ttsVoiceName && voiceSelectOptions.some((o) => o.value === prefs.ttsVoiceName)) {
-      return prefs.ttsVoiceName;
-    }
-    return humanNarrators.length > 0 ? '__tts__' : voiceSelectOptions[0]?.value || '';
-  }, [effectiveMode, humanNarrators.length, prefs.ttsVoiceName, selectedHumanNarrator, voiceSelectOptions]);
-
-  // Offline Download Handlers
   const handleDownloadChapter = useCallback(async () => {
-    if (!selectedHumanNarrator) return;
+    if (!selectedNarrator) return;
     if (!nativeSupported) {
       setDownloadNote(
-        'Offline MP3 downloads save directly to device storage in the ScribePad Android app. Online streaming works here.'
+        'Offline MP3 download saves directly to your phone in the ScribePad Android app.'
       );
       return;
     }
@@ -475,22 +429,22 @@ export function BibleAudioBar({
       progress: 0,
     });
     try {
-      await downloadChapterOffline(selectedHumanNarrator, bookId, bookAbbr, chapter, (p) =>
+      await downloadChapterOffline(selectedNarrator, bookId, bookAbbr, chapter, (p) =>
         setDownloadProgress(p)
       );
       setDownloadProgress(null);
       await refreshOfflineStatus();
     } catch (e: any) {
       setDownloadProgress(null);
-      setDownloadNote(e?.message || 'Chapter audio download failed.');
+      setDownloadNote(e?.message || 'Chapter download failed.');
     }
-  }, [bookAbbr, bookId, chapter, nativeSupported, refreshOfflineStatus, selectedHumanNarrator]);
+  }, [bookAbbr, bookId, chapter, nativeSupported, refreshOfflineStatus, selectedNarrator]);
 
   const handleDownloadBook = useCallback(async () => {
-    if (!selectedHumanNarrator) return;
+    if (!selectedNarrator) return;
     if (!nativeSupported) {
       setDownloadNote(
-        'Offline MP3 downloads save directly to device storage in the ScribePad Android app. Online streaming works here.'
+        'Offline MP3 download saves directly to your phone in the ScribePad Android app.'
       );
       return;
     }
@@ -505,7 +459,7 @@ export function BibleAudioBar({
       progress: 0,
     });
     try {
-      await downloadBookOffline(selectedHumanNarrator, bookId, bookAbbr, totalChapters, (p) =>
+      await downloadBookOffline(selectedNarrator, bookId, bookAbbr, totalChapters, (p) =>
         setDownloadProgress(p)
       );
       setDownloadProgress(null);
@@ -514,353 +468,446 @@ export function BibleAudioBar({
       setDownloadProgress(null);
       setDownloadNote(e?.message || 'Book audio download failed.');
     }
-  }, [bookAbbr, bookId, nativeSupported, refreshOfflineStatus, selectedHumanNarrator, totalChapters]);
+  }, [bookAbbr, bookId, nativeSupported, refreshOfflineStatus, selectedNarrator, totalChapters]);
 
   const handleDeleteBookOffline = useCallback(async () => {
-    if (!selectedHumanNarrator) return;
+    if (!selectedNarrator) return;
     await deleteOfflineAudioScope({
-      translation: selectedHumanNarrator.translationId,
-      narrator: selectedHumanNarrator.id,
+      translation: selectedNarrator.translationId,
+      narrator: selectedNarrator.id,
       book: bookAbbr,
     });
     await refreshOfflineStatus();
-  }, [bookAbbr, refreshOfflineStatus, selectedHumanNarrator]);
+  }, [bookAbbr, refreshOfflineStatus, selectedNarrator]);
 
-  if (!open) return null;
+  if (!open || !selectedNarrator || hideVisual) return null;
 
+  const edition = getEditionHeading(version);
   const progressPct =
     duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
 
-  return (
-    <div
-      style={{ bottom: `${bottomOffsetPx + 6}px` }}
-      className="absolute left-3 right-3 z-30 rounded-2xl bg-card/95 backdrop-blur-md border border-border/60 shadow-lg transition-all duration-200"
-      data-testid="bible-audio-bar"
-    >
-      {/* Thin tactile progress hairline at very top */}
-      <div className="h-[3px] w-full bg-muted/60 rounded-t-2xl overflow-hidden">
-        <div
-          className="h-full bg-primary transition-[width] duration-150 ease-out"
-          style={{ width: `${progressPct}%` }}
-        />
-      </div>
-
-      {/* Main Compact Bar */}
-      <div className="px-3 py-2 flex items-center gap-2">
-        {/* Play / Pause Button */}
+  // STATE B: Minimized Floating Read-Along Dock (inspired by screenshot 2)
+  if (!expanded) {
+    return (
+      <div
+        className={cn(
+          'absolute bottom-2.5 left-3 right-3 z-30 flex items-center gap-2.5 transition-[transform,opacity] duration-200 ease-out',
+          isImmersive ? 'opacity-0 translate-y-4 pointer-events-none' : 'opacity-100 translate-y-0'
+        )}
+        data-testid="bible-audio-mini"
+      >
+        {/* Left Floating Circular Play / Pause */}
         <button
           type="button"
           onClick={handleTogglePlayPause}
           aria-label={playing ? 'Pause audio' : 'Play audio'}
           data-testid="audio-play-pause"
-          className="w-9 h-9 rounded-full bg-primary text-primary-foreground flex items-center justify-center shrink-0 active:scale-95 transition-transform shadow-sm"
+          className="w-11 h-11 rounded-full bg-card/95 backdrop-blur-md border border-border/60 shadow-md flex items-center justify-center shrink-0 text-foreground active:scale-95 transition-transform"
         >
           {loading ? (
-            <Loader2 className="w-4 h-4 animate-spin" />
+            <Loader2 className="w-4.5 h-4.5 animate-spin" />
           ) : playing ? (
-            <Pause className="w-4 h-4 fill-current" />
+            <Pause className="w-4.5 h-4.5 fill-current" />
           ) : (
-            <Play className="w-4 h-4 fill-current ml-0.5" />
+            <Play className="w-4.5 h-4.5 fill-current ml-0.5" />
           )}
         </button>
 
-        {/* Chapter & Source Summary + Interactive Seeker */}
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <span className="text-[12.5px] font-semibold text-foreground truncate">
-              {bookName} {chapter}
-            </span>
-            <span
-              className={cn(
-                'inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold shrink-0',
-                effectiveMode === 'human'
-                  ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                  : 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
-              )}
-            >
-              {effectiveMode === 'human' ? (
-                <>
-                  <Headphones className="w-2.5 h-2.5" />
-                  {selectedHumanNarrator?.name.split(' ')[0] || 'Audio'}
-                </>
-              ) : (
-                <>
-                  <Volume2 className="w-2.5 h-2.5" />
-                  Voice
-                </>
-              )}
-            </span>
-            {isOfflineFile && effectiveMode === 'human' && (
-              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 shrink-0">
-                <Check className="w-2.5 h-2.5" />
-                Offline
-              </span>
-            )}
-            {activeVerse !== null && (
-              <span className="text-[10.5px] font-medium text-primary shrink-0">
-                v.{activeVerse}
-              </span>
-            )}
-          </div>
-
-          {/* Interactive Scrubber + Time / Verse Counter */}
-          <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
-            <input
-              type="range"
-              aria-label="Seek chapter audio"
-              min={effectiveMode === 'tts' ? 1 : 0}
-              max={Math.max(effectiveMode === 'tts' ? verses.length : duration, 1)}
-              step={effectiveMode === 'tts' ? 1 : 0.5}
-              value={
-                effectiveMode === 'tts'
-                  ? Math.max(1, Math.min(verses.length || 1, currentTime || 1))
-                  : Math.min(duration || 0, currentTime)
-              }
-              onChange={(e) => {
-                void controllerRef.current?.seekTo(Number(e.target.value));
-              }}
-              className="flex-1 min-w-0 w-full h-1.5 accent-primary cursor-pointer"
-            />
-            <span className="text-[10px] tabular-nums text-muted-foreground shrink-0 whitespace-nowrap">
-              {effectiveMode === 'tts'
-                ? `${Math.max(1, Math.round(currentTime || 1))}/${verses.length || 1}`
-                : `${formatAudioTime(currentTime)}/${formatAudioTime(duration)}`}
-            </span>
-          </div>
-        </div>
-
-        {/* Compact Transport + Drawer Toggle */}
-        <div className="flex items-center gap-0.5 shrink-0">
+        {/* Right Floating Chapter Navigation + Expand Sheet Pill */}
+        <div className="flex-1 h-11 rounded-full bg-card/95 backdrop-blur-md border border-border/60 shadow-md px-1.5 flex items-center justify-between gap-1 min-w-0">
           <button
             type="button"
             onClick={onPrevChapter}
-            title="Previous chapter"
+            disabled={bookId === 1 && chapter === 1}
+            className="w-9 h-9 rounded-full hover:bg-surface-mid disabled:opacity-30 flex items-center justify-center transition-colors shrink-0"
             aria-label="Previous chapter"
-            className="w-7 h-7 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60"
+            title="Previous chapter"
           >
-            <SkipBack className="w-3.5 h-3.5" />
+            <ChevronLeft className="w-4 h-4" />
           </button>
+
+          <div className="flex-1 min-w-0 flex items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={onOpenBookPicker}
+              className="text-xs font-bold text-foreground hover:opacity-80 truncate"
+            >
+              {bookName} {chapter}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onExpandedChange(true)}
+              data-testid="audio-expand-toggle"
+              aria-label="Expand audio player"
+              title="Open audio player sheet"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-surface-low hover:bg-surface-mid text-[10.5px] font-semibold text-muted-foreground hover:text-foreground shrink-0 transition-colors"
+            >
+              <Volume2 className="w-3 h-3 text-primary" />
+              {activeVerse !== null && playing ? (
+                <span>v.{activeVerse}</span>
+              ) : (
+                <span>{version.toUpperCase()}</span>
+              )}
+              <ChevronUp className="w-3 h-3" />
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={onNextChapter}
-            title="Next chapter"
+            disabled={bookId === 66 && chapter === totalChapters}
+            className="w-9 h-9 rounded-full hover:bg-surface-mid disabled:opacity-30 flex items-center justify-center transition-colors shrink-0"
             aria-label="Next chapter"
-            className="w-7 h-7 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60"
+            title="Next chapter"
           >
-            <SkipForward className="w-3.5 h-3.5" />
+            <ChevronRight className="w-4 h-4" />
           </button>
-          <button
-            type="button"
-            onClick={() => setExpanded((v) => !v)}
-            title={expanded ? 'Hide audio options' : 'Audio options & offline downloads'}
-            aria-label="Toggle audio options"
-            data-testid="audio-expand-toggle"
-            className="w-7 h-7 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60"
-          >
-            {expanded ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
-          </button>
-          <button
-            type="button"
-            onClick={handleClose}
-            title="Close audio player"
-            aria-label="Close audio player"
-            data-testid="audio-close"
-            className="w-7 h-7 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // STATE A: Calm Expanded Bottom Sheet (inspired by screenshot 1)
+  return (
+    <div
+      className="absolute bottom-0 left-0 right-0 z-30 rounded-t-[28px] bg-card/98 backdrop-blur-xl border-t border-border/50 shadow-[0_-10px_36px_rgba(0,0,0,0.12)] px-5 pt-2.5 pb-4"
+      data-testid="bible-audio-bar"
+    >
+      {/* Top Row: Centered Collapse Chevron + Right Close Button */}
+      <div className="relative flex items-center justify-center h-7 mb-1.5">
+        <button
+          type="button"
+          onClick={() => onExpandedChange(false)}
+          aria-label="Minimize audio player"
+          title="Minimize to read along"
+          data-testid="audio-expand-toggle"
+          className="px-6 py-1 rounded-full text-foreground/75 hover:text-foreground hover:bg-muted/60 transition-colors"
+        >
+          <ChevronDown className="w-5 h-5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={handleClose}
+          aria-label="Close audio player"
+          title="Close audio player"
+          data-testid="audio-close"
+          className="absolute right-0 w-7 h-7 rounded-full flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+
+      {/* Centered Edition Title & Narration Attribution */}
+      <div className="text-center space-y-0.5 mb-3.5">
+        <h3 className="text-[16px] font-bold tracking-tight text-foreground leading-snug">
+          {edition.title}
+        </h3>
+        <p className="text-[12px] text-muted-foreground flex items-center justify-center gap-1.5 flex-wrap">
+          <span>{edition.credit}</span>
+          <span>·</span>
+          <span className="font-medium text-foreground/80">
+            {bookName} {chapter}
+          </span>
+          {isOfflineFile && (
+            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-semibold">
+              <Check className="w-2.5 h-2.5" />
+              Offline
+            </span>
+          )}
+          {activeVerse !== null && playing && (
+            <span className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-primary/15 text-primary text-[10px] font-bold">
+              v.{activeVerse}
+            </span>
+          )}
+        </p>
+      </div>
+
+      {/* Centered Switch Narrator Pill (AppSelect) */}
+      <div className="flex justify-center mb-5">
+        <AppSelect
+          value={selectedNarrator.id}
+          options={narratorOptions}
+          onChange={handleNarratorChange}
+          ariaLabel="Switch narrator"
+          menuTitle="Switch Narrator"
+          menuMinWidth={240}
+          align="auto"
+          triggerClassName="px-4 py-1.5 rounded-full border border-border/70 bg-background/85 hover:bg-surface-low text-[12px] font-semibold text-foreground gap-2 shadow-xs"
+          customTrigger={
+            <span className="inline-flex items-center gap-1.5">
+              <AudioLines className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+              <span>
+                {humanNarrators.length > 1 ? 'Switch Narrator' : 'Narrator'}
+              </span>
+              <span className="text-muted-foreground font-normal">
+                · {selectedNarrator.name.split(' ')[0]}
+              </span>
+            </span>
+          }
+        />
+      </div>
+
+      {/* Big Centered Rewind · Play/Pause · FastForward Transport */}
+      <div className="flex items-center justify-center gap-9 mb-5">
+        <button
+          type="button"
+          onClick={onPrevChapter}
+          disabled={bookId === 1 && chapter === 1}
+          aria-label="Previous chapter"
+          title="Previous chapter"
+          className="p-2.5 rounded-full text-foreground/85 hover:text-foreground hover:bg-muted/60 disabled:opacity-30 active:scale-95 transition-all"
+        >
+          <Rewind className="w-7 h-7 fill-current" />
+        </button>
+
+        <button
+          type="button"
+          onClick={handleTogglePlayPause}
+          aria-label={playing ? 'Pause audio' : 'Play audio'}
+          data-testid="audio-play-pause"
+          className="w-14 h-14 rounded-full bg-foreground text-background hover:opacity-90 flex items-center justify-center shadow-md active:scale-95 transition-all"
+        >
+          {loading ? (
+            <Loader2 className="w-6 h-6 animate-spin" />
+          ) : playing ? (
+            <Pause className="w-7 h-7 fill-current" />
+          ) : (
+            <Play className="w-7 h-7 fill-current ml-0.5" />
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={onNextChapter}
+          disabled={bookId === 66 && chapter === totalChapters}
+          aria-label="Next chapter"
+          title="Next chapter"
+          className="p-2.5 rounded-full text-foreground/85 hover:text-foreground hover:bg-muted/60 disabled:opacity-30 active:scale-95 transition-all"
+        >
+          <FastForward className="w-7 h-7 fill-current" />
+        </button>
+      </div>
+
+      {/* Clean Full-Width Scrubber + Left/Right Times Underneath (0 collision risk) */}
+      <div className="space-y-1.5 mb-3">
+        <div className="relative h-5 flex items-center">
+          <div className="w-full h-1 rounded-full bg-muted overflow-hidden">
+            <div
+              className="h-full bg-foreground/85 transition-[width] duration-150"
+              style={{ width: `${progressPct}%` }}
+            />
+          </div>
+          <div
+            className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-foreground shadow-sm"
+            style={{ left: `${progressPct}%` }}
+          />
+          <input
+            type="range"
+            aria-label="Seek chapter audio"
+            min={0}
+            max={Math.max(duration, 1)}
+            step={0.5}
+            value={Math.min(duration || 0, currentTime)}
+            onChange={(e) => {
+              void controllerRef.current?.seekTo(Number(e.target.value));
+            }}
+            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer m-0"
+          />
+        </div>
+
+        <div className="flex items-center justify-between text-[11px] font-medium tabular-nums text-muted-foreground">
+          <span>{formatClockTime(currentTime)}</span>
+          <span>{formatClockTime(duration)}</span>
         </div>
       </div>
 
       {/* Error Alert Banner */}
       {errorMsg && (
-        <div className="mx-3 mb-2 px-2.5 py-1.5 rounded-lg bg-destructive/10 text-destructive text-[11.5px] flex items-center gap-1.5">
+        <div className="mb-2.5 px-3 py-1.5 rounded-xl bg-destructive/10 text-destructive text-[11.5px] flex items-center gap-2">
           <WifiOff className="w-3.5 h-3.5 shrink-0" />
           <span className="flex-1">{errorMsg}</span>
         </div>
       )}
 
-      {/* Expanded Audio Controls & Offline Manager */}
-      {expanded && (
-        <div className="px-3 pb-3 pt-1 border-t border-border/40 space-y-2.5 text-[12px]">
-          {/* Narrator / Voice + Speed Pickers (In-app AppSelect — NO native select) */}
-          <div className="flex items-center gap-2">
-            <div className="flex-1 min-w-0">
-              <div className="text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground mb-1">
-                {effectiveMode === 'human' ? 'Narrator' : 'Reader Voice'}
+      {/* Optional Expandable Offline Cache Drawer */}
+      {showOfflineTray && (
+        <div className="mb-3 rounded-2xl bg-muted/45 border border-border/50 p-3 space-y-2 text-[12px]">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <div className="font-semibold text-foreground flex items-center gap-1.5">
+                <AudioLines className="w-3.5 h-3.5 text-primary" />
+                <span>Offline MP3 Storage</span>
+                <span className="text-[11px] font-normal text-muted-foreground">
+                  ({bookOfflineChapters.length}/{totalChapters} in {bookName}
+                  {bookOfflineBytes > 0 ? ` · ${formatBytesCompact(bookOfflineBytes)}` : ''})
+                </span>
               </div>
-              <AppSelect
-                value={currentSelectValue}
-                options={voiceSelectOptions}
-                onChange={handleNarratorOrVoiceChange}
-                ariaLabel="Select Bible audio narrator or voice"
-                menuTitle={effectiveMode === 'human' ? 'Choose Narrator' : 'Choose Voice'}
-                menuMinWidth={240}
-                triggerClassName="w-full justify-between px-2.5 py-1.5 rounded-lg border border-border/60 bg-background/80 text-[12px]"
-              />
+              <p className="text-[11px] text-muted-foreground">
+                Save chapters or the full book for zero-data listening
+              </p>
             </div>
-
-            <div className="w-[82px] shrink-0">
-              <div className="text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground mb-1">
-                Speed
-              </div>
-              <AppSelect
-                value={String(prefs.speed)}
-                options={SPEED_OPTIONS}
-                onChange={handleSpeedChange}
-                ariaLabel="Playback speed"
-                menuTitle="Playback Speed"
-                menuMinWidth={165}
-                triggerClassName="w-full justify-between px-2.5 py-1.5 rounded-lg border border-border/60 bg-background/80 text-[12px]"
-              />
-            </div>
+            {bookOfflineChapters.length > 0 && (
+              <button
+                type="button"
+                onClick={handleDeleteBookOffline}
+                title={`Delete saved ${bookName} audio`}
+                className="p-1.5 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
 
-          {/* Offline Download Controls when Human Audio Translation is Active */}
-          {selectedHumanNarrator && (
-            <div className="rounded-xl bg-muted/40 border border-border/40 p-2.5 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="font-semibold text-[12px] text-foreground flex items-center gap-1.5">
-                    <span>Offline MP3 Cache</span>
-                    <span className="text-[10.5px] font-normal text-muted-foreground">
-                      ({bookOfflineChapters.length}/{totalChapters} ch in {bookName}
-                      {bookOfflineBytes > 0 ? ` · ${formatBytesCompact(bookOfflineBytes)}` : ''})
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-muted-foreground">
-                    Free unlimited open-license MP3s{' '}
-                    {selectedHumanNarrator.hasVerseTimings ? 'with verse-sync timestamps' : ''}
-                  </p>
-                </div>
-                {bookOfflineChapters.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleDeleteBookOffline}
-                    title={`Delete saved audio for ${bookName}`}
-                    className="p-1.5 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors shrink-0"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+          {downloadProgress ? (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-medium text-foreground">
+                  Saving {downloadProgress.book} {downloadProgress.chapter} ({downloadProgress.completedFiles}/
+                  {downloadProgress.totalFiles}) · {formatBytesCompact(downloadProgress.downloadedBytes)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void cancelOfflineAudioDownload(downloadProgress.jobId)}
+                  className="text-destructive font-semibold hover:underline"
+                >
+                  Cancel
+                </button>
+              </div>
+              <div className="h-1.5 w-full rounded-full bg-background overflow-hidden">
+                <div
+                  className="h-full bg-primary transition-all duration-150"
+                  style={{ width: `${downloadProgress.progress}%` }}
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={handleDownloadChapter}
+                className={cn(
+                  'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-medium border transition-colors',
+                  chapterOfflineBytes > 0
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-background hover:bg-muted border-border/60 text-foreground'
                 )}
-              </div>
+              >
+                {chapterOfflineBytes > 0 ? (
+                  <>
+                    <Check className="w-3 h-3" />
+                    Ch. {chapter} Saved ({formatBytesCompact(chapterOfflineBytes)})
+                  </>
+                ) : (
+                  <>
+                    <Download className="w-3 h-3" />
+                    Save Ch. {chapter}
+                  </>
+                )}
+              </button>
 
-              {downloadProgress ? (
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-foreground font-medium">
-                      Saving {downloadProgress.book} {downloadProgress.chapter}…{' '}
-                      ({downloadProgress.completedFiles}/{downloadProgress.totalFiles}) ·{' '}
-                      {formatBytesCompact(downloadProgress.downloadedBytes)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => void cancelOfflineAudioDownload(downloadProgress.jobId)}
-                      className="text-destructive font-semibold hover:underline"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                  <div className="h-1.5 w-full rounded-full bg-background overflow-hidden">
-                    <div
-                      className="h-full bg-primary transition-all duration-150"
-                      style={{ width: `${downloadProgress.progress}%` }}
-                    />
-                  </div>
-                </div>
-              ) : (
-                <div className="flex items-center gap-2 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={handleDownloadChapter}
-                    className={cn(
-                      'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-medium border transition-colors',
-                      chapterOfflineBytes > 0
-                        ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
-                        : 'bg-background hover:bg-muted border-border/60 text-foreground'
-                    )}
-                  >
-                    {chapterOfflineBytes > 0 ? (
-                      <>
-                        <Check className="w-3 h-3" />
-                        Ch. {chapter} Saved ({formatBytesCompact(chapterOfflineBytes)})
-                      </>
-                    ) : (
-                      <>
-                        <Download className="w-3 h-3" />
-                        Save Ch. {chapter}
-                      </>
-                    )}
-                  </button>
-
-                  {bookOfflineChapters.length < totalChapters && (
-                    <button
-                      type="button"
-                      onClick={handleDownloadBook}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-medium bg-background hover:bg-muted border border-border/60 text-foreground transition-colors"
-                    >
-                      <Download className="w-3 h-3" />
-                      Save All {bookName} ({totalChapters} ch)
-                    </button>
-                  )}
-                </div>
+              {bookOfflineChapters.length < totalChapters && (
+                <button
+                  type="button"
+                  onClick={handleDownloadBook}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] font-medium bg-background hover:bg-muted border border-border/60 text-foreground transition-colors"
+                >
+                  <Download className="w-3 h-3" />
+                  Save All {bookName} ({totalChapters} ch)
+                </button>
               )}
 
-              {downloadNote && (
-                <p className="text-[11px] text-amber-700 dark:text-amber-300">{downloadNote}</p>
-              )}
+              <label className="inline-flex items-center gap-1.5 ml-auto cursor-pointer select-none text-[11px] text-muted-foreground">
+                <input
+                  type="checkbox"
+                  checked={prefs.autoAdvance}
+                  onChange={(e) => updatePrefs({ autoAdvance: e.target.checked })}
+                  className="rounded accent-primary w-3.5 h-3.5"
+                />
+                Auto-advance
+              </label>
             </div>
           )}
 
-          {/* Switch to Human Studio Narration helper when viewing Device Voice translations */}
-          {humanNarrators.length === 0 && onSwitchVersion && (
-            <div className="rounded-xl bg-muted/40 border border-border/40 p-2.5 flex flex-col gap-1.5">
-              <div className="text-[11px] text-muted-foreground">
-                Listening to <span className="font-semibold text-foreground">{version}</span> via
-                device voice. Want studio human narration & offline MP3s?
-              </div>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                {HUMAN_AUDIO_TRANSLATION_SUMMARIES.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => {
-                      updatePrefs({ preferDeviceTts: false });
-                      onSwitchVersion(t.id);
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-background hover:bg-muted border border-border/60 text-[11.5px] font-semibold text-foreground transition-colors"
-                  >
-                    <Headphones className="w-3 h-3 text-primary" />
-                    {t.label}
-                  </button>
-                ))}
-              </div>
-            </div>
+          {downloadNote && (
+            <p className="text-[11px] text-amber-700 dark:text-amber-300">{downloadNote}</p>
           )}
-
-          {/* Auto-Advance + Stop Controls */}
-          <div className="flex items-center justify-between pt-0.5">
-            <label className="inline-flex items-center gap-2 cursor-pointer select-none text-[11.5px] text-foreground">
-              <input
-                type="checkbox"
-                checked={prefs.autoAdvance}
-                onChange={(e) => updatePrefs({ autoAdvance: e.target.checked })}
-                className="rounded accent-primary w-3.5 h-3.5"
-              />
-              Auto-advance next chapter
-            </label>
-
-            <button
-              type="button"
-              onClick={() => void controllerRef.current?.stop()}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted/60"
-            >
-              <Square className="w-3 h-3 fill-current" />
-              Stop
-            </button>
-          </div>
         </div>
       )}
+
+      {/* Calm Bottom Utility Row: Left Speed | Center Offline Pill | Right Sleep Timer Clock */}
+      <div className="flex items-center justify-between gap-2 pt-0.5">
+        <AppSelect
+          value={String(prefs.speed)}
+          options={SPEED_OPTIONS}
+          onChange={handleSpeedChange}
+          ariaLabel="Playback speed"
+          menuTitle="Playback Speed"
+          menuMinWidth={165}
+          align="left"
+          triggerClassName="px-2.5 py-1 rounded-full bg-transparent hover:bg-muted/60 border-transparent text-[13px] font-semibold text-foreground"
+          customTrigger={<span>{prefs.speed}x</span>}
+        />
+
+        <button
+          type="button"
+          onClick={() => setShowOfflineTray((v) => !v)}
+          data-testid="audio-offline-toggle"
+          className={cn(
+            'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11.5px] font-medium transition-colors',
+            showOfflineTray || chapterOfflineBytes > 0
+              ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+              : 'text-muted-foreground hover:text-foreground hover:bg-muted/60'
+          )}
+        >
+          {chapterOfflineBytes > 0 ? (
+            <>
+              <Check className="w-3.5 h-3.5" />
+              <span>Ch. {chapter} Saved</span>
+            </>
+          ) : (
+            <>
+              <Download className="w-3.5 h-3.5" />
+              <span>Offline MP3</span>
+            </>
+          )}
+        </button>
+
+        <AppSelect
+          value={sleepMode}
+          options={SLEEP_OPTIONS}
+          onChange={handleSleepChange}
+          ariaLabel="Sleep timer"
+          menuTitle="Sleep Timer"
+          menuMinWidth={210}
+          align="right"
+          triggerClassName={cn(
+            'px-2 py-1.5 rounded-full bg-transparent hover:bg-muted/60 border-transparent',
+            sleepMode !== 'off' ? 'text-primary' : 'text-foreground/80'
+          )}
+          title={
+            sleepRemainingSec !== null
+              ? `Sleep in ${Math.ceil(sleepRemainingSec / 60)}m`
+              : sleepMode === 'chapter'
+                ? 'Stops at end of chapter'
+                : 'Sleep timer'
+          }
+          customTrigger={
+            <span className="inline-flex items-center gap-1">
+              {sleepRemainingSec !== null && (
+                <span className="text-[11px] font-semibold tabular-nums">
+                  {Math.ceil(sleepRemainingSec / 60)}m
+                </span>
+              )}
+              {sleepMode === 'chapter' && (
+                <span className="text-[10.5px] font-semibold">Ch</span>
+              )}
+              <Clock className="w-4.5 h-4.5" />
+            </span>
+          }
+        />
+      </div>
     </div>
   );
 }

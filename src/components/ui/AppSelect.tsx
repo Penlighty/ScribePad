@@ -25,6 +25,7 @@ interface AppSelectProps {
   menuMinWidth?: number;
   menuTitle?: string;
   disabled?: boolean;
+  customTrigger?: React.ReactNode;
 }
 
 interface MenuCoords {
@@ -49,6 +50,7 @@ export function AppSelect({
   menuMinWidth = 196,
   menuTitle,
   disabled = false,
+  customTrigger,
 }: AppSelectProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -245,14 +247,18 @@ export function AppSelect({
           triggerClassName
         )}
       >
-        <span className="truncate">{selectedOption?.triggerLabel ?? selectedOption?.label ?? ''}</span>
-        <ChevronDown
-          aria-hidden="true"
-          className={cn(
-            'w-3.5 h-3.5 text-muted-foreground shrink-0 transition-transform duration-200 motion-reduce:transition-none',
-            open && 'rotate-180'
-          )}
-        />
+        {customTrigger ?? (
+          <>
+            <span className="truncate">{selectedOption?.triggerLabel ?? selectedOption?.label ?? ''}</span>
+            <ChevronDown
+              aria-hidden="true"
+              className={cn(
+                'w-3.5 h-3.5 text-muted-foreground shrink-0 transition-transform duration-200 motion-reduce:transition-none',
+                open && 'rotate-180'
+              )}
+            />
+          </>
+        )}
       </button>
 
       {open &&
