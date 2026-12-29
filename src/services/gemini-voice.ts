@@ -340,7 +340,7 @@ export function connectGeminiLiveTranscribe(
             cleanupStopWaiter();
             return;
           }
-          // Give server up to 1.4s to deliver final SMART transcription turn
+          // Give server up to 1.8s to deliver final SMART transcription turn
           stopTimeout = window.setTimeout(() => {
             try {
               ws.close(1000, 'done');
@@ -348,7 +348,7 @@ export function connectGeminiLiveTranscribe(
               // ignore
             }
             cleanupStopWaiter();
-          }, 1400);
+          }, 1800);
         });
       },
       abort: () => {
@@ -370,7 +370,7 @@ export function connectGeminiLiveTranscribe(
         handle.abort();
         reject(new Error('Gemini Live connection timed out. Check your internet connection.'));
       }
-    }, 8000);
+    }, 12000);
 
     ws.onopen = () => {
       const setupPayload: any = {

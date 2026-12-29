@@ -6,7 +6,6 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -63,8 +62,6 @@ public class ScribePadNativePlugin extends Plugin {
     private String latestPartialText = "";
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private Runnable restartRunnable = null;
-    private boolean chimeMutedByPlugin = false;
-    private Runnable unmuteChimeRunnable = null;
     private final ExecutorService downloadExecutor = Executors.newSingleThreadExecutor();
     private final AtomicBoolean cancelDownloadFlag = new AtomicBoolean(false);
     private final AtomicBoolean isDownloadingFlag = new AtomicBoolean(false);
@@ -270,83 +267,19 @@ public class ScribePadNativePlugin extends Plugin {
         intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, activeLang);
         intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
         intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5);
-        // Longer silence tolerances reduce mid-sentence splits and restarts
-        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4500L);
-        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L);
-        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 3000L);
+        // Balanced silence thresholds prevent premature phrase drops without stalling final delivery
+        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3200L);
+        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2600L);
         if (Build.VERSION.SDK_INT >= 33 && !speechBiasingStrings.isEmpty()) {
             intent.putStringArrayListExtra(
                 "android.speech.extra.BIASING_STRINGS",
-                new ArrayList<>(speechBiasingStrings)
+                new ArrayList<>(speechBiasingStrings.subList(0, Math.min(40, speechBiasingStrings.size())))
             );
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && preferOfflineSpeech) {
             intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
         }
         return intent;
-    }
-
-    private void cancelUnmuteTimer() {
-        if (unmuteChimeRunnable != null) {
-            mainHandler.removeCallbacks(unmuteChimeRunnable);
-            unmuteChimeRunnable = null;
-        }
-    }
-
-    private void applyStreamMute(boolean mute) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
-        try {
-            AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
-            if (am == null) return;
-            int action = mute ? AudioManager.ADJUST_MUTE : AudioManager.ADJUST_UNMUTE;
-            int[] streams = new int[] {
-                AudioManager.STREAM_MUSIC,
-                AudioManager.STREAM_NOTIFICATION,
-                AudioManager.STREAM_SYSTEM
-            };
-            for (int stream : streams) {
-                try {
-                    am.adjustStreamVolume(stream, action, 0);
-                } catch (Exception ignored) {
-                    // Some devices/DND states restrict muting specific streams
-                }
-            }
-        } catch (Exception ignored) {}
-    }
-
-    private void muteRestartChimes() {
-        cancelUnmuteTimer();
-        if (!chimeMutedByPlugin) {
-            applyStreamMute(true);
-            chimeMutedByPlugin = true;
-        }
-        // Safety unmute so device is never left muted if a callback doesn't fire
-        unmuteChimeRunnable = () -> {
-            if (chimeMutedByPlugin) {
-                applyStreamMute(false);
-                chimeMutedByPlugin = false;
-            }
-            unmuteChimeRunnable = null;
-        };
-        mainHandler.postDelayed(unmuteChimeRunnable, 900);
-    }
-
-    private void unmuteRestartChimes(long delayMs) {
-        cancelUnmuteTimer();
-        if (!chimeMutedByPlugin) return;
-        if (delayMs <= 0) {
-            applyStreamMute(false);
-            chimeMutedByPlugin = false;
-            return;
-        }
-        unmuteChimeRunnable = () -> {
-            if (chimeMutedByPlugin) {
-                applyStreamMute(false);
-                chimeMutedByPlugin = false;
-            }
-            unmuteChimeRunnable = null;
-        };
-        mainHandler.postDelayed(unmuteChimeRunnable, delayMs);
     }
 
     private void cancelPendingRestart() {
@@ -356,30 +289,198 @@ public class ScribePadNativePlugin extends Plugin {
         }
     }
 
-    private void scheduleRestart(long delayMs) {
+    private int consecutiveSpeechErrors = 0;
+
+    private String nextFallbackLocale(String current) {
+        if (current == null || current.trim().isEmpty()) return "en-US";
+        String lower = current.trim().toLowerCase(Locale.US);
+        if (lower.startsWith("en-us")) return null;
+        if (lower.startsWith("en-gb")) return "en-US";
+        return "en-GB";
+    }
+
+    private void recreateAndStartRecognizer() {
+        if (!keepListening || getActivity() == null) return;
+        try {
+            if (speechRecognizer != null) {
+                try {
+                    speechRecognizer.cancel();
+                } catch (Exception ignored) {}
+                try {
+                    speechRecognizer.destroy();
+                } catch (Exception ignored) {}
+                speechRecognizer = null;
+            }
+            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(getContext());
+            attachRecognitionListener(speechRecognizer);
+            speechRecognizer.startListening(createRecognizerIntent());
+            isListening = true;
+        } catch (Exception e) {
+            if (keepListening && consecutiveSpeechErrors < 6) {
+                scheduleRestart(550, true);
+            } else {
+                keepListening = false;
+                emitSpeechState("idle");
+            }
+        }
+    }
+
+    private void scheduleRestart(long delayMs, boolean recreate) {
         cancelPendingRestart();
         if (!keepListening) return;
-        muteRestartChimes();
         restartRunnable = () -> {
             if (!keepListening || getActivity() == null) {
-                unmuteRestartChimes(0);
                 return;
             }
             try {
-                if (speechRecognizer != null) {
-                    muteRestartChimes();
-                    speechRecognizer.startListening(createRecognizerIntent());
-                    isListening = true;
+                if (recreate || speechRecognizer == null) {
+                    recreateAndStartRecognizer();
+                    return;
                 }
+                speechRecognizer.startListening(createRecognizerIntent());
+                isListening = true;
             } catch (Exception e) {
                 if (keepListening) {
-                    scheduleRestart(450);
-                } else {
-                    unmuteRestartChimes(0);
+                    scheduleRestart(500, true);
                 }
             }
         };
         mainHandler.postDelayed(restartRunnable, delayMs);
+    }
+
+    private void attachRecognitionListener(SpeechRecognizer recognizer) {
+        recognizer.setRecognitionListener(new RecognitionListener() {
+            @Override
+            public void onReadyForSpeech(Bundle params) {
+                isListening = true;
+                emitSpeechState("listening");
+            }
+
+            @Override
+            public void onBeginningOfSpeech() {
+                consecutiveSpeechErrors = 0;
+                emitSpeechState("listening");
+            }
+
+            @Override
+            public void onRmsChanged(float rmsdB) {}
+
+            @Override
+            public void onBufferReceived(byte[] buffer) {}
+
+            @Override
+            public void onEndOfSpeech() {
+                if (!keepListening) {
+                    emitSpeechState("processing");
+                }
+            }
+
+            @Override
+            public void onError(int error) {
+                isListening = false;
+                boolean busyOrClient =
+                    error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+                    error == SpeechRecognizer.ERROR_CLIENT;
+                boolean langUnsupported = error == 12 || error == 13; // LANGUAGE_NOT_SUPPORTED / UNAVAILABLE
+                boolean serverTransient = error == 4 || error == 10 || error == 11; // SERVER / TOO_MANY_REQUESTS / DISCONNECTED
+                boolean recoverable =
+                    error == SpeechRecognizer.ERROR_NO_MATCH ||
+                    error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
+                    busyOrClient ||
+                    serverTransient ||
+                    langUnsupported;
+
+                if (recoverable && !busyOrClient && !latestPartialText.isEmpty()) {
+                    String flushed = latestPartialText;
+                    latestPartialText = "";
+                    JSObject partialCommit = new JSObject();
+                    partialCommit.put("text", flushed);
+                    JSArray singleAlt = new JSArray();
+                    singleAlt.put(flushed);
+                    partialCommit.put("alternatives", singleAlt);
+                    notifyListeners("speechResult", partialCommit);
+                } else {
+                    latestPartialText = "";
+                }
+
+                if (langUnsupported) {
+                    String fallback = nextFallbackLocale(speechLanguageTag);
+                    if (fallback != null && keepListening) {
+                        speechLanguageTag = fallback;
+                        consecutiveSpeechErrors++;
+                        scheduleRestart(300, true);
+                        return;
+                    }
+                }
+
+                if (keepListening && recoverable && consecutiveSpeechErrors < 10) {
+                    consecutiveSpeechErrors++;
+                    long baseDelay = busyOrClient ? 450L : (serverTransient ? 600L : 260L);
+                    long backoff = Math.min(1200L, baseDelay + (consecutiveSpeechErrors * 90L));
+                    scheduleRestart(backoff, busyOrClient || serverTransient);
+                    return;
+                }
+
+                keepListening = false;
+                cancelPendingRestart();
+                JSObject err = new JSObject();
+                err.put("code", error);
+                err.put("message", mapSpeechError(error));
+                notifyListeners("speechError", err);
+                emitSpeechState("idle");
+            }
+
+            @Override
+            public void onResults(Bundle results) {
+                isListening = false;
+                consecutiveSpeechErrors = 0;
+                latestPartialText = "";
+                ArrayList<String> matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                if (matches != null && !matches.isEmpty()) {
+                    JSArray alternatives = new JSArray();
+                    String firstNonEmpty = null;
+                    for (String item : matches) {
+                        if (item == null) continue;
+                        String cleaned = item.trim();
+                        if (cleaned.isEmpty()) continue;
+                        if (firstNonEmpty == null) firstNonEmpty = cleaned;
+                        alternatives.put(cleaned);
+                    }
+                    if (firstNonEmpty != null) {
+                        JSObject data = new JSObject();
+                        data.put("text", firstNonEmpty);
+                        data.put("alternatives", alternatives);
+                        notifyListeners("speechResult", data);
+                    }
+                }
+                if (keepListening) {
+                    scheduleRestart(220, false);
+                } else {
+                    emitSpeechState("idle");
+                }
+            }
+
+            @Override
+            public void onPartialResults(Bundle partialResults) {
+                consecutiveSpeechErrors = 0;
+                ArrayList<String> matches = partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                if (matches != null && !matches.isEmpty()) {
+                    String partial = matches.get(0);
+                    if (partial != null) {
+                        String trimmed = partial.trim();
+                        if (!trimmed.isEmpty()) {
+                            latestPartialText = trimmed;
+                        }
+                        JSObject data = new JSObject();
+                        data.put("text", partial);
+                        notifyListeners("speechPartial", data);
+                    }
+                }
+            }
+
+            @Override
+            public void onEvent(int eventType, Bundle params) {}
+        });
     }
 
     private void beginNativeListening(PluginCall call) {
@@ -391,15 +492,16 @@ public class ScribePadNativePlugin extends Plugin {
             try {
                 if (!SpeechRecognizer.isRecognitionAvailable(getContext())) {
                     keepListening = false;
-                    unmuteRestartChimes(0);
                     emitSpeechState("idle");
                     call.reject("Speech recognition is not available on this device.");
                     return;
                 }
                 cancelPendingRestart();
-                // Keep chimes unmuted for the initial user-triggered start sound
-                unmuteRestartChimes(0);
+                consecutiveSpeechErrors = 0;
                 if (speechRecognizer != null) {
+                    try {
+                        speechRecognizer.cancel();
+                    } catch (Exception ignored) {}
                     try {
                         speechRecognizer.destroy();
                     } catch (Exception ignored) {}
@@ -408,126 +510,7 @@ public class ScribePadNativePlugin extends Plugin {
 
                 keepListening = true;
                 speechRecognizer = SpeechRecognizer.createSpeechRecognizer(getContext());
-                speechRecognizer.setRecognitionListener(new RecognitionListener() {
-                    @Override
-                    public void onReadyForSpeech(Bundle params) {
-                        isListening = true;
-                        emitSpeechState("listening");
-                        // Unmute shortly after silent restart finishes playing its start chime
-                        if (chimeMutedByPlugin) {
-                            unmuteRestartChimes(250);
-                        }
-                    }
-
-                    @Override
-                    public void onBeginningOfSpeech() {
-                        emitSpeechState("listening");
-                    }
-
-                    @Override
-                    public void onRmsChanged(float rmsdB) {}
-
-                    @Override
-                    public void onBufferReceived(byte[] buffer) {}
-
-                    @Override
-                    public void onEndOfSpeech() {
-                        if (keepListening) {
-                            // Silence the end-of-phrase boop during continuous 90s capture
-                            muteRestartChimes();
-                        } else {
-                            emitSpeechState("processing");
-                        }
-                    }
-
-                    @Override
-                    public void onError(int error) {
-                        isListening = false;
-                        boolean recoverable =
-                            error == SpeechRecognizer.ERROR_NO_MATCH ||
-                            error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT ||
-                            error == SpeechRecognizer.ERROR_CLIENT ||
-                            error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY;
-
-                        if (recoverable && error != SpeechRecognizer.ERROR_RECOGNIZER_BUSY && !latestPartialText.isEmpty()) {
-                            String flushed = latestPartialText;
-                            latestPartialText = "";
-                            JSObject partialCommit = new JSObject();
-                            partialCommit.put("text", flushed);
-                            JSArray singleAlt = new JSArray();
-                            singleAlt.put(flushed);
-                            partialCommit.put("alternatives", singleAlt);
-                            notifyListeners("speechResult", partialCommit);
-                        } else {
-                            latestPartialText = "";
-                        }
-
-                        if (keepListening && recoverable) {
-                            scheduleRestart(error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ? 350 : 200);
-                            return;
-                        }
-
-                        keepListening = false;
-                        cancelPendingRestart();
-                        unmuteRestartChimes(0);
-                        JSObject err = new JSObject();
-                        err.put("code", error);
-                        err.put("message", mapSpeechError(error));
-                        notifyListeners("speechError", err);
-                        emitSpeechState("idle");
-                    }
-
-                    @Override
-                    public void onResults(Bundle results) {
-                        isListening = false;
-                        latestPartialText = "";
-                        ArrayList<String> matches = results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                        if (matches != null && !matches.isEmpty()) {
-                            JSArray alternatives = new JSArray();
-                            String firstNonEmpty = null;
-                            for (String item : matches) {
-                                if (item == null) continue;
-                                String cleaned = item.trim();
-                                if (cleaned.isEmpty()) continue;
-                                if (firstNonEmpty == null) firstNonEmpty = cleaned;
-                                alternatives.put(cleaned);
-                            }
-                            if (firstNonEmpty != null) {
-                                JSObject data = new JSObject();
-                                data.put("text", firstNonEmpty);
-                                data.put("alternatives", alternatives);
-                                notifyListeners("speechResult", data);
-                            }
-                        }
-                        if (keepListening) {
-                            scheduleRestart(180);
-                        } else {
-                            unmuteRestartChimes(0);
-                            emitSpeechState("idle");
-                        }
-                    }
-
-                    @Override
-                    public void onPartialResults(Bundle partialResults) {
-                        ArrayList<String> matches = partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                        if (matches != null && !matches.isEmpty()) {
-                            String partial = matches.get(0);
-                            if (partial != null) {
-                                String trimmed = partial.trim();
-                                if (!trimmed.isEmpty()) {
-                                    latestPartialText = trimmed;
-                                }
-                                JSObject data = new JSObject();
-                                data.put("text", partial);
-                                notifyListeners("speechPartial", data);
-                            }
-                        }
-                    }
-
-                    @Override
-                    public void onEvent(int eventType, Bundle params) {}
-                });
-
+                attachRecognitionListener(speechRecognizer);
                 speechRecognizer.startListening(createRecognizerIntent());
                 isListening = true;
                 emitSpeechState("listening");
@@ -538,7 +521,6 @@ public class ScribePadNativePlugin extends Plugin {
             } catch (Exception e) {
                 keepListening = false;
                 isListening = false;
-                unmuteRestartChimes(0);
                 emitSpeechState("idle");
                 call.reject("Could not start speech recognition: " + e.getMessage());
             }
@@ -551,8 +533,6 @@ public class ScribePadNativePlugin extends Plugin {
             getActivity().runOnUiThread(() -> {
                 keepListening = false;
                 cancelPendingRestart();
-                // Restore audio so the final user-requested stop chime plays normally
-                unmuteRestartChimes(0);
                 boolean wasListening = isListening;
                 try {
                     if (speechRecognizer != null && isListening) {
@@ -572,7 +552,6 @@ public class ScribePadNativePlugin extends Plugin {
         } else {
             keepListening = false;
             cancelPendingRestart();
-            unmuteRestartChimes(0);
             call.resolve();
         }
     }
@@ -598,6 +577,9 @@ public class ScribePadNativePlugin extends Plugin {
                 return "Speech recognizer is busy. Please try again.";
             case SpeechRecognizer.ERROR_SPEECH_TIMEOUT:
                 return "No speech heard.";
+            case 12:
+            case 13:
+                return "Selected speech accent is unavailable on this device.";
             default:
                 return "Speech recognition stopped.";
         }
@@ -1068,7 +1050,6 @@ public class ScribePadNativePlugin extends Plugin {
     protected void handleOnDestroy() {
         keepListening = false;
         cancelPendingRestart();
-        unmuteRestartChimes(0);
         cancelDownloadFlag.set(true);
         for (AtomicBoolean flag : aiPackCancelled.values()) {
             flag.set(true);

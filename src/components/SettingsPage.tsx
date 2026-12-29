@@ -825,24 +825,6 @@ export function SettingsPage({
               <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-surface-low">
                 <button
                   type="button"
-                  onClick={() => {
-                    onUpdate({ voiceEngine: 'gemini' });
-                    if (!geminiHasKey && !geminiVerifyMsg) {
-                      setGeminiVerifyOk(null);
-                      setGeminiVerifyMsg('Paste your free Google AI Studio key below to stream with Gemini Live.');
-                    }
-                  }}
-                  className={cn(
-                    'py-2 px-1.5 rounded-lg text-[11px] font-bold transition-colors truncate',
-                    settings.voiceEngine === 'gemini'
-                      ? 'bg-card text-foreground shadow-sm'
-                      : 'text-muted-foreground hover:text-foreground'
-                  )}
-                >
-                  Gemini Live
-                </button>
-                <button
-                  type="button"
                   onClick={() => onUpdate({ voiceEngine: 'native' })}
                   className={cn(
                     'py-2 px-1.5 rounded-lg text-[11px] font-bold transition-colors truncate',
@@ -876,100 +858,25 @@ export function SettingsPage({
                 >
                   Offline
                 </button>
-              </div>
-            </div>
-
-            {/* Google Gemini Live API Key (Free Tier, stored only on device) */}
-            <div className="p-4 space-y-2.5">
-              <div className="flex items-start justify-between gap-2">
-                <div className="flex items-start gap-3 min-w-0">
-                  <KeyRound className="w-4 h-4 text-muted-foreground shrink-0 mt-0.5" />
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <p className="text-sm font-semibold">Gemini Live API Key</p>
-                      {geminiHasKey ? (
-                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
-                          Ready
-                        </span>
-                      ) : (
-                        <span className="px-1.5 py-0.5 rounded bg-surface-low text-muted-foreground text-[10px] font-bold">
-                          Free Tier
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-muted-foreground leading-relaxed mt-0.5">
-                      Powers Antigravity-grade streaming voice recognition, non-native accent accuracy &amp; context-aware Enhance. Stored locally on your phone only.
-                    </p>
-                  </div>
-                </div>
-                <a
-                  href="https://aistudio.google.com/apikey"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-low hover:bg-surface-mid text-[11px] font-bold text-foreground shrink-0 transition-colors"
-                >
-                  Get free key
-                  <ExternalLink className="w-3 h-3" />
-                </a>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <div className="relative flex-1 min-w-0">
-                  <input
-                    id="gemini-api-key-input"
-                    type={showGeminiKey ? 'text' : 'password'}
-                    value={geminiKeyInput}
-                    onChange={(e) => setGeminiKeyInput(e.target.value)}
-                    placeholder="Paste AIza... key from Google AI Studio"
-                    autoCapitalize="none"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    aria-label="Google AI Studio API Key"
-                    className="w-full h-9 pl-3 pr-9 rounded-xl bg-surface-low border border-border/50 text-xs font-mono text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:ring-2 focus:ring-primary/40"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowGeminiKey((v) => !v)}
-                    className="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground"
-                    aria-label={showGeminiKey ? 'Hide API key' : 'Show API key'}
-                  >
-                    {showGeminiKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  </button>
-                </div>
                 <button
                   type="button"
-                  onClick={handleSaveGeminiKey}
-                  className="h-9 px-3 rounded-xl bg-surface-low hover:bg-surface-mid text-xs font-bold shrink-0 transition-colors"
-                >
-                  Save
-                </button>
-                <button
-                  type="button"
-                  onClick={handleVerifyGeminiKey}
-                  disabled={geminiVerifying}
-                  className="h-9 px-3 rounded-xl btn-honey text-xs font-bold shrink-0 inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors"
-                >
-                  {geminiVerifying && <Loader2 className="w-3 h-3 animate-spin" />}
-                  Verify
-                </button>
-              </div>
-
-              {geminiVerifyMsg && (
-                <p
-                  role="status"
-                  aria-live="polite"
+                  onClick={() => {
+                    onUpdate({ voiceEngine: 'gemini' });
+                    if (!geminiHasKey && !geminiVerifyMsg) {
+                      setGeminiVerifyOk(null);
+                      setGeminiVerifyMsg('Paste your free Google AI Studio key below to stream with Gemini Live.');
+                    }
+                  }}
                   className={cn(
-                    'text-[11px] font-medium leading-snug',
-                    geminiVerifyOk === true
-                      ? 'text-emerald-700 dark:text-emerald-300'
-                      : geminiVerifyOk === false
-                        ? 'text-rose-600 dark:text-rose-300'
-                        : 'text-muted-foreground'
+                    'py-2 px-1.5 rounded-lg text-[11px] font-bold transition-colors truncate',
+                    settings.voiceEngine === 'gemini'
+                      ? 'bg-card text-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground'
                   )}
                 >
-                  {geminiVerifyMsg}
-                </p>
-              )}
+                  Gemini Live
+                </button>
+              </div>
             </div>
 
             {/* Speech Accent / Locale Selector (In-app AppSelect) */}
@@ -1174,6 +1081,99 @@ export function SettingsPage({
               <p className="text-[11px] text-muted-foreground leading-relaxed">
                 Stored separately inside your ScribePad folder so it survives updates without bloating the app.
               </p>
+            </div>
+
+            {/* Google Gemini Live API Key (Last option after Native & Offline; Free Tier on device) */}
+            <div className="p-4 space-y-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-3 min-w-0">
+                  <KeyRound className="w-4 h-4 text-muted-foreground shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="text-sm font-semibold">Gemini Live API Key</p>
+                      {geminiHasKey ? (
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                          Ready
+                        </span>
+                      ) : (
+                        <span className="px-1.5 py-0.5 rounded bg-surface-low text-muted-foreground text-[10px] font-bold">
+                          Free Tier
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-muted-foreground leading-relaxed mt-0.5">
+                      Powers Antigravity-grade streaming voice recognition, non-native accent accuracy &amp; context-aware Enhance. Stored locally on your phone only.
+                    </p>
+                  </div>
+                </div>
+                <a
+                  href="https://aistudio.google.com/apikey"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-low hover:bg-surface-mid text-[11px] font-bold text-foreground shrink-0 transition-colors"
+                >
+                  Get free key
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1 min-w-0">
+                  <input
+                    id="gemini-api-key-input"
+                    type={showGeminiKey ? 'text' : 'password'}
+                    value={geminiKeyInput}
+                    onChange={(e) => setGeminiKeyInput(e.target.value)}
+                    placeholder="Paste AIza... key from Google AI Studio"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    aria-label="Google AI Studio API Key"
+                    className="w-full h-9 pl-3 pr-9 rounded-xl bg-surface-low border border-border/50 text-xs font-mono text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:ring-2 focus:ring-primary/40"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowGeminiKey((v) => !v)}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground"
+                    aria-label={showGeminiKey ? 'Hide API key' : 'Show API key'}
+                  >
+                    {showGeminiKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSaveGeminiKey}
+                  className="h-9 px-3 rounded-xl bg-surface-low hover:bg-surface-mid text-xs font-bold shrink-0 transition-colors"
+                >
+                  Save
+                </button>
+                <button
+                  type="button"
+                  onClick={handleVerifyGeminiKey}
+                  disabled={geminiVerifying}
+                  className="h-9 px-3 rounded-xl btn-honey text-xs font-bold shrink-0 inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors"
+                >
+                  {geminiVerifying && <Loader2 className="w-3 h-3 animate-spin" />}
+                  Verify
+                </button>
+              </div>
+
+              {geminiVerifyMsg && (
+                <p
+                  role="status"
+                  aria-live="polite"
+                  className={cn(
+                    'text-[11px] font-medium leading-snug',
+                    geminiVerifyOk === true
+                      ? 'text-emerald-700 dark:text-emerald-300'
+                      : geminiVerifyOk === false
+                        ? 'text-rose-600 dark:text-rose-300'
+                        : 'text-muted-foreground'
+                  )}
+                >
+                  {geminiVerifyMsg}
+                </p>
+              )}
             </div>
 
             {voiceMsg && (

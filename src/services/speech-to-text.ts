@@ -596,6 +596,8 @@ export interface ActiveSpeechSession {
   stop: () => Promise<void>;
 }
 
+const ACTIVE_AUDIO_ANCHOR = new Set<any>();
+
 async function startGeminiLiveVoiceSession(
   bridge: any,
   opts: SpeechSessionOptions,
@@ -627,9 +629,42 @@ async function startGeminiLiveVoiceSession(
   let processor: ScriptProcessorNode | null = null;
   let muteGain: GainNode | null = null;
   let liveHandle: GeminiLiveStreamHandle | null = null;
+  let graphAnchor: any = null;
   let stopped = false;
 
+  let committedAny = false;
+  let lastCommitted = '';
+  let lastInterim = '';
+  let interimDirtySinceCommit = false;
+
+  const flushRemainingInterim = () => {
+    if (!interimDirtySinceCommit || !lastInterim) return;
+    const merged = lastCommitted
+      ? lastCommitted.toLowerCase().endsWith(lastInterim.toLowerCase())
+        ? lastCommitted
+        : `${lastCommitted} ${lastInterim}`
+      : lastInterim;
+    interimDirtySinceCommit = false;
+    lastInterim = '';
+    committedAny = true;
+    lastCommitted = merged;
+    if (opts.onReplace) {
+      opts.onReplace(merged);
+    } else {
+      opts.onFinal(merged);
+    }
+  };
+
   const cleanupAudio = async () => {
+    if (graphAnchor) {
+      ACTIVE_AUDIO_ANCHOR.delete(graphAnchor);
+      graphAnchor = null;
+    }
+    try {
+      await bridge?.setKeepScreenOn?.({ enabled: false });
+    } catch {
+      // ignore
+    }
     try {
       processor?.disconnect();
     } catch {
@@ -680,6 +715,8 @@ async function startGeminiLiveVoiceSession(
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     }
 
+    await bridge?.setKeepScreenOn?.({ enabled: true }).catch(() => {});
+
     const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
     audioCtx = new AudioCtx();
     await audioCtx.resume().catch(() => {});
@@ -689,12 +726,9 @@ async function startGeminiLiveVoiceSession(
     muteGain = audioCtx.createGain();
     muteGain.gain.value = 0;
 
-    let committedAny = false;
-    let lastCommitted = '';
-    let lastInterim = '';
-    let speechBurstSeen = false;
-    let speechBurstMs = 0;
-    let silenceMs = 0;
+    graphAnchor = { stream, audioCtx, source, processor, muteGain };
+    ACTIVE_AUDIO_ANCHOR.add(graphAnchor);
+
     const preConnectQueue: Float32Array[] = [];
 
     processor.onaudioprocess = (ev) => {
@@ -703,29 +737,9 @@ async function startGeminiLiveVoiceSession(
       const copy = new Float32Array(input);
       const pcm16k = resampleTo16kHz(copy, sampleRate);
 
-      // Compute short-window RMS for client-side Hybrid VAD pause finalization
-      let sumSq = 0;
-      for (let i = 0; i < pcm16k.length; i++) sumSq += pcm16k[i] * pcm16k[i];
-      const rms = Math.sqrt(sumSq / Math.max(1, pcm16k.length));
-      const frameMs = (pcm16k.length / 16000) * 1000;
-
-      if (rms >= 0.012) {
-        speechBurstSeen = true;
-        speechBurstMs += frameMs;
-        silenceMs = 0;
-      } else if (speechBurstSeen) {
-        silenceMs += frameMs;
-      }
-
       if (liveHandle) {
+        // Stream continuously so Gemini Live's native Server VAD handles pauses without mid-sentence chops
         liveHandle.sendPcm16k(pcm16k);
-        // After >= 1.4s of spoken phrase + >= 1.35s pause, trigger fast SMART finalization
-        if (speechBurstSeen && speechBurstMs >= 1400 && silenceMs >= 1350) {
-          liveHandle.flushUtterance();
-          speechBurstSeen = false;
-          speechBurstMs = 0;
-          silenceMs = 0;
-        }
       } else if (preConnectQueue.length < 48) {
         preConnectQueue.push(pcm16k);
       }
@@ -746,6 +760,7 @@ async function startGeminiLiveVoiceSession(
         if (stopped) return;
         const repaired = repairBiblicalVocabulary(text, opts.contextTerms).trim();
         lastInterim = repaired;
+        if (repaired) interimDirtySinceCommit = true;
         opts.onPartial?.(repaired);
       },
       onCommitted: (cumulativeText) => {
@@ -754,6 +769,7 @@ async function startGeminiLiveVoiceSession(
         committedAny = true;
         lastCommitted = cleaned;
         lastInterim = '';
+        interimDirtySinceCommit = false;
         opts.onPartial?.('');
         if (opts.onReplace) {
           opts.onReplace(cleaned);
@@ -767,6 +783,7 @@ async function startGeminiLiveVoiceSession(
       onClose: () => {
         if (!stopped) {
           stopped = true;
+          flushRemainingInterim();
           void cleanupAudio();
           opts.onPartial?.('');
           opts.onStateChange?.('idle');
@@ -796,13 +813,8 @@ async function startGeminiLiveVoiceSession(
           } catch {
             // ignore
           }
-          if (!lastCommitted && lastInterim) {
-            if (opts.onReplace) {
-              opts.onReplace(lastInterim);
-            } else {
-              opts.onFinal(lastInterim);
-            }
-          } else if (!committedAny && !lastInterim) {
+          flushRemainingInterim();
+          if (!committedAny) {
             opts.onError?.('No speech detected. Speak clearly closer to the mic and try again.');
           }
           opts.onPartial?.('');
@@ -823,9 +835,9 @@ async function startGeminiLiveVoiceSession(
 
 /**
  * Starts a voice typing session using the selected engine:
- * - 'gemini': Google Gemini Transcribe Live 1 (SMART mode + customVocabulary)
  * - 'native': Android SpeechRecognizer (APK) with accent locale + N-best + biasing or Web Speech API
  * - 'offline': Whisper Base (.en) or Moonshine Tiny ONNX with VAD preprocessing & Bible vocabulary repair
+ * - 'gemini': Google Gemini Transcribe Live 1 (SMART mode + customVocabulary)
  */
 export async function startVoiceTypingSession(
   opts: SpeechSessionOptions
@@ -861,6 +873,7 @@ export async function startVoiceTypingSession(
     if (!useWhisper && !useMoonshine) {
       opts.onError?.('Offline voice model not downloaded yet. Using default voice typing.');
     } else {
+      let offlineAnchor: any = null;
       try {
         if (bridge?.ensureMicrophonePermission) {
           const perm = await bridge.ensureMicrophonePermission();
@@ -891,11 +904,19 @@ export async function startVoiceTypingSession(
           stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         }
 
+        await bridge?.setKeepScreenOn?.({ enabled: true }).catch(() => {});
+
         const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
         const audioCtx = new AudioCtx();
+        await audioCtx.resume().catch(() => {});
         const sampleRate = audioCtx.sampleRate || 48000;
         const source = audioCtx.createMediaStreamSource(stream);
         const processor = audioCtx.createScriptProcessor(4096, 1, 1);
+        const muteGain = audioCtx.createGain();
+        muteGain.gain.value = 0;
+
+        offlineAnchor = { stream, audioCtx, source, processor, muteGain };
+        ACTIVE_AUDIO_ANCHOR.add(offlineAnchor);
 
         let chunkBuffers: Float32Array[] = [];
         let chunkSamples = 0;
@@ -907,50 +928,54 @@ export async function startVoiceTypingSession(
 
         const enqueueDecode = (rawSlice: Float32Array, isFinalFlush: boolean) => {
           decodeChain = decodeChain.then(async () => {
-            if (rawSlice.length < 1600) return;
-            const resampled = resampleTo16kHz(rawSlice, sampleRate);
-            const { audio: cleanedAudio, hasSpeech } = preprocessPcmForAsr(resampled);
-            if (!hasSpeech || cleanedAudio.length < 1600) return;
+            try {
+              if (rawSlice.length < 1600) return;
+              const resampled = resampleTo16kHz(rawSlice, sampleRate);
+              const { audio: cleanedAudio, hasSpeech } = preprocessPcmForAsr(resampled);
+              if (!hasSpeech || cleanedAudio.length < 1600) return;
 
-            if (!isFinalFlush) {
-              opts.onPartial?.('Transcribing segment…');
-            }
-
-            let rawText = '';
-            if (useWhisper) {
-              rawText = await runWhisperOnChunk(transcriber, cleanedAudio);
-            } else {
-              // Chunk <= 20s cleanly for Moonshine Tiny
-              const maxSeg = 20 * 16000;
-              const segParts: string[] = [];
-              for (let off = 0; off < cleanedAudio.length; off += maxSeg) {
-                const seg = cleanedAudio.subarray(off, Math.min(cleanedAudio.length, off + maxSeg));
-                const padded = seg.length < 16800 ? (() => {
-                  const p = new Float32Array(16800);
-                  p.set(seg, 0);
-                  return p;
-                })() : seg;
-                const r = await transcriber(padded, {
-                  no_repeat_ngram_size: 3,
-                  repetition_penalty: 1.08,
-                });
-                const t = String(r?.text || '').trim();
-                if (t) segParts.push(t);
+              if (!isFinalFlush) {
+                opts.onPartial?.('Transcribing segment…');
               }
-              rawText = segParts.join(' ');
-            }
 
-            if (isLikelyWhisperHallucination(rawText)) {
+              let rawText = '';
+              if (useWhisper) {
+                rawText = await runWhisperOnChunk(transcriber, cleanedAudio);
+              } else {
+                // Chunk <= 20s cleanly for Moonshine Tiny
+                const maxSeg = 20 * 16000;
+                const segParts: string[] = [];
+                for (let off = 0; off < cleanedAudio.length; off += maxSeg) {
+                  const seg = cleanedAudio.subarray(off, Math.min(cleanedAudio.length, off + maxSeg));
+                  const padded = seg.length < 16800 ? (() => {
+                    const p = new Float32Array(16800);
+                    p.set(seg, 0);
+                    return p;
+                  })() : seg;
+                  const r = await transcriber(padded, {
+                    no_repeat_ngram_size: 3,
+                    repetition_penalty: 1.08,
+                  });
+                  const t = String(r?.text || '').trim();
+                  if (t) segParts.push(t);
+                }
+                rawText = segParts.join(' ');
+              }
+
+              if (isLikelyWhisperHallucination(rawText)) {
+                if (!isFinalFlush) opts.onPartial?.('');
+                return;
+              }
+
+              const repaired = repairBiblicalVocabulary(rawText.trim(), opts.contextTerms);
+              if (repaired) {
+                committedAny = true;
+                opts.onFinal(repaired);
+              }
               if (!isFinalFlush) opts.onPartial?.('');
-              return;
+            } catch {
+              if (!isFinalFlush) opts.onPartial?.('');
             }
-
-            const repaired = repairBiblicalVocabulary(rawText.trim(), opts.contextTerms);
-            if (repaired) {
-              committedAny = true;
-              opts.onFinal(repaired);
-            }
-            if (!isFinalFlush) opts.onPartial?.('');
           });
         };
 
@@ -1000,7 +1025,8 @@ export async function startVoiceTypingSession(
         };
 
         source.connect(processor);
-        processor.connect(audioCtx.destination);
+        processor.connect(muteGain);
+        muteGain.connect(audioCtx.destination);
         opts.onStateChange?.('listening');
 
         return {
@@ -1008,9 +1034,15 @@ export async function startVoiceTypingSession(
             if (stopped) return;
             stopped = true;
             opts.onStateChange?.('processing');
+            if (offlineAnchor) {
+              ACTIVE_AUDIO_ANCHOR.delete(offlineAnchor);
+              offlineAnchor = null;
+            }
             try {
+              await bridge?.setKeepScreenOn?.({ enabled: false }).catch(() => {});
               processor.disconnect();
               source.disconnect();
+              muteGain.disconnect();
               stream.getTracks().forEach((t) => t.stop());
               await audioCtx.close().catch(() => {});
 
@@ -1029,6 +1061,11 @@ export async function startVoiceTypingSession(
           },
         };
       } catch (err: any) {
+        if (offlineAnchor) {
+          ACTIVE_AUDIO_ANCHOR.delete(offlineAnchor);
+          offlineAnchor = null;
+        }
+        await bridge?.setKeepScreenOn?.({ enabled: false }).catch(() => {});
         // Gracefully fall back to native Android offline-preferred speech recognizer if available
         if (bridge?.startSpeechRecognition) {
           opts.onError?.('Using device offline speech engine.');
@@ -1169,7 +1206,7 @@ async function startNativeAndroidSpeech(
   const listeners: any[] = [];
   let cleanedUp = false;
   let lastPartial = '';
-  let lastCommitted = '';
+  let committedCurrentUtterance = false;
   let gotFinal = false;
   let stopTimer: number | null = null;
 
@@ -1177,14 +1214,14 @@ async function startNativeAndroidSpeech(
     const chosen = pickBestAsrCandidate(rawCandidates, opts.contextTerms);
     const repaired = repairBiblicalVocabulary(chosen, opts.contextTerms).trim();
     if (!repaired) return;
-    if (repaired === lastCommitted) return;
-    lastCommitted = repaired;
+    committedCurrentUtterance = true;
     gotFinal = true;
     lastPartial = '';
     opts.onFinal(repaired);
   };
 
   const flushPartialIfNeeded = () => {
+    if (committedCurrentUtterance) return;
     const fallback = lastPartial.trim();
     if (fallback) {
       commitFinal([fallback]);
@@ -1194,6 +1231,7 @@ async function startNativeAndroidSpeech(
   const cleanup = async () => {
     if (cleanedUp) return;
     cleanedUp = true;
+    await bridge?.setKeepScreenOn?.({ enabled: false }).catch(() => {});
     if (stopTimer !== null) {
       window.clearTimeout(stopTimer);
       stopTimer = null;
@@ -1212,6 +1250,9 @@ async function startNativeAndroidSpeech(
     listeners.push(
       await bridge.addListener('speechPartial', (d: any) => {
         const p = String(d?.text || '');
+        if (p.trim()) {
+          committedCurrentUtterance = false;
+        }
         lastPartial = p;
         opts.onPartial?.(p);
       })
@@ -1234,6 +1275,9 @@ async function startNativeAndroidSpeech(
     listeners.push(
       await bridge.addListener('speechState', (d: any) => {
         const st = d?.state as SpeechState;
+        if (st === 'listening') {
+          committedCurrentUtterance = false;
+        }
         if (st) opts.onStateChange?.(st);
         if (st === 'idle') {
           flushPartialIfNeeded();
@@ -1256,9 +1300,10 @@ async function startNativeAndroidSpeech(
   }
 
   try {
+    await bridge?.setKeepScreenOn?.({ enabled: true }).catch(() => {});
     await bridge.startSpeechRecognition({
       preferOffline,
-      biasingStrings: getAndroidBiasingStrings(opts.contextTerms, 95),
+      biasingStrings: getAndroidBiasingStrings(opts.contextTerms, 40),
       ...(opts.language ? { language: opts.language } : {}),
     });
   } catch (err: any) {

@@ -1329,9 +1329,28 @@ export function NoteEditorPane({
   const [speechPartial, setSpeechPartial] = useState('');
   const [speechNotice, setSpeechNotice] = useState('');
   const voiceTimerRef = useRef<number | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
   const voiceTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const voiceBaseDraftRef = useRef<string>('');
   const voiceCommitSeqRef = useRef<number>(0);
+  const voiceGenRef = useRef<number>(0);
+  const voiceStartingRef = useRef<boolean>(false);
+  const voiceCancelPendingRef = useRef<boolean>(false);
+  const stopVoiceRef = useRef<((limitNotice?: string) => Promise<void>) | null>(null);
+
+  const showSpeechNotice = (msg: string, durationMs = 3800) => {
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = null;
+    }
+    setSpeechNotice(msg);
+    if (msg && durationMs > 0) {
+      noticeTimerRef.current = window.setTimeout(() => {
+        setSpeechNotice('');
+        noticeTimerRef.current = null;
+      }, durationMs);
+    }
+  };
 
   const clearVoiceTimer = () => {
     if (voiceTimerRef.current !== null) {
@@ -1342,17 +1361,24 @@ export function NoteEditorPane({
 
   useEffect(() => {
     return () => {
+      voiceGenRef.current += 1;
+      voiceStartingRef.current = false;
+      voiceCancelPendingRef.current = true;
       clearVoiceTimer();
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current);
+        noticeTimerRef.current = null;
+      }
       if (autoLinkTimerRef.current !== null) {
         window.clearTimeout(autoLinkTimerRef.current);
         autoLinkTimerRef.current = null;
       }
-      voiceSessionRef.current?.stop();
+      void voiceSessionRef.current?.stop();
       voiceSessionRef.current = null;
     };
   }, []);
 
-  // Countdown timer: ticks every second while actively listening, auto-stops at 0:00
+  // Countdown timer: ticks purely every second while actively listening
   useEffect(() => {
     if (speechState !== 'listening') {
       clearVoiceTimer();
@@ -1360,20 +1386,17 @@ export function NoteEditorPane({
     }
     clearVoiceTimer();
     voiceTimerRef.current = window.setInterval(() => {
-      setVoiceSecondsLeft((prev) => {
-        if (prev <= 1) {
-          clearVoiceTimer();
-          void voiceSessionRef.current?.stop();
-          voiceSessionRef.current = null;
-          setSpeechNotice('90-second limit reached. Review or tap ↑ to insert.');
-          window.setTimeout(() => setSpeechNotice(''), 4000);
-          return 0;
-        }
-        return prev - 1;
-      });
+      setVoiceSecondsLeft((prev) => (prev <= 1 ? 0 : prev - 1));
     }, 1000);
     return () => clearVoiceTimer();
   }, [speechState]);
+
+  // Trigger clean stop outside setState updater when 90s limit hits 0:00
+  useEffect(() => {
+    if (speechState === 'listening' && voiceSecondsLeft <= 0) {
+      void stopVoiceRef.current?.('90-second limit reached. Review or tap ↑ to insert.');
+    }
+  }, [voiceSecondsLeft, speechState]);
 
   // Keep textarea scrolled to bottom as live speech streams in
   useEffect(() => {
@@ -1533,64 +1556,105 @@ export function NoteEditorPane({
   };
 
   const startVoiceCapture = async (resetTimer: boolean) => {
+    if (voiceStartingRef.current) return;
+    voiceStartingRef.current = true;
+    voiceCancelPendingRef.current = false;
+    const myGen = ++voiceGenRef.current;
+
+    const prevSession = voiceSessionRef.current;
+    voiceSessionRef.current = null;
+    if (prevSession) {
+      await prevSession.stop().catch(() => {});
+    }
+
     // Save current caret before mic starts if voice box wasn't already open
     if (!voiceBoxOpen) {
       saveSelection();
     }
     voiceBaseDraftRef.current = voiceDraft.trim();
     setVoiceBoxOpen(true);
-    setSpeechNotice('');
+    showSpeechNotice('');
     setSpeechPartial('');
     if (resetTimer || voiceSecondsLeft <= 0) {
       setVoiceSecondsLeft(MAX_VOICE_SECONDS);
     }
-    const { contextTerms } = collectVoiceContext();
-    const session = await startVoiceTypingSession({
-      engine: voiceEngine,
-      preferredOfflineModel: offlineSpeechModel,
-      language: speechLocale,
-      contextTerms,
-      onPartial: (text) => setSpeechPartial(text),
-      onReplace: (cumulativeText) => {
-        const cleaned = normalizeSpokenScriptureRefs(cumulativeText).trim();
-        if (!cleaned) return;
-        voiceCommitSeqRef.current += 1;
-        setVoiceRawBeforeEnhance(null);
-        const base = voiceBaseDraftRef.current.trim();
-        const sep = base.includes('\n') || cleaned.includes('\n') ? '\n' : ' ';
-        setVoiceDraft(base ? `${base}${sep}${cleaned}` : cleaned);
-        setSpeechPartial('');
-      },
-      onFinal: (text) => {
-        const cleaned = normalizeSpokenScriptureRefs(text).trim();
-        if (!cleaned) return;
-        voiceCommitSeqRef.current += 1;
-        setVoiceRawBeforeEnhance(null);
-        setVoiceDraft((prev) => (prev.trim() ? `${prev.trim()} ${cleaned}` : cleaned));
-        setSpeechPartial('');
-      },
-      onStateChange: (st) => {
-        setSpeechState(st);
-      },
-      onError: (msg) => {
-        setSpeechNotice(msg);
-        window.setTimeout(() => setSpeechNotice(''), 3800);
-      },
-    });
-    voiceSessionRef.current = session;
+    setSpeechState('loading');
+
+    try {
+      const { contextTerms } = collectVoiceContext();
+      const session = await startVoiceTypingSession({
+        engine: voiceEngine,
+        preferredOfflineModel: offlineSpeechModel,
+        language: speechLocale,
+        contextTerms,
+        onPartial: (text) => {
+          if (myGen !== voiceGenRef.current) return;
+          setSpeechPartial(text);
+        },
+        onReplace: (cumulativeText) => {
+          if (myGen !== voiceGenRef.current) return;
+          const cleaned = normalizeSpokenScriptureRefs(cumulativeText).trim();
+          if (!cleaned) return;
+          voiceCommitSeqRef.current += 1;
+          setVoiceRawBeforeEnhance(null);
+          const base = voiceBaseDraftRef.current.trim();
+          const sep = base.includes('\n') || cleaned.includes('\n') ? '\n' : ' ';
+          setVoiceDraft(base ? `${base}${sep}${cleaned}` : cleaned);
+          setSpeechPartial('');
+        },
+        onFinal: (text) => {
+          if (myGen !== voiceGenRef.current) return;
+          const cleaned = normalizeSpokenScriptureRefs(text).trim();
+          if (!cleaned) return;
+          voiceCommitSeqRef.current += 1;
+          setVoiceRawBeforeEnhance(null);
+          setVoiceDraft((prev) => (prev.trim() ? `${prev.trim()} ${cleaned}` : cleaned));
+          setSpeechPartial('');
+        },
+        onStateChange: (st) => {
+          if (myGen !== voiceGenRef.current) return;
+          setSpeechState(st);
+        },
+        onError: (msg) => {
+          if (myGen !== voiceGenRef.current) return;
+          showSpeechNotice(msg, 3800);
+        },
+      });
+
+      if (voiceCancelPendingRef.current || myGen !== voiceGenRef.current) {
+        await session.stop().catch(() => {});
+        if (myGen === voiceGenRef.current) {
+          setSpeechState('idle');
+        }
+        return;
+      }
+
+      voiceSessionRef.current = session;
+    } catch (err: any) {
+      if (myGen === voiceGenRef.current) {
+        setSpeechState('idle');
+        showSpeechNotice(err?.message || 'Could not start voice recording.', 3800);
+      }
+    } finally {
+      if (myGen === voiceGenRef.current) {
+        voiceStartingRef.current = false;
+      }
+    }
   };
 
-  const handleStopVoice = async () => {
+  const handleStopVoice = async (limitNotice?: string) => {
+    voiceCancelPendingRef.current = true;
     clearVoiceTimer();
     const commitSeqBeforeStop = voiceCommitSeqRef.current;
     const pendingPartial = speechPartial.trim();
     const activeSession = voiceSessionRef.current;
     voiceSessionRef.current = null;
     if (activeSession) {
-      await activeSession.stop();
+      await activeSession.stop().catch(() => {});
     } else {
       setSpeechState('idle');
     }
+    voiceStartingRef.current = false;
     // Safety net: preserve pending partial text ONLY if stopping didn't flush a final/corrected transcript
     if (pendingPartial && voiceCommitSeqRef.current === commitSeqBeforeStop) {
       setVoiceRawBeforeEnhance(null);
@@ -1601,26 +1665,31 @@ export function NoteEditorPane({
       });
       setSpeechPartial('');
     }
+    if (limitNotice) {
+      showSpeechNotice(limitNotice, 4000);
+    }
   };
+  stopVoiceRef.current = handleStopVoice;
 
   const handleToggleVoice = async () => {
-    if (speechState === 'listening' || speechState === 'loading') {
+    if (voiceStartingRef.current || speechState === 'listening' || speechState === 'loading') {
       await handleStopVoice();
       return;
     }
+    if (speechState === 'processing') return;
     await startVoiceCapture(!voiceBoxOpen || voiceSecondsLeft <= 0);
   };
 
   const handleEnhanceVoiceDraft = async () => {
     if (isEnhancingVoice) return;
-    if (speechState === 'listening' || speechState === 'loading') {
+    if (voiceStartingRef.current || speechState === 'listening' || speechState === 'loading') {
       await handleStopVoice();
     }
     const rawCombined = [voiceDraft.trim(), speechPartial.trim()].filter(Boolean).join(' ').trim();
     if (!rawCombined) return;
 
     setIsEnhancingVoice(true);
-    setSpeechNotice('Cleaning Bible names, punctuation & flow…');
+    showSpeechNotice('Cleaning Bible names, punctuation & flow…', 0);
     try {
       const { contextTexts, contextTerms } = collectVoiceContext();
       const noteContext = (editorRef.current?.innerText || '').trim().slice(0, 1400);
@@ -1635,22 +1704,21 @@ export function NoteEditorPane({
       setVoiceDraft(res.text);
       setSpeechPartial('');
       if (res.usedContextRecovery) {
-        setSpeechNotice('Matched note Scripture & polished clarity. Review or tap ↑ to insert.');
+        showSpeechNotice('Matched note Scripture & polished clarity. Review or tap ↑ to insert.', 5200);
       } else if (res.needsReview) {
-        setSpeechNotice(
+        showSpeechNotice(
           voiceEngine === 'offline'
             ? 'Tidied punctuation · Audio sounded unclear in places — review text or try Gemini Live.'
-            : 'Tidied punctuation · Some words sounded unclear — review before inserting.'
+            : 'Tidied punctuation · Some words sounded unclear — review before inserting.',
+          5200
         );
       } else {
         const engineTag = res.modeUsed === 'ai' ? 'Voice AI' : 'Smart format';
         const pointInfo = res.bulletCount > 0 ? ` · ${res.bulletCount} points` : '';
-        setSpeechNotice(`${engineTag} applied${pointInfo}. Review or tap ↑ to insert.`);
+        showSpeechNotice(`${engineTag} applied${pointInfo}. Review or tap ↑ to insert.`, 5200);
       }
-      window.setTimeout(() => setSpeechNotice(''), 5200);
     } catch {
-      setSpeechNotice('Could not format voice draft.');
-      window.setTimeout(() => setSpeechNotice(''), 3000);
+      showSpeechNotice('Could not format voice draft.', 3000);
     } finally {
       setIsEnhancingVoice(false);
     }
@@ -1660,18 +1728,16 @@ export function NoteEditorPane({
     if (voiceRawBeforeEnhance === null) return;
     setVoiceDraft(voiceRawBeforeEnhance);
     setVoiceRawBeforeEnhance(null);
-    setSpeechNotice('Restored original voice text.');
-    window.setTimeout(() => setSpeechNotice(''), 2400);
+    showSpeechNotice('Restored original voice text.', 2400);
   };
 
   const handleSendVoiceToNote = async () => {
-    if (speechState === 'listening' || speechState === 'loading') {
+    if (voiceStartingRef.current || speechState === 'listening' || speechState === 'loading') {
       await handleStopVoice();
     }
     const combined = [voiceDraft.trim(), speechPartial.trim()].filter(Boolean).join(' ').trim();
     if (!combined) {
-      setSpeechNotice('Nothing to insert yet — speak or type first.');
-      window.setTimeout(() => setSpeechNotice(''), 2500);
+      showSpeechNotice('Nothing to insert yet — speak or type first.', 2500);
       return;
     }
     const ok = insertDictatedText(combined);
@@ -1681,25 +1747,28 @@ export function NoteEditorPane({
       setVoiceDraft('');
       setVoiceRawBeforeEnhance(null);
       setSpeechPartial('');
-      setSpeechNotice('');
+      showSpeechNotice('');
       setVoiceSecondsLeft(MAX_VOICE_SECONDS);
       setVoiceBoxOpen(false);
     }
   };
 
   const handleCloseVoiceBox = async () => {
+    voiceCancelPendingRef.current = true;
+    voiceGenRef.current += 1;
+    voiceStartingRef.current = false;
     clearVoiceTimer();
     if (voiceSessionRef.current) {
       const s = voiceSessionRef.current;
       voiceSessionRef.current = null;
-      await s.stop();
+      await s.stop().catch(() => {});
     }
     voiceBaseDraftRef.current = '';
     setSpeechState('idle');
     setSpeechPartial('');
     setVoiceDraft('');
     setVoiceRawBeforeEnhance(null);
-    setSpeechNotice('');
+    showSpeechNotice('');
     setVoiceSecondsLeft(MAX_VOICE_SECONDS);
     setVoiceBoxOpen(false);
   };
@@ -3995,7 +4064,7 @@ export function NoteEditorPane({
                   {speechState === 'listening' || speechState === 'loading' ? (
                     <button
                       type="button"
-                      onClick={handleStopVoice}
+                      onClick={() => void handleStopVoice()}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-rose-500 hover:bg-rose-600 text-white text-xs font-bold transition-colors active:scale-95"
                       title="Stop recording and keep text to edit"
                     >
@@ -4241,10 +4310,8 @@ export function NoteEditorPane({
               {/* Voice Typing Tile */}
               <button
                 type="button"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  void handleToggleVoice();
-                }}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => void handleToggleVoice()}
                 className={cn(
                   'shrink-0 min-w-[60px] px-2.5 py-2 rounded-2xl flex flex-col items-center justify-center gap-1 transition-colors active:scale-95',
                   speechState === 'listening'
