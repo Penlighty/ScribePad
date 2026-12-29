@@ -6,6 +6,9 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.media.AudioAttributes;
+import android.media.MediaPlayer;
+import android.media.PlaybackParams;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -16,6 +19,9 @@ import android.provider.Settings;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import android.speech.tts.Voice;
 import android.view.WindowManager;
 
 import com.getcapacitor.JSArray;
@@ -31,13 +37,20 @@ import com.getcapacitor.annotation.PermissionCallback;
 import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -65,6 +78,20 @@ public class ScribePadNativePlugin extends Plugin {
     private final ExecutorService downloadExecutor = Executors.newSingleThreadExecutor();
     private final AtomicBoolean cancelDownloadFlag = new AtomicBoolean(false);
     private final AtomicBoolean isDownloadingFlag = new AtomicBoolean(false);
+
+    // Offline Audio Bible downloader & native MediaPlayer
+    private final ExecutorService audioBibleExecutor = Executors.newCachedThreadPool();
+    private final ConcurrentHashMap<String, AtomicBoolean> audioDownloadActive = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, AtomicBoolean> audioDownloadCancelled = new ConcurrentHashMap<>();
+    private MediaPlayer offlineMediaPlayer = null;
+    private Runnable mediaTickRunnable = null;
+    private float currentMediaSpeed = 1.0f;
+
+    // Native Android Text-to-Speech
+    private TextToSpeech nativeTts = null;
+    private volatile boolean ttsReady = false;
+    private volatile boolean ttsInitializing = false;
+    private final ArrayList<Runnable> pendingTtsCallbacks = new ArrayList<>();
 
     private void setBubblePref(Context ctx, boolean enabled) {
         SharedPreferences prefs = ctx.getSharedPreferences("scribepad_prefs", Context.MODE_PRIVATE);
@@ -1046,6 +1073,778 @@ public class ScribePadNativePlugin extends Plugin {
         });
     }
 
+    // -------------------------------------------------------------------------
+    // Offline Audio Bible Cache (files/ScribePad/audio-bible/<ver>/<narr>/<book>/)
+    // -------------------------------------------------------------------------
+
+    private String sanitizeAudioSegment(String raw) {
+        if (raw == null) return "";
+        return raw.replaceAll("[^a-zA-Z0-9_-]", "");
+    }
+
+    private File getAudioBibleBaseDir() {
+        File dir = new File(getContext().getFilesDir(), "ScribePad/audio-bible");
+        if (!dir.exists()) {
+            dir.mkdirs();
+        }
+        File nomedia = new File(dir, ".nomedia");
+        if (!nomedia.exists()) {
+            try {
+                nomedia.createNewFile();
+            } catch (Exception ignored) {}
+        }
+        return dir;
+    }
+
+    private File getAudioChapterFile(String translation, String narrator, String book, int chapter) {
+        File base = getAudioBibleBaseDir();
+        return new File(
+            new File(
+                new File(new File(base, sanitizeAudioSegment(translation)), sanitizeAudioSegment(narrator)),
+                sanitizeAudioSegment(book)
+            ),
+            chapter + ".mp3"
+        );
+    }
+
+    private File getAudioTimingsFile(String translation, String narrator, String book, int chapter) {
+        File base = getAudioBibleBaseDir();
+        return new File(
+            new File(
+                new File(new File(base, sanitizeAudioSegment(translation)), sanitizeAudioSegment(narrator)),
+                sanitizeAudioSegment(book)
+            ),
+            chapter + ".timings.json"
+        );
+    }
+
+    @PluginMethod
+    public void getBibleAudioChapterPath(PluginCall call) {
+        String translation = sanitizeAudioSegment(call.getString("translation", ""));
+        String narrator = sanitizeAudioSegment(call.getString("narrator", ""));
+        String book = sanitizeAudioSegment(call.getString("book", ""));
+        int chapter = call.getInt("chapter", 1);
+
+        if (translation.isEmpty() || narrator.isEmpty() || book.isEmpty() || chapter <= 0) {
+            call.reject("Invalid audio chapter parameters.");
+            return;
+        }
+
+        File mp3 = getAudioChapterFile(translation, narrator, book, chapter);
+        boolean exists = mp3.exists() && mp3.length() > 1024;
+        File timings = getAudioTimingsFile(translation, narrator, book, chapter);
+
+        JSObject ret = new JSObject();
+        ret.put("exists", exists);
+        ret.put("path", exists ? mp3.getAbsolutePath() : "");
+        ret.put("size", exists ? mp3.length() : 0);
+        if (timings.exists() && timings.length() > 0) {
+            try (FileInputStream fis = new FileInputStream(timings)) {
+                byte[] data = new byte[(int) Math.min(timings.length(), 524288)];
+                int n = fis.read(data);
+                if (n > 0) {
+                    ret.put("timingsJson", new String(data, 0, n, StandardCharsets.UTF_8));
+                }
+            } catch (Exception ignored) {}
+        }
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getBibleAudioBookStatus(PluginCall call) {
+        String translation = sanitizeAudioSegment(call.getString("translation", ""));
+        String narrator = sanitizeAudioSegment(call.getString("narrator", ""));
+        String book = sanitizeAudioSegment(call.getString("book", ""));
+
+        JSArray chapters = new JSArray();
+        long totalBytes = 0;
+
+        if (!translation.isEmpty() && !narrator.isEmpty() && !book.isEmpty()) {
+            File bookDir = new File(
+                new File(new File(getAudioBibleBaseDir(), translation), narrator),
+                book
+            );
+            if (bookDir.exists() && bookDir.isDirectory()) {
+                File[] list = bookDir.listFiles();
+                if (list != null) {
+                    ArrayList<Integer> nums = new ArrayList<>();
+                    for (File f : list) {
+                        String name = f.getName();
+                        if (name.endsWith(".mp3") && f.length() > 1024) {
+                            totalBytes += f.length();
+                            try {
+                                nums.add(Integer.parseInt(name.substring(0, name.length() - 4)));
+                            } catch (Exception ignored) {}
+                        } else if (name.endsWith(".timings.json")) {
+                            totalBytes += f.length();
+                        }
+                    }
+                    Collections.sort(nums);
+                    for (Integer n : nums) {
+                        chapters.put(n);
+                    }
+                }
+            }
+        }
+
+        JSObject ret = new JSObject();
+        ret.put("chapters", chapters);
+        ret.put("totalBytes", totalBytes);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void getBibleAudioPackSummary(PluginCall call) {
+        File base = getAudioBibleBaseDir();
+        JSArray packs = new JSArray();
+        long grandTotal = 0;
+
+        File[] transDirs = base.listFiles();
+        if (transDirs != null) {
+            for (File tDir : transDirs) {
+                if (!tDir.isDirectory()) continue;
+                File[] narrDirs = tDir.listFiles();
+                if (narrDirs == null) continue;
+                for (File nDir : narrDirs) {
+                    if (!nDir.isDirectory()) continue;
+                    int chapters = 0;
+                    int books = 0;
+                    long bytes = 0;
+                    File[] bookDirs = nDir.listFiles();
+                    if (bookDirs != null) {
+                        for (File bDir : bookDirs) {
+                            if (!bDir.isDirectory()) continue;
+                            int bookChs = 0;
+                            File[] files = bDir.listFiles();
+                            if (files != null) {
+                                for (File f : files) {
+                                    if (f.getName().endsWith(".mp3") && f.length() > 1024) {
+                                        bookChs++;
+                                        bytes += f.length();
+                                    } else if (f.getName().endsWith(".timings.json")) {
+                                        bytes += f.length();
+                                    }
+                                }
+                            }
+                            if (bookChs > 0) {
+                                books++;
+                                chapters += bookChs;
+                            }
+                        }
+                    }
+                    if (chapters > 0) {
+                        grandTotal += bytes;
+                        JSObject p = new JSObject();
+                        p.put("translation", tDir.getName());
+                        p.put("narrator", nDir.getName());
+                        p.put("chapters", chapters);
+                        p.put("books", books);
+                        p.put("totalBytes", bytes);
+                        packs.put(p);
+                    }
+                }
+            }
+        }
+
+        JSObject ret = new JSObject();
+        ret.put("packs", packs);
+        ret.put("totalBytes", grandTotal);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void downloadBibleAudioFiles(PluginCall call) {
+        String jobId = sanitizeAudioSegment(call.getString("jobId", "default"));
+        if (jobId.isEmpty()) jobId = "default";
+        JSArray files = call.getArray("files");
+        if (files == null || files.length() == 0) {
+            call.reject("No audio files specified.");
+            return;
+        }
+
+        AtomicBoolean activeFlag = audioDownloadActive.computeIfAbsent(jobId, k -> new AtomicBoolean(false));
+        if (!activeFlag.compareAndSet(false, true)) {
+            call.reject("Audio download already in progress for " + jobId);
+            return;
+        }
+        AtomicBoolean cancelFlag = audioDownloadCancelled.computeIfAbsent(jobId, k -> new AtomicBoolean(false));
+        cancelFlag.set(false);
+
+        final String finalJobId = jobId;
+        audioBibleExecutor.execute(() -> {
+            long totalBytesDownloaded = 0;
+            int totalFiles = files.length();
+            try {
+                for (int i = 0; i < totalFiles; i++) {
+                    if (cancelFlag.get()) {
+                        activeFlag.set(false);
+                        call.reject("Audio download cancelled.");
+                        return;
+                    }
+                    JSONObject item = files.getJSONObject(i);
+                    String translation = sanitizeAudioSegment(item.optString("translation", ""));
+                    String narrator = sanitizeAudioSegment(item.optString("narrator", ""));
+                    String book = sanitizeAudioSegment(item.optString("book", ""));
+                    int chapter = item.optInt("chapter", 0);
+                    String urlStr = item.optString("url", "");
+                    String timingUrl = item.optString("timingUrl", "");
+
+                    if (translation.isEmpty() || narrator.isEmpty() || book.isEmpty() || chapter <= 0 || urlStr.isEmpty()) {
+                        throw new Exception("Invalid audio item at index " + i);
+                    }
+
+                    File dest = getAudioChapterFile(translation, narrator, book, chapter);
+                    File parent = dest.getParentFile();
+                    if (parent != null && !parent.exists()) parent.mkdirs();
+
+                    if (dest.exists() && dest.length() > 1024) {
+                        totalBytesDownloaded += dest.length();
+                    } else {
+                        File tmp = new File(dest.getAbsolutePath() + ".part");
+                        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+                        conn.setConnectTimeout(15000);
+                        conn.setReadTimeout(60000);
+                        conn.setInstanceFollowRedirects(true);
+                        conn.setRequestProperty("User-Agent", "ScribePad-Android/1.0");
+                        int code = conn.getResponseCode();
+                        if (code < 200 || code >= 300) {
+                            conn.disconnect();
+                            throw new Exception("HTTP " + code + " downloading " + book + " " + chapter);
+                        }
+
+                        long contentLen = Math.max(conn.getContentLengthLong(), 0);
+                        long fileRead = 0;
+                        long lastEmit = 0;
+                        try (InputStream in = new BufferedInputStream(conn.getInputStream());
+                             FileOutputStream out = new FileOutputStream(tmp)) {
+                            byte[] buf = new byte[32768];
+                            int n;
+                            while ((n = in.read(buf)) != -1) {
+                                if (cancelFlag.get()) {
+                                    tmp.delete();
+                                    conn.disconnect();
+                                    activeFlag.set(false);
+                                    call.reject("Audio download cancelled.");
+                                    return;
+                                }
+                                out.write(buf, 0, n);
+                                fileRead += n;
+                                totalBytesDownloaded += n;
+
+                                long now = System.currentTimeMillis();
+                                if (now - lastEmit > 160) {
+                                    lastEmit = now;
+                                    double fileFrac = contentLen > 0 ? Math.min(1.0, (double) fileRead / contentLen) : 0.0;
+                                    int pct = (int) Math.min(99, Math.round(((i + fileFrac) / totalFiles) * 100.0));
+                                    JSObject prog = new JSObject();
+                                    prog.put("jobId", finalJobId);
+                                    prog.put("completedFiles", i);
+                                    prog.put("totalFiles", totalFiles);
+                                    prog.put("book", book);
+                                    prog.put("chapter", chapter);
+                                    prog.put("downloadedBytes", totalBytesDownloaded);
+                                    prog.put("progress", pct);
+                                    notifyListeners("audioDownloadProgress", prog);
+                                }
+                            }
+                        } finally {
+                            conn.disconnect();
+                        }
+
+                        if (dest.exists()) dest.delete();
+                        if (!tmp.renameTo(dest)) {
+                            throw new Exception("Failed to write audio file for " + book + " " + chapter);
+                        }
+                    }
+
+                    // Best-effort offline verse timings JSON download when available
+                    if (!timingUrl.isEmpty()) {
+                        File timingsFile = getAudioTimingsFile(translation, narrator, book, chapter);
+                        if (!timingsFile.exists() || timingsFile.length() == 0) {
+                            try {
+                                HttpURLConnection tConn = (HttpURLConnection) new URL(timingUrl).openConnection();
+                                tConn.setConnectTimeout(10000);
+                                tConn.setReadTimeout(20000);
+                                tConn.setInstanceFollowRedirects(true);
+                                tConn.setRequestProperty("User-Agent", "ScribePad-Android/1.0");
+                                if (tConn.getResponseCode() >= 200 && tConn.getResponseCode() < 300) {
+                                    try (InputStream tin = new BufferedInputStream(tConn.getInputStream());
+                                         ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
+                                        byte[] tbuf = new byte[8192];
+                                        int tn;
+                                        while ((tn = tin.read(tbuf)) != -1) {
+                                            bos.write(tbuf, 0, tn);
+                                        }
+                                        byte[] tbytes = bos.toByteArray();
+                                        if (tbytes.length > 0) {
+                                            try (FileOutputStream tout = new FileOutputStream(timingsFile)) {
+                                                tout.write(tbytes);
+                                            }
+                                            totalBytesDownloaded += tbytes.length;
+                                        }
+                                    }
+                                }
+                                tConn.disconnect();
+                            } catch (Exception ignored) {}
+                        }
+                    }
+
+                    int pctAfter = (int) Math.min(99, Math.round(((double) (i + 1) / totalFiles) * 100.0));
+                    JSObject stepProg = new JSObject();
+                    stepProg.put("jobId", finalJobId);
+                    stepProg.put("completedFiles", i + 1);
+                    stepProg.put("totalFiles", totalFiles);
+                    stepProg.put("book", book);
+                    stepProg.put("chapter", chapter);
+                    stepProg.put("downloadedBytes", totalBytesDownloaded);
+                    stepProg.put("progress", i + 1 == totalFiles ? 100 : pctAfter);
+                    notifyListeners("audioDownloadProgress", stepProg);
+                }
+
+                activeFlag.set(false);
+                JSObject ret = new JSObject();
+                ret.put("jobId", finalJobId);
+                ret.put("completedFiles", totalFiles);
+                ret.put("totalBytes", totalBytesDownloaded);
+                call.resolve(ret);
+            } catch (Exception e) {
+                activeFlag.set(false);
+                call.reject("Audio download failed: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void cancelBibleAudioDownload(PluginCall call) {
+        String jobId = sanitizeAudioSegment(call.getString("jobId", "all"));
+        if ("all".equals(jobId)) {
+            for (AtomicBoolean flag : audioDownloadCancelled.values()) {
+                flag.set(true);
+            }
+        } else {
+            AtomicBoolean flag = audioDownloadCancelled.get(jobId);
+            if (flag != null) flag.set(true);
+        }
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void deleteBibleAudio(PluginCall call) {
+        String translation = sanitizeAudioSegment(call.getString("translation", ""));
+        String narrator = sanitizeAudioSegment(call.getString("narrator", ""));
+        String book = sanitizeAudioSegment(call.getString("book", ""));
+        Integer chapter = call.getInt("chapter", 0);
+
+        File base = getAudioBibleBaseDir();
+        if (translation.isEmpty()) {
+            deleteRecursive(base);
+        } else {
+            File tDir = new File(base, translation);
+            if (narrator.isEmpty()) {
+                deleteRecursive(tDir);
+            } else {
+                File nDir = new File(tDir, narrator);
+                if (book.isEmpty()) {
+                    deleteRecursive(nDir);
+                } else {
+                    File bDir = new File(nDir, book);
+                    if (chapter != null && chapter > 0) {
+                        new File(bDir, chapter + ".mp3").delete();
+                        new File(bDir, chapter + ".timings.json").delete();
+                    } else {
+                        deleteRecursive(bDir);
+                    }
+                }
+            }
+        }
+
+        JSObject ret = new JSObject();
+        ret.put("deleted", true);
+        call.resolve(ret);
+    }
+
+    // -------------------------------------------------------------------------
+    // Native Offline MediaPlayer (supports seek + speed without WebView CORS/206 issues)
+    // -------------------------------------------------------------------------
+
+    private void stopMediaTicker() {
+        if (mediaTickRunnable != null) {
+            mainHandler.removeCallbacks(mediaTickRunnable);
+            mediaTickRunnable = null;
+        }
+    }
+
+    private void releaseOfflineMediaPlayer() {
+        stopMediaTicker();
+        if (offlineMediaPlayer != null) {
+            try {
+                if (offlineMediaPlayer.isPlaying()) offlineMediaPlayer.stop();
+            } catch (Exception ignored) {}
+            try {
+                offlineMediaPlayer.release();
+            } catch (Exception ignored) {}
+            offlineMediaPlayer = null;
+        }
+    }
+
+    private void startMediaTicker() {
+        stopMediaTicker();
+        mediaTickRunnable = new Runnable() {
+            @Override
+            public void run() {
+                MediaPlayer mp = offlineMediaPlayer;
+                if (mp == null) return;
+                try {
+                    if (mp.isPlaying()) {
+                        JSObject ev = new JSObject();
+                        ev.put("type", "timeupdate");
+                        ev.put("currentTime", mp.getCurrentPosition() / 1000.0);
+                        ev.put("duration", Math.max(0, mp.getDuration()) / 1000.0);
+                        ev.put("playing", true);
+                        notifyListeners("nativeAudioEvent", ev);
+                        mainHandler.postDelayed(this, 220);
+                    }
+                } catch (Exception ignored) {}
+            }
+        };
+        mainHandler.postDelayed(mediaTickRunnable, 220);
+    }
+
+    private void applyMediaPlayerSpeed(MediaPlayer mp, float speed) {
+        currentMediaSpeed = Math.max(0.5f, Math.min(2.0f, speed));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && mp != null) {
+            try {
+                PlaybackParams params = mp.getPlaybackParams();
+                if (params == null) params = new PlaybackParams();
+                params.setSpeed(currentMediaSpeed);
+                mp.setPlaybackParams(params);
+            } catch (Exception ignored) {}
+        }
+    }
+
+    @PluginMethod
+    public void playOfflineAudioFile(PluginCall call) {
+        String path = call.getString("path", "");
+        double startSec = call.getDouble("startTime", 0.0);
+        float speed = call.getFloat("speed", 1.0f);
+        if (path.isEmpty() || !new File(path).exists()) {
+            call.reject("Offline audio file not found.");
+            return;
+        }
+
+        mainHandler.post(() -> {
+            try {
+                releaseOfflineMediaPlayer();
+                MediaPlayer mp = new MediaPlayer();
+                mp.setAudioAttributes(
+                    new AudioAttributes.Builder()
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .build()
+                );
+                mp.setDataSource(path);
+                mp.setOnPreparedListener(player -> {
+                    if (startSec > 0.2) {
+                        player.seekTo((int) Math.round(startSec * 1000.0));
+                    }
+                    player.start();
+                    applyMediaPlayerSpeed(player, speed);
+                    JSObject ev = new JSObject();
+                    ev.put("type", "play");
+                    ev.put("currentTime", player.getCurrentPosition() / 1000.0);
+                    ev.put("duration", Math.max(0, player.getDuration()) / 1000.0);
+                    ev.put("playing", true);
+                    notifyListeners("nativeAudioEvent", ev);
+                    startMediaTicker();
+                });
+                mp.setOnCompletionListener(player -> {
+                    stopMediaTicker();
+                    JSObject ev = new JSObject();
+                    ev.put("type", "ended");
+                    ev.put("currentTime", Math.max(0, player.getDuration()) / 1000.0);
+                    ev.put("duration", Math.max(0, player.getDuration()) / 1000.0);
+                    ev.put("playing", false);
+                    notifyListeners("nativeAudioEvent", ev);
+                });
+                mp.setOnErrorListener((player, what, extra) -> {
+                    stopMediaTicker();
+                    JSObject ev = new JSObject();
+                    ev.put("type", "error");
+                    ev.put("error", "MediaPlayer error (" + what + "/" + extra + ")");
+                    ev.put("playing", false);
+                    notifyListeners("nativeAudioEvent", ev);
+                    return true;
+                });
+                offlineMediaPlayer = mp;
+                mp.prepareAsync();
+                call.resolve();
+            } catch (Exception e) {
+                releaseOfflineMediaPlayer();
+                call.reject("Failed to play offline audio: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void pauseOfflineAudio(PluginCall call) {
+        mainHandler.post(() -> {
+            stopMediaTicker();
+            if (offlineMediaPlayer != null) {
+                try {
+                    if (offlineMediaPlayer.isPlaying()) offlineMediaPlayer.pause();
+                    JSObject ev = new JSObject();
+                    ev.put("type", "pause");
+                    ev.put("currentTime", offlineMediaPlayer.getCurrentPosition() / 1000.0);
+                    ev.put("duration", Math.max(0, offlineMediaPlayer.getDuration()) / 1000.0);
+                    ev.put("playing", false);
+                    notifyListeners("nativeAudioEvent", ev);
+                } catch (Exception ignored) {}
+            }
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void resumeOfflineAudio(PluginCall call) {
+        mainHandler.post(() -> {
+            if (offlineMediaPlayer != null) {
+                try {
+                    offlineMediaPlayer.start();
+                    applyMediaPlayerSpeed(offlineMediaPlayer, currentMediaSpeed);
+                    JSObject ev = new JSObject();
+                    ev.put("type", "play");
+                    ev.put("currentTime", offlineMediaPlayer.getCurrentPosition() / 1000.0);
+                    ev.put("duration", Math.max(0, offlineMediaPlayer.getDuration()) / 1000.0);
+                    ev.put("playing", true);
+                    notifyListeners("nativeAudioEvent", ev);
+                    startMediaTicker();
+                } catch (Exception ignored) {}
+            }
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void seekOfflineAudio(PluginCall call) {
+        double timeSec = call.getDouble("time", 0.0);
+        mainHandler.post(() -> {
+            if (offlineMediaPlayer != null) {
+                try {
+                    offlineMediaPlayer.seekTo((int) Math.max(0, Math.round(timeSec * 1000.0)));
+                    JSObject ev = new JSObject();
+                    ev.put("type", "timeupdate");
+                    ev.put("currentTime", offlineMediaPlayer.getCurrentPosition() / 1000.0);
+                    ev.put("duration", Math.max(0, offlineMediaPlayer.getDuration()) / 1000.0);
+                    ev.put("playing", offlineMediaPlayer.isPlaying());
+                    notifyListeners("nativeAudioEvent", ev);
+                } catch (Exception ignored) {}
+            }
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void setOfflineAudioSpeed(PluginCall call) {
+        float speed = call.getFloat("speed", 1.0f);
+        mainHandler.post(() -> {
+            if (offlineMediaPlayer != null) {
+                try {
+                    boolean wasPlaying = offlineMediaPlayer.isPlaying();
+                    applyMediaPlayerSpeed(offlineMediaPlayer, speed);
+                    if (!wasPlaying && offlineMediaPlayer.isPlaying()) {
+                        offlineMediaPlayer.pause();
+                    }
+                } catch (Exception ignored) {}
+            } else {
+                currentMediaSpeed = Math.max(0.5f, Math.min(2.0f, speed));
+            }
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void stopOfflineAudio(PluginCall call) {
+        mainHandler.post(() -> {
+            releaseOfflineMediaPlayer();
+            JSObject ev = new JSObject();
+            ev.put("type", "stopped");
+            ev.put("currentTime", 0);
+            ev.put("duration", 0);
+            ev.put("playing", false);
+            notifyListeners("nativeAudioEvent", ev);
+            call.resolve();
+        });
+    }
+
+    // -------------------------------------------------------------------------
+    // Native Android Text-to-Speech (0-bloat OS voices for any translation)
+    // -------------------------------------------------------------------------
+
+    private void ensureTtsReady(Runnable onReady) {
+        synchronized (pendingTtsCallbacks) {
+            if (ttsReady && nativeTts != null) {
+                mainHandler.post(onReady);
+                return;
+            }
+            pendingTtsCallbacks.add(onReady);
+            if (ttsInitializing) return;
+            ttsInitializing = true;
+        }
+
+        mainHandler.post(() -> {
+            try {
+                nativeTts = new TextToSpeech(getContext().getApplicationContext(), status -> {
+                    boolean ok = status == TextToSpeech.SUCCESS && nativeTts != null;
+                    if (ok) {
+                        try {
+                            nativeTts.setLanguage(Locale.US);
+                        } catch (Exception ignored) {}
+                        nativeTts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                            @Override
+                            public void onStart(String utteranceId) {
+                                JSObject ev = new JSObject();
+                                ev.put("type", "start");
+                                ev.put("utteranceId", utteranceId);
+                                notifyListeners("ttsEvent", ev);
+                            }
+
+                            @Override
+                            public void onDone(String utteranceId) {
+                                JSObject ev = new JSObject();
+                                ev.put("type", "done");
+                                ev.put("utteranceId", utteranceId);
+                                notifyListeners("ttsEvent", ev);
+                            }
+
+                            @Override
+                            public void onError(String utteranceId) {
+                                JSObject ev = new JSObject();
+                                ev.put("type", "error");
+                                ev.put("utteranceId", utteranceId);
+                                notifyListeners("ttsEvent", ev);
+                            }
+                        });
+                    }
+                    ArrayList<Runnable> callbacks;
+                    synchronized (pendingTtsCallbacks) {
+                        ttsReady = ok;
+                        ttsInitializing = false;
+                        callbacks = new ArrayList<>(pendingTtsCallbacks);
+                        pendingTtsCallbacks.clear();
+                    }
+                    for (Runnable cb : callbacks) {
+                        cb.run();
+                    }
+                });
+            } catch (Exception e) {
+                ArrayList<Runnable> callbacks;
+                synchronized (pendingTtsCallbacks) {
+                    ttsReady = false;
+                    ttsInitializing = false;
+                    callbacks = new ArrayList<>(pendingTtsCallbacks);
+                    pendingTtsCallbacks.clear();
+                }
+                for (Runnable cb : callbacks) {
+                    cb.run();
+                }
+            }
+        });
+    }
+
+    @PluginMethod
+    public void getTtsVoices(PluginCall call) {
+        ensureTtsReady(() -> {
+            JSArray out = new JSArray();
+            if (ttsReady && nativeTts != null) {
+                try {
+                    Set<Voice> voices = nativeTts.getVoices();
+                    if (voices != null) {
+                        ArrayList<Voice> engVoices = new ArrayList<>();
+                        for (Voice v : voices) {
+                            if (v == null || v.getLocale() == null) continue;
+                            String lang = v.getLocale().getLanguage();
+                            if ("en".equalsIgnoreCase(lang) || "eng".equalsIgnoreCase(lang)) {
+                                engVoices.add(v);
+                            }
+                        }
+                        Collections.sort(engVoices, Comparator
+                            .comparingInt((Voice v) -> v.isNetworkConnectionRequired() ? 1 : 0)
+                            .thenComparingInt(v -> -v.getQuality())
+                            .thenComparing(Voice::getName));
+                        int limit = Math.min(engVoices.size(), 40);
+                        for (int i = 0; i < limit; i++) {
+                            Voice v = engVoices.get(i);
+                            JSObject obj = new JSObject();
+                            obj.put("name", v.getName());
+                            obj.put("locale", v.getLocale().toLanguageTag());
+                            obj.put("network", v.isNetworkConnectionRequired());
+                            obj.put("quality", v.getQuality());
+                            out.put(obj);
+                        }
+                    }
+                } catch (Exception ignored) {}
+            }
+            JSObject ret = new JSObject();
+            ret.put("available", ttsReady);
+            ret.put("voices", out);
+            call.resolve(ret);
+        });
+    }
+
+    @PluginMethod
+    public void speakText(PluginCall call) {
+        String text = call.getString("text", "");
+        String utteranceId = call.getString("utteranceId", "tts");
+        String queueMode = call.getString("queueMode", "flush");
+        float rate = call.getFloat("rate", 1.0f);
+        float pitch = call.getFloat("pitch", 1.0f);
+        String voiceName = call.getString("voiceName", "");
+
+        if (text.trim().isEmpty()) {
+            call.resolve();
+            return;
+        }
+
+        ensureTtsReady(() -> {
+            if (!ttsReady || nativeTts == null) {
+                call.reject("Android Text-to-Speech unavailable on this device.");
+                return;
+            }
+            try {
+                nativeTts.setSpeechRate(Math.max(0.5f, Math.min(2.0f, rate)));
+                nativeTts.setPitch(Math.max(0.6f, Math.min(1.5f, pitch)));
+                if (voiceName != null && !voiceName.isEmpty()) {
+                    Set<Voice> voices = nativeTts.getVoices();
+                    if (voices != null) {
+                        for (Voice v : voices) {
+                            if (voiceName.equals(v.getName())) {
+                                nativeTts.setVoice(v);
+                                break;
+                            }
+                        }
+                    }
+                }
+                int mode = "add".equals(queueMode) ? TextToSpeech.QUEUE_ADD : TextToSpeech.QUEUE_FLUSH;
+                Bundle params = new Bundle();
+                params.putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId);
+                nativeTts.speak(text, mode, params, utteranceId);
+                call.resolve();
+            } catch (Exception e) {
+                call.reject("TTS speak failed: " + e.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void stopTts(PluginCall call) {
+        if (nativeTts != null) {
+            try {
+                nativeTts.stop();
+            } catch (Exception ignored) {}
+        }
+        call.resolve();
+    }
+
     @Override
     protected void handleOnDestroy() {
         keepListening = false;
@@ -1054,8 +1853,21 @@ public class ScribePadNativePlugin extends Plugin {
         for (AtomicBoolean flag : aiPackCancelled.values()) {
             flag.set(true);
         }
+        for (AtomicBoolean flag : audioDownloadCancelled.values()) {
+            flag.set(true);
+        }
+        releaseOfflineMediaPlayer();
+        if (nativeTts != null) {
+            try {
+                nativeTts.stop();
+                nativeTts.shutdown();
+            } catch (Exception ignored) {}
+            nativeTts = null;
+            ttsReady = false;
+        }
         downloadExecutor.shutdownNow();
         aiPackExecutor.shutdownNow();
+        audioBibleExecutor.shutdownNow();
         if (getActivity() != null) {
             getActivity().runOnUiThread(() -> {
                 try {

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookA,
+  Headphones,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -42,6 +43,7 @@ import {
   QuoteIcon,
 } from '@/components/icons/ScribeIcons';
 import { AppSelect } from '@/components/ui/AppSelect';
+import { BibleAudioBar } from '@/components/BibleAudioBar';
 
 export interface BibleJumpTarget {
   bookId: number;
@@ -249,8 +251,19 @@ export function BiblePane({
   const [hasSearched, setHasSearched] = useState(false);
 
   const [showPrefs, setShowPrefs] = useState(false);
+  const [showAudioBar, setShowAudioBar] = useState(false);
+  const [audioActiveVerse, setAudioActiveVerse] = useState<number | null>(null);
+  const [audioJumpRequest, setAudioJumpRequest] = useState<{ verse: number; seq: number } | null>(null);
 
   const verseRefs = useRef<Record<number, HTMLDivElement | null>>({});
+
+  useEffect(() => {
+    if (!showAudioBar || audioActiveVerse === null) return;
+    const el = verseRefs.current[audioActiveVerse];
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, [audioActiveVerse, showAudioBar]);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const bibleSearchInputRef = useRef<HTMLInputElement | null>(null);
   const pendingScrollVerses = useRef<number[] | null>(null);
@@ -707,6 +720,24 @@ export function BiblePane({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setShowAudioBar((v) => !v);
+              setShowSearch(false);
+              setShowBookPicker(false);
+              setShowPrefs(false);
+            }}
+            className={cn(
+              'p-2 rounded-full transition-colors',
+              showAudioBar ? 'bg-primary text-primary-foreground' : 'hover:bg-surface-mid text-muted-foreground'
+            )}
+            title="Listen to audio Bible"
+            aria-label="Listen to audio Bible"
+            data-testid="bible-listen-btn"
+          >
+            <Headphones className="w-[19px] h-[19px]" />
+          </button>
           <button
             onClick={() => {
               setShowSearch((v) => !v);
@@ -1287,6 +1318,7 @@ export function BiblePane({
                 const markerColor = verseHighlights[makeHighlightKey(activeVersion, bookId, chapter, v.verse)];
                 const hasSpotlight = spotlightVerses.length > 0;
                 const isSpotlighted = spotlightVerses.includes(v.verse);
+                const isAudioActive = showAudioBar && audioActiveVerse === v.verse;
                 const activeColor: HighlightColor | undefined = markerColor;
 
                 return (
@@ -1308,7 +1340,8 @@ export function BiblePane({
                         'group relative px-2 py-1 rounded-xl cursor-pointer transition-opacity duration-200',
                         hasSpotlight && !isSpotlighted && 'opacity-30',
                         hasSpotlight && isSpotlighted && 'opacity-100 bg-primary/12 shadow-[0_2px_14px_rgba(249,189,59,0.16)]',
-                        !hasSpotlight && !markerColor && !linkedAnchor && !isSelected && 'hover:bg-surface-low/60'
+                        isAudioActive && !isSelected && 'bg-primary/15 ring-1 ring-primary/40 shadow-sm',
+                        !hasSpotlight && !markerColor && !linkedAnchor && !isSelected && !isAudioActive && 'hover:bg-surface-low/60'
                       )}
                     >
                     <sup className="font-sans font-bold text-[0.7em] text-amber-600/90 dark:text-amber-400 mr-1.5 select-none">
@@ -1360,10 +1393,32 @@ export function BiblePane({
                   </React.Fragment>
                 );
               })}
+              {showAudioBar && <div className="h-32 shrink-0" aria-hidden="true" />}
             </div>
           )}
         </div>
       </div>
+
+      {/* Audio Bible Player & Offline MP3 / Device Voice Controls */}
+      {selectedVerses.length === 0 && (
+        <BibleAudioBar
+          open={showAudioBar}
+          onClose={() => setShowAudioBar(false)}
+          version={activeVersion}
+          onSwitchVersion={handleVersionSelect}
+          bookId={bookId}
+          bookName={currentBook.name}
+          bookAbbr={currentBook.abbr}
+          chapter={chapter}
+          totalChapters={currentBook.chapters}
+          verses={verses}
+          onPrevChapter={handlePrevChapter}
+          onNextChapter={handleNextChapter}
+          onActiveVerseChange={setAudioActiveVerse}
+          jumpToVerseRequest={audioJumpRequest}
+          bottomOffsetPx={isImmersive ? 8 : 58}
+        />
+      )}
 
       {/* Sleek Lower Previous / Next Chapter Footer — GPU overlay slides away with ZERO layout shift */}
       {selectedVerses.length === 0 && (
@@ -1621,6 +1676,21 @@ export function BiblePane({
                   <span className="text-[11px] font-semibold">Study</span>
                 </button>
               )}
+
+              <button
+                onClick={() => {
+                  const firstV = Math.min(...selectedVerses);
+                  setShowAudioBar(true);
+                  setAudioJumpRequest({ verse: firstV, seq: Date.now() });
+                  setSelectedVerses([]);
+                  setExpandColors(false);
+                }}
+                className="shrink-0 min-w-[64px] px-3 py-2 rounded-2xl bg-surface-low hover:bg-surface-mid flex flex-col items-center justify-center gap-1 transition-colors active:scale-95"
+                title="Listen from selected verse"
+              >
+                <Headphones className="w-4 h-4" />
+                <span className="text-[11px] font-semibold">Listen</span>
+              </button>
 
               <button
                 onClick={handleCopy}

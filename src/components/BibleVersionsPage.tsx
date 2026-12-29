@@ -7,8 +7,10 @@ import {
   Trash2,
   WifiOff,
   X,
+  Headphones,
 } from 'lucide-react';
 import { BIBLE_TRANSLATIONS } from '@/services/bible';
+import { getBuiltinHumanNarrators } from '@/services/audio-bible';
 import {
   OfflineVersionMeta,
   downloadTranslationForOffline,
@@ -228,7 +230,7 @@ export function BibleVersionsPage({
                         <span className="truncate">{t.title}</span>
                         {isActive && <Check className="w-3.5 h-3.5 text-amber-600 dark:text-primary shrink-0" />}
                       </p>
-                      <p className="text-[11px] text-muted-foreground flex items-center gap-1.5 mt-0.5">
+                      <p className="text-[11px] text-muted-foreground flex items-center flex-wrap gap-1.5 mt-0.5">
                         {isDownloaded ? (
                           <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
                             Downloaded · {formatBytesMB(meta.sizeBytes)}
@@ -237,6 +239,13 @@ export function BibleVersionsPage({
                           <span>Unavailable offline</span>
                         ) : (
                           <span>Online only</span>
+                        )}
+                        {getBuiltinHumanNarrators(t.id).length > 0 && (
+                          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-amber-500/12 text-amber-700 dark:text-amber-300 font-medium text-[10px]">
+                            <Headphones className="w-2.5 h-2.5" />
+                            Audio ({getBuiltinHumanNarrators(t.id).length}{' '}
+                            {getBuiltinHumanNarrators(t.id).length === 1 ? 'voice' : 'voices'})
+                          </span>
                         )}
                       </p>
                     </div>
