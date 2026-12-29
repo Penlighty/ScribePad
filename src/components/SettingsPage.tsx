@@ -3,10 +3,16 @@ import {
   Check,
   Contrast,
   Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
   FolderOpen,
+  Globe,
   HardDrive,
+  KeyRound,
   Layers,
   LayoutGrid,
+  Loader2,
   Mic,
   Moon,
   PanelTop,
@@ -52,9 +58,15 @@ import {
   type AiPackId,
   type AiPackStatus,
 } from '@/services/ai-runtime';
+import {
+  getGeminiApiKey,
+  hasGeminiApiKey,
+  setGeminiApiKey,
+  verifyGeminiApiKey,
+} from '@/services/gemini-voice';
 import { SCRIBERA_URL } from '@/services/daily-thoughts';
 import { BibleIcon, ScribeAppIcon } from '@/components/icons/ScribeIcons';
-import { AppSelect } from '@/components/ui/AppSelect';
+import { AppSelect, type AppSelectOption } from '@/components/ui/AppSelect';
 import { CircleBackButton } from '@/components/ui/BackButton';
 import { M3Slider } from '@/components/ui/M3Slider';
 import { cn } from '@/lib/utils';
@@ -70,6 +82,17 @@ interface SettingsPageProps {
   onOpenReaderSettings?: () => void;
   onOpenNoteSettings?: () => void;
 }
+
+const SPEECH_LOCALE_OPTIONS: AppSelectOption[] = [
+  { value: '', label: 'Auto (Device / Mixed)', triggerLabel: 'Auto', hint: 'Uses device default / auto-detect' },
+  { value: 'en-NG', label: 'English (Nigeria)', triggerLabel: 'English (Nigeria)', badge: 'Recommended' },
+  { value: 'en-GH', label: 'English (Ghana)', triggerLabel: 'English (Ghana)' },
+  { value: 'en-GB', label: 'English (UK)', triggerLabel: 'English (UK)' },
+  { value: 'en-US', label: 'English (US)', triggerLabel: 'English (US)' },
+  { value: 'en-KE', label: 'English (Kenya)', triggerLabel: 'English (Kenya)' },
+  { value: 'en-ZA', label: 'English (South Africa)', triggerLabel: 'English (SA)' },
+  { value: 'en-IN', label: 'English (India)', triggerLabel: 'English (India)' },
+];
 
 export function SettingsPage({
   settings,
@@ -108,6 +131,15 @@ export function SettingsPage({
   const [voiceMsg, setVoiceMsg] = useState<string>('');
   const [voiceBusy, setVoiceBusy] = useState<boolean>(false);
 
+  const [geminiKeyInput, setGeminiKeyInput] = useState<string>(() => getGeminiApiKey());
+  const [showGeminiKey, setShowGeminiKey] = useState<boolean>(false);
+  const [geminiHasKey, setGeminiHasKey] = useState<boolean>(() => hasGeminiApiKey());
+  const [geminiVerifyMsg, setGeminiVerifyMsg] = useState<string>('');
+  const [geminiVerifyOk, setGeminiVerifyOk] = useState<boolean | null>(() =>
+    hasGeminiApiKey() ? true : null
+  );
+  const [geminiVerifying, setGeminiVerifying] = useState<boolean>(false);
+
   const [searchPack, setSearchPack] = useState<AiPackStatus | null>(null);
   const [searchPackProgress, setSearchPackProgress] = useState<number>(0);
   const [searchPackBusy, setSearchPackBusy] = useState<boolean>(false);
@@ -121,6 +153,53 @@ export function SettingsPage({
   const [whisperProgress, setWhisperProgress] = useState<number>(0);
   const [whisperBusy, setWhisperBusy] = useState<boolean>(false);
   const [whisperMsg, setWhisperMsg] = useState<string>('');
+
+  const handleSaveGeminiKey = () => {
+    const clean = geminiKeyInput.trim();
+    setGeminiApiKey(clean);
+    const ready = hasGeminiApiKey();
+    setGeminiHasKey(ready);
+    if (!clean) {
+      setGeminiVerifyOk(null);
+      setGeminiVerifyMsg('Gemini API key cleared from this device.');
+      if (settings.voiceEngine === 'gemini') {
+        onUpdate({ voiceEngine: 'native' });
+      }
+      return;
+    }
+    if (!ready) {
+      setGeminiVerifyOk(false);
+      setGeminiVerifyMsg('That key looks too short — paste your full Google AI Studio key.');
+      return;
+    }
+    setGeminiVerifyOk(true);
+    setGeminiVerifyMsg('Saved on this device & activated Gemini Live Voice.');
+    onUpdate({ voiceEngine: 'gemini' });
+  };
+
+  const handleVerifyGeminiKey = async () => {
+    const clean = geminiKeyInput.trim();
+    if (!clean) {
+      setGeminiVerifyOk(false);
+      setGeminiVerifyMsg('Paste your free Google AI Studio API key first.');
+      return;
+    }
+    setGeminiApiKey(clean);
+    setGeminiHasKey(hasGeminiApiKey());
+    setGeminiVerifying(true);
+    setGeminiVerifyOk(null);
+    setGeminiVerifyMsg('Testing live connection to Google Gemini…');
+    try {
+      const res = await verifyGeminiApiKey(clean);
+      setGeminiVerifyOk(res.ok);
+      setGeminiVerifyMsg(res.message);
+      if (res.ok) {
+        onUpdate({ voiceEngine: 'gemini' });
+      }
+    } finally {
+      setGeminiVerifying(false);
+    }
+  };
 
   useEffect(() => {
     setNameDraft(settings.userName || '');
@@ -724,7 +803,7 @@ export function SettingsPage({
         </section>
 
         {/* Voice Typing (Speech-to-Text) */}
-        <section className="space-y-2.5">
+        <section id="voice-typing-section" className="space-y-2.5">
           <h2 className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground px-1">
             Voice Typing
           </h2>
@@ -735,22 +814,44 @@ export function SettingsPage({
                 <div className="min-w-0">
                   <p className="text-sm font-semibold">Speech Engine</p>
                   <p className="text-xs text-muted-foreground">
-                    Default uses built-in device speech (0 MB)
+                    {settings.voiceEngine === 'gemini'
+                      ? 'Google Gemini Live streaming with accent & Scripture accuracy'
+                      : settings.voiceEngine === 'offline'
+                        ? 'Runs downloaded offline speech model privately on your device'
+                        : 'Uses built-in device speech (0 MB)'}
                   </p>
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-surface-low">
+              <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-surface-low">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUpdate({ voiceEngine: 'gemini' });
+                    if (!geminiHasKey && !geminiVerifyMsg) {
+                      setGeminiVerifyOk(null);
+                      setGeminiVerifyMsg('Paste your free Google AI Studio key below to stream with Gemini Live.');
+                    }
+                  }}
+                  className={cn(
+                    'py-2 px-1.5 rounded-lg text-[11px] font-bold transition-colors truncate',
+                    settings.voiceEngine === 'gemini'
+                      ? 'bg-card text-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground'
+                  )}
+                >
+                  Gemini Live
+                </button>
                 <button
                   type="button"
                   onClick={() => onUpdate({ voiceEngine: 'native' })}
                   className={cn(
-                    'py-2 px-2.5 rounded-lg text-xs font-bold transition-colors',
+                    'py-2 px-1.5 rounded-lg text-[11px] font-bold transition-colors truncate',
                     (settings.voiceEngine ?? 'native') === 'native'
                       ? 'bg-card text-foreground shadow-sm'
                       : 'text-muted-foreground hover:text-foreground'
                   )}
                 >
-                  Native · 0 MB
+                  Native
                 </button>
                 <button
                   type="button"
@@ -767,15 +868,130 @@ export function SettingsPage({
                     });
                   }}
                   className={cn(
-                    'py-2 px-2.5 rounded-lg text-xs font-bold transition-colors',
+                    'py-2 px-1.5 rounded-lg text-[11px] font-bold transition-colors truncate',
                     settings.voiceEngine === 'offline'
                       ? 'bg-card text-foreground shadow-sm'
                       : 'text-muted-foreground hover:text-foreground'
                   )}
                 >
-                  Offline · Voice
+                  Offline
                 </button>
               </div>
+            </div>
+
+            {/* Google Gemini Live API Key (Free Tier, stored only on device) */}
+            <div className="p-4 space-y-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-3 min-w-0">
+                  <KeyRound className="w-4 h-4 text-muted-foreground shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="text-sm font-semibold">Gemini Live API Key</p>
+                      {geminiHasKey ? (
+                        <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                          Ready
+                        </span>
+                      ) : (
+                        <span className="px-1.5 py-0.5 rounded bg-surface-low text-muted-foreground text-[10px] font-bold">
+                          Free Tier
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-muted-foreground leading-relaxed mt-0.5">
+                      Powers Antigravity-grade streaming voice recognition, non-native accent accuracy &amp; context-aware Enhance. Stored locally on your phone only.
+                    </p>
+                  </div>
+                </div>
+                <a
+                  href="https://aistudio.google.com/apikey"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-low hover:bg-surface-mid text-[11px] font-bold text-foreground shrink-0 transition-colors"
+                >
+                  Get free key
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1 min-w-0">
+                  <input
+                    id="gemini-api-key-input"
+                    type={showGeminiKey ? 'text' : 'password'}
+                    value={geminiKeyInput}
+                    onChange={(e) => setGeminiKeyInput(e.target.value)}
+                    placeholder="Paste AIza... key from Google AI Studio"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    aria-label="Google AI Studio API Key"
+                    className="w-full h-9 pl-3 pr-9 rounded-xl bg-surface-low border border-border/50 text-xs font-mono text-foreground placeholder:text-muted-foreground/60 focus:outline-none focus:ring-2 focus:ring-primary/40"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowGeminiKey((v) => !v)}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground"
+                    aria-label={showGeminiKey ? 'Hide API key' : 'Show API key'}
+                  >
+                    {showGeminiKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSaveGeminiKey}
+                  className="h-9 px-3 rounded-xl bg-surface-low hover:bg-surface-mid text-xs font-bold shrink-0 transition-colors"
+                >
+                  Save
+                </button>
+                <button
+                  type="button"
+                  onClick={handleVerifyGeminiKey}
+                  disabled={geminiVerifying}
+                  className="h-9 px-3 rounded-xl btn-honey text-xs font-bold shrink-0 inline-flex items-center gap-1.5 disabled:opacity-60 transition-colors"
+                >
+                  {geminiVerifying && <Loader2 className="w-3 h-3 animate-spin" />}
+                  Verify
+                </button>
+              </div>
+
+              {geminiVerifyMsg && (
+                <p
+                  role="status"
+                  aria-live="polite"
+                  className={cn(
+                    'text-[11px] font-medium leading-snug',
+                    geminiVerifyOk === true
+                      ? 'text-emerald-700 dark:text-emerald-300'
+                      : geminiVerifyOk === false
+                        ? 'text-rose-600 dark:text-rose-300'
+                        : 'text-muted-foreground'
+                  )}
+                >
+                  {geminiVerifyMsg}
+                </p>
+              )}
+            </div>
+
+            {/* Speech Accent / Locale Selector (In-app AppSelect) */}
+            <div className="p-4 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <Globe className="w-4 h-4 text-muted-foreground shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold">Speech Accent / Locale</p>
+                  <p className="text-xs text-muted-foreground">
+                    Tunes Native device speech &amp; regional English recognition
+                  </p>
+                </div>
+              </div>
+              <AppSelect
+                value={settings.speechLocale ?? ''}
+                options={SPEECH_LOCALE_OPTIONS}
+                onChange={(val) => onUpdate({ speechLocale: val })}
+                ariaLabel="Speech accent or locale"
+                menuTitle="Speech Accent / Locale"
+                align="right"
+                menuMinWidth={240}
+              />
             </div>
 
             <div className="p-4 space-y-3">

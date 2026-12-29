@@ -960,6 +960,7 @@ export function App() {
         noteFont={settings.noteFont ?? 'sans'}
         voiceEngine={settings.voiceEngine ?? 'native'}
         offlineSpeechModel={settings.offlineSpeechModel}
+        speechLocale={settings.speechLocale}
         pendingInsert={pendingInsert}
         onInsertConsumed={() => setPendingInsert(null)}
         customTags={settings.customTags}

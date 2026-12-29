@@ -23,6 +23,10 @@ import {
   getAiPackStatus,
   loadTransformersRuntime,
 } from './ai-runtime';
+import {
+  enhanceTextWithGemini,
+  hasGeminiApiKey,
+} from './gemini-voice';
 
 export interface VoiceEnhanceResult {
   text: string;
@@ -884,7 +888,8 @@ async function polishSegmentWithAI(
 
 /**
  * Cleans up and organizes voice-typed draft text.
- * Uses Biblical lexicon repair + note Scripture context recovery + flow punctuation + CoEdIT Small when downloaded.
+ * Uses Google Gemini Smart Enhance (when API key is set) or Biblical lexicon repair +
+ * note Scripture context recovery + flow punctuation + CoEdIT Small when downloaded.
  */
 export async function enhanceVoiceDraft(
   rawText: string,
@@ -893,12 +898,36 @@ export async function enhanceVoiceDraft(
     preferAI?: boolean;
     contextTexts?: string[];
     contextTerms?: string[];
+    noteContext?: string;
   }
 ): Promise<VoiceEnhanceResult> {
   const t0 = performance.now();
   const original = rawText.trim();
   if (!original) {
     return { text: '', modeUsed: 'smart-rules', bulletCount: 0, durationMs: 0 };
+  }
+
+  // Primary AI enhancer: Google Gemini Helium/Flash-Lite with active note context & Bible anchors
+  if (options?.preferAI !== false && hasGeminiApiKey()) {
+    const geminiPolished = await enhanceTextWithGemini({
+      rawText: original,
+      noteContext: options?.noteContext,
+      contextTerms: options?.contextTerms,
+      organizeAsPoints: options?.organizeAsPoints,
+    });
+    if (geminiPolished && geminiPolished.trim()) {
+      const scriptureClean = normalizeSpokenScriptureRefs(
+        repairBiblicalVocabulary(geminiPolished.trim(), options?.contextTerms)
+      );
+      const bulletCount = (scriptureClean.match(/^\s*(?:[-•*]|\d+\.)\s+/gm) || []).length;
+      return {
+        text: scriptureClean,
+        modeUsed: 'ai',
+        bulletCount,
+        durationMs: Math.round(performance.now() - t0),
+        needsReview: false,
+      };
+    }
   }
 
   // Stage 0: Repair spoken Biblical names & misheard Bible books first so Scripture citations & anchors align cleanly

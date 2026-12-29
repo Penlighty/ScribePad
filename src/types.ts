@@ -82,8 +82,9 @@ export interface AppSettings {
   autoDetectRefs: boolean;
   splitRatio: number;           // 0.35 - 0.65 (Bible width ratio)
   widgetStyle: 'quick' | 'recent' | 'verse';
-  voiceEngine?: 'native' | 'offline'; // Speech-to-text engine: native OS/Web or downloaded offline engine
+  voiceEngine?: 'gemini' | 'native' | 'offline'; // Speech-to-text engine: Gemini Live AI, native OS/Web, or downloaded offline engine
   offlineSpeechModel?: 'moonshine-tiny' | 'whisper-base';
+  speechLocale?: string; // Optional accent/locale override e.g. 'en-NG', 'en-GB', 'en-US'
 }
 
 export const HIGHLIGHT_COLORS: Record<

@@ -29,6 +29,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoDetectRefs: true,
   splitRatio: 0.48,
   widgetStyle: 'recent',
+  speechLocale: '',
 };
 
 const SEED_NOTES: SermonNote[] = [

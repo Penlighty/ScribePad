@@ -361,11 +361,15 @@ const PHONETIC_CONFUSION_RULES: ConfusionRule[] = [
   [/\b(?:zefaniah|stephaniah|sephaniah|zephania)\b/gi, 'Zephaniah'],
   [/\b(?:zachariah|zekariah|zecharia|zacharias)\b/gi, 'Zechariah'],
   [/\b(?:malakai|malaki|malacky)\b/gi, 'Malachi'],
-  [/\b(?:obadia|obedeah|obadaya)\b/gi, 'Obadiah'],
+  [/\b(?:obadia|obedeah|obadaya|obadeya)\b/gi, 'Obadiah'],
+  [/\b(?:osia|osir|osea|hosia|hozea|josea|hosaiah|hoseah)\b/gi, 'Hosea'],
+  [/\b(?:hagai|aggai|haggay)\b/gi, 'Haggai'],
   [/\b(?:nehimiah|nehemia|nehemya)\b/gi, 'Nehemiah'],
-  [/\b(?:ezekel|ezikiel|ezekial|ezekyel)\b/gi, 'Ezekiel'],
+  [/\b(?:ezekel|ezikiel|ezekial|ezekyel|isikiel)\b/gi, 'Ezekiel'],
   [/\b(?:jeremia|jeremya)\b/gi, 'Jeremiah'],
-  [/\b(?:isiah|isaya|isayah)\b/gi, 'Isaiah'],
+  [/\b(?:isiah|isaya|isayah|izaya|aizaya)\b/gi, 'Isaiah'],
+  [/\b(?:elija|eliyah)\b/gi, 'Elijah'],
+  [/\b(?:joshuah)\b/gi, 'Joshua'],
   [/\b(?:hezekia|hesikiah)\b/gi, 'Hezekiah'],
   [/\b(?:jehosafat|jehosaphat|jehoshafat|yehoshaphat|jehosophat)\b/gi, 'Jehoshaphat'],
   [/\b(?:nebuchadnezer|nebuchanezer|nebuchadnezar|nebukadnezar)\b/gi, 'Nebuchadnezzar'],
@@ -383,6 +387,9 @@ const PHONETIC_CONFUSION_RULES: ConfusionRule[] = [
   [/\b(?:galillee|galily|gallilee)\b/gi, 'Galilee'],
   [/\b(?:farisees|pharisee?s)\b/gi, (m: string) => (/s$/i.test(m) ? 'Pharisees' : 'Pharisee')],
   [/\b(?:saducees|saducee?s)\b/gi, (m: string) => (/s$/i.test(m) ? 'Sadducees' : 'Sadducee')],
+  [/\b(?:caiafas|caiafas)\b/gi, 'Caiaphas'],
+  [/\b(?:onesimus|onessimus)\b/gi, 'Onesimus'],
+  [/\b(?:barabbas|barabas)\b/gi, (m: string) => (m.length <= 7 ? 'Barabbas' : 'Barabbas')],
   [/\b(?:sanhedrim)\b/gi, 'Sanhedrin'],
   [/\b(?:penticost)\b/gi, 'Pentecost'],
   [/\b(?:bartimeus|bartemaeus)\b/gi, 'Bartimaeus'],
@@ -535,6 +542,15 @@ export function repairBiblicalVocabulary(input: string, extraHints?: string[]): 
   // 1. Explicit phonetic & multi-word Biblical rules
   for (const [pattern, replacement] of PHONETIC_CONFUSION_RULES) {
     out = out.replace(pattern, replacement as any);
+  }
+
+  // Contextual repair for misheard Biblical wife/prophet pairs (e.g. Hosea + "coma"/"goma" -> Gomer)
+  const hintBlob = (extraHints || []).join(' ');
+  const hasHoseaContext = /\b(?:Hosea|Gomer|harlot|adulteress|Jezreel|Loruhamah|Loammi)\b/i.test(
+    `${out} ${hintBlob}`
+  );
+  if (hasHoseaContext) {
+    out = out.replace(/\b(?:coma|goma|gommer)\b(?!\s+(?:toast|patient|unit|ward|hospital)\b)/gi, 'Gomer');
   }
 
   // 2. Two-word merged proper noun repair (when ASR splits a rare 8+ char name across space, e.g. "habba cook")
@@ -794,7 +810,7 @@ export function getAndroidBiasingStrings(extraTerms?: string[], limit = 95): str
   for (const t of extraTerms || []) add(t);
   for (const b of PRIORITY_BIAS_BOOKS) add(b);
   for (const p of [
-    'Abraham', 'Moses', 'David', 'Solomon', 'Elijah', 'Elisha', 'Nebuchadnezzar',
+    'Hosea', 'Gomer', 'Abraham', 'Moses', 'David', 'Solomon', 'Elijah', 'Elisha', 'Nebuchadnezzar',
     'Melchizedek', 'Mephibosheth', 'Nicodemus', 'Zacchaeus', 'Gethsemane', 'Golgotha',
     'Jerusalem', 'Bethlehem', 'Nazareth', 'Galilee', 'Capernaum', 'Pharisees',
     'Sadducees', 'Sanhedrin', 'Pentecost', 'Hallelujah', 'Holy Spirit', 'Jesus Christ',
@@ -804,6 +820,14 @@ export function getAndroidBiasingStrings(extraTerms?: string[], limit = 95): str
     add(p);
   }
   return out.slice(0, limit);
+}
+
+/**
+ * Returns the recommended ~50-90 targeted Biblical & active-note terms
+ * for Gemini Transcribe Live 1 `customVocabulary`.
+ */
+export function getGeminiCustomVocabulary(extraTerms?: string[], limit = 85): string[] {
+  return getAndroidBiasingStrings(extraTerms, Math.min(100, Math.max(20, limit)));
 }
 
 /**

@@ -200,6 +200,29 @@ public class ScribePadNativePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void ensureMicrophonePermission(PluginCall call) {
+        if (getPermissionState("microphone") == PermissionState.GRANTED) {
+            JSObject ret = new JSObject();
+            ret.put("granted", true);
+            call.resolve(ret);
+            return;
+        }
+        requestPermissionForAlias("microphone", call, "micOnlyPermissionCallback");
+    }
+
+    @PermissionCallback
+    private void micOnlyPermissionCallback(PluginCall call) {
+        boolean granted = getPermissionState("microphone") == PermissionState.GRANTED;
+        if (granted) {
+            JSObject ret = new JSObject();
+            ret.put("granted", true);
+            call.resolve(ret);
+        } else {
+            call.reject("Microphone permission is required for voice typing.");
+        }
+    }
+
+    @PluginMethod
     public void startSpeechRecognition(PluginCall call) {
         preferOfflineSpeech = call.getBoolean("preferOffline", false);
         speechLanguageTag = call.getString("language", null);

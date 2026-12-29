@@ -1,16 +1,17 @@
 /**
- * Dual-Engine Speech-to-Text Service for ScribePad
+ * Tri-Engine Speech-to-Text Service for ScribePad
  *
- * 1. Default ("native"):
- *    - On Android APK: uses built-in Android SpeechRecognizer (0 MB APK bloat)
- *    - On Web: uses Web Speech API (SpeechRecognition / webkitSpeechRecognition)
+ * 1. "gemini" (Google Gemini Transcribe Live 1 — SMART streaming mode):
+ *    - Connects directly to Google's bidirectional WebSocket (`gemini-transcribe-live-1`)
+ *      with user's free Google AI Studio API key stored locally on-device.
+ *    - Accent-resilient across Nigerian/West African & global accents, streams live
+ *      interim hypotheses + self-correcting cumulative transcripts (`customVocabulary` biasing).
  *
- * 2. Offline ("offline" — Moonshine Tiny int8, ~32 MB optional download):
- *    - On Android APK: downloads verified quantized ONNX weights directly into
- *      Documents/ScribePad/voice-model/ so they persist across app updates.
- *    - On Web: caches the same verified weights inside CacheStorage.
- *    - Lazily loads the lightweight Transformers.js WebAssembly runtime only
- *      when offline dictation is actually triggered (keeps base APK at ~5 MB).
+ * 2. "native" (Android SpeechRecognizer / Web Speech API — 0 MB APK bloat):
+ *    - Supports explicit speech accent/locale selection (e.g., en-NG) & N-best re-ranking.
+ *
+ * 3. "offline" (Whisper Base / Moonshine Tiny int8 — 100% on-device ONNX):
+ *    - Preprocessed 16kHz PCM + VAD pause chunking + Biblical lexicon repair.
  */
 
 import {
@@ -20,13 +21,19 @@ import {
   loadTransformersRuntime,
 } from './ai-runtime';
 import {
-  buildWhisperDomainPrompt,
   getAndroidBiasingStrings,
+  getGeminiCustomVocabulary,
   pickBestAsrCandidate,
   repairBiblicalVocabulary,
 } from './bible-voice-lexicon';
+import {
+  connectGeminiLiveTranscribe,
+  getGeminiApiKey,
+  toGeminiLanguageCodes,
+  type GeminiLiveStreamHandle,
+} from './gemini-voice';
 
-export type VoiceEngine = 'native' | 'offline';
+export type VoiceEngine = 'gemini' | 'native' | 'offline';
 export type SpeechState = 'idle' | 'listening' | 'processing' | 'loading';
 
 export interface VoiceModelFile {
@@ -559,76 +566,8 @@ function isLikelyWhisperHallucination(text: string): boolean {
 
 async function runWhisperOnChunk(
   transcriber: any,
-  pcm16k: Float32Array,
-  promptText: string
+  pcm16k: Float32Array
 ): Promise<string> {
-  // For <= 29s chunks, try domain prompt conditioning via <|startofprev|>...<|startoftranscript|><|notimestamps|>
-  if (pcm16k.length <= 29 * 16000 && promptText.trim()) {
-    try {
-      const { Tensor } = await loadTransformersRuntime();
-      const tokenizer = transcriber?.tokenizer;
-      const processor = transcriber?.processor;
-      const model = transcriber?.model;
-      if (tokenizer && processor && model && Tensor && typeof tokenizer.convert_tokens_to_ids === 'function') {
-        const specialIds: number[] = tokenizer.convert_tokens_to_ids([
-          '<|startofprev|>',
-          '<|startoftranscript|>',
-          '<|notimestamps|>',
-        ]);
-        const [startPrevId, startTranscriptId, noTimestampsId] = specialIds || [];
-        if (
-          Number.isInteger(startPrevId) &&
-          Number.isInteger(startTranscriptId) &&
-          Number.isInteger(noTimestampsId) &&
-          startPrevId > 0 &&
-          startTranscriptId > 0 &&
-          noTimestampsId > 0
-        ) {
-          const encodedPrompt = tokenizer(promptText, {
-            add_special_tokens: false,
-            return_tensor: false,
-          });
-          const rawIds: number[] = Array.isArray(encodedPrompt?.input_ids)
-            ? encodedPrompt.input_ids
-            : Array.from(encodedPrompt?.input_ids?.data || []).map(Number);
-
-          // Cap prompt tokens cleanly so decoder keeps > 340 tokens for transcription output
-          const clippedPrompt = rawIds.filter((n) => Number.isFinite(n) && n >= 0).slice(-72);
-          if (clippedPrompt.length > 0) {
-            const prefixIds = [startPrevId, ...clippedPrompt, startTranscriptId, noTimestampsId];
-            const procOut = await processor(pcm16k);
-            const decoderInputIds = new Tensor(
-              'int64',
-              BigInt64Array.from(prefixIds.map((id) => BigInt(id))),
-              [1, prefixIds.length]
-            );
-            const genOut = await model.generate({
-              inputs: procOut.input_features,
-              decoder_input_ids: decoderInputIds,
-              no_repeat_ngram_size: 3,
-              repetition_penalty: 1.08,
-              max_new_tokens: 224,
-            });
-            const row = genOut?.[0];
-            const tokenList: number[] =
-              typeof row?.tolist === 'function'
-                ? row.tolist().map(Number)
-                : Array.from(row?.data || []).map(Number);
-            if (tokenList.length >= prefixIds.length) {
-              const transcriptTokens = tokenList.slice(prefixIds.length);
-              const decoded = String(
-                tokenizer.decode(transcriptTokens, { skip_special_tokens: true }) || ''
-              ).trim();
-              if (decoded) return decoded;
-            }
-          }
-        }
-      }
-    } catch {
-      // Fall back cleanly to standard Whisper pipeline
-    }
-  }
-
   const res = await transcriber(pcm16k, {
     chunk_length_s: 28,
     stride_length_s: 5,
@@ -643,10 +582,12 @@ export interface SpeechSessionOptions {
   preferredOfflineModel?: 'moonshine-tiny' | 'whisper-base';
   /** Dynamic proper nouns / Bible book hints extracted from active note & open chapter */
   contextTerms?: string[];
-  /** Optional BCP-47 speech locale override */
+  /** Optional BCP-47 speech locale override (e.g. 'en-NG', 'en-GB', 'en-US') */
   language?: string;
   onPartial?: (text: string) => void;
   onFinal: (text: string) => void;
+  /** Called by progressive rewriting engines (Gemini Live SMART mode) with full session text */
+  onReplace?: (cumulativeText: string) => void;
   onStateChange?: (state: SpeechState) => void;
   onError?: (message: string) => void;
 }
@@ -655,15 +596,253 @@ export interface ActiveSpeechSession {
   stop: () => Promise<void>;
 }
 
+async function startGeminiLiveVoiceSession(
+  bridge: any,
+  opts: SpeechSessionOptions,
+  apiKey: string
+): Promise<{ session: ActiveSpeechSession; permissionDenied?: boolean } | null> {
+  if (bridge?.ensureMicrophonePermission) {
+    try {
+      const perm = await bridge.ensureMicrophonePermission();
+      if (perm && perm.granted === false) {
+        opts.onStateChange?.('idle');
+        opts.onError?.('Microphone permission is required for voice typing.');
+        return { session: { stop: async () => {} }, permissionDenied: true };
+      }
+    } catch (permErr: any) {
+      opts.onStateChange?.('idle');
+      opts.onError?.(permErr?.message || 'Microphone permission denied.');
+      return { session: { stop: async () => {} }, permissionDenied: true };
+    }
+  }
+
+  if (!navigator?.mediaDevices?.getUserMedia) {
+    opts.onError?.('Microphone streaming unavailable here. Using device voice typing.');
+    return null;
+  }
+
+  let stream: MediaStream | null = null;
+  let audioCtx: AudioContext | null = null;
+  let source: MediaStreamAudioSourceNode | null = null;
+  let processor: ScriptProcessorNode | null = null;
+  let muteGain: GainNode | null = null;
+  let liveHandle: GeminiLiveStreamHandle | null = null;
+  let stopped = false;
+
+  const cleanupAudio = async () => {
+    try {
+      processor?.disconnect();
+    } catch {
+      // ignore
+    }
+    try {
+      source?.disconnect();
+    } catch {
+      // ignore
+    }
+    try {
+      muteGain?.disconnect();
+    } catch {
+      // ignore
+    }
+    try {
+      stream?.getTracks().forEach((t) => t.stop());
+    } catch {
+      // ignore
+    }
+    try {
+      if (audioCtx && audioCtx.state !== 'closed') {
+        await audioCtx.close();
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  try {
+    opts.onStateChange?.('loading');
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          channelCount: 1,
+        },
+      });
+    } catch (micErr: any) {
+      const name = String(micErr?.name || '');
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        opts.onStateChange?.('idle');
+        opts.onError?.('Microphone permission denied.');
+        return { session: { stop: async () => {} }, permissionDenied: true };
+      }
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    }
+
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    audioCtx = new AudioCtx();
+    await audioCtx.resume().catch(() => {});
+    const sampleRate = audioCtx.sampleRate || 48000;
+    source = audioCtx.createMediaStreamSource(stream);
+    processor = audioCtx.createScriptProcessor(4096, 1, 1);
+    muteGain = audioCtx.createGain();
+    muteGain.gain.value = 0;
+
+    let committedAny = false;
+    let lastCommitted = '';
+    let lastInterim = '';
+    let speechBurstSeen = false;
+    let speechBurstMs = 0;
+    let silenceMs = 0;
+    const preConnectQueue: Float32Array[] = [];
+
+    processor.onaudioprocess = (ev) => {
+      if (stopped) return;
+      const input = ev.inputBuffer.getChannelData(0);
+      const copy = new Float32Array(input);
+      const pcm16k = resampleTo16kHz(copy, sampleRate);
+
+      // Compute short-window RMS for client-side Hybrid VAD pause finalization
+      let sumSq = 0;
+      for (let i = 0; i < pcm16k.length; i++) sumSq += pcm16k[i] * pcm16k[i];
+      const rms = Math.sqrt(sumSq / Math.max(1, pcm16k.length));
+      const frameMs = (pcm16k.length / 16000) * 1000;
+
+      if (rms >= 0.012) {
+        speechBurstSeen = true;
+        speechBurstMs += frameMs;
+        silenceMs = 0;
+      } else if (speechBurstSeen) {
+        silenceMs += frameMs;
+      }
+
+      if (liveHandle) {
+        liveHandle.sendPcm16k(pcm16k);
+        // After >= 1.4s of spoken phrase + >= 1.35s pause, trigger fast SMART finalization
+        if (speechBurstSeen && speechBurstMs >= 1400 && silenceMs >= 1350) {
+          liveHandle.flushUtterance();
+          speechBurstSeen = false;
+          speechBurstMs = 0;
+          silenceMs = 0;
+        }
+      } else if (preConnectQueue.length < 48) {
+        preConnectQueue.push(pcm16k);
+      }
+    };
+
+    source.connect(processor);
+    processor.connect(muteGain);
+    muteGain.connect(audioCtx.destination);
+
+    liveHandle = await connectGeminiLiveTranscribe({
+      apiKey,
+      customVocabulary: getGeminiCustomVocabulary(opts.contextTerms, 85),
+      languageCodes: toGeminiLanguageCodes(opts.language),
+      onReady: () => {
+        if (!stopped) opts.onStateChange?.('listening');
+      },
+      onInterim: (text) => {
+        if (stopped) return;
+        const repaired = repairBiblicalVocabulary(text, opts.contextTerms).trim();
+        lastInterim = repaired;
+        opts.onPartial?.(repaired);
+      },
+      onCommitted: (cumulativeText) => {
+        const cleaned = repairBiblicalVocabulary(cumulativeText, opts.contextTerms).trim();
+        if (!cleaned) return;
+        committedAny = true;
+        lastCommitted = cleaned;
+        lastInterim = '';
+        opts.onPartial?.('');
+        if (opts.onReplace) {
+          opts.onReplace(cleaned);
+        } else {
+          opts.onFinal(cleaned);
+        }
+      },
+      onError: (msg) => {
+        if (!stopped) opts.onError?.(msg);
+      },
+      onClose: () => {
+        if (!stopped) {
+          stopped = true;
+          void cleanupAudio();
+          opts.onPartial?.('');
+          opts.onStateChange?.('idle');
+        }
+      },
+    });
+
+    while (preConnectQueue.length > 0 && !stopped) {
+      const buf = preConnectQueue.shift();
+      if (buf) liveHandle.sendPcm16k(buf);
+    }
+
+    if (stopped) {
+      liveHandle.abort();
+      await cleanupAudio();
+    }
+
+    return {
+      session: {
+        stop: async () => {
+          if (stopped) return;
+          stopped = true;
+          opts.onStateChange?.('processing');
+          await cleanupAudio();
+          try {
+            await liveHandle?.flushAndClose();
+          } catch {
+            // ignore
+          }
+          if (!lastCommitted && lastInterim) {
+            if (opts.onReplace) {
+              opts.onReplace(lastInterim);
+            } else {
+              opts.onFinal(lastInterim);
+            }
+          } else if (!committedAny && !lastInterim) {
+            opts.onError?.('No speech detected. Speak clearly closer to the mic and try again.');
+          }
+          opts.onPartial?.('');
+          opts.onStateChange?.('idle');
+        },
+      },
+    };
+  } catch (err: any) {
+    await cleanupAudio();
+    opts.onError?.(
+      err?.message
+        ? `${err.message} Using device speech instead.`
+        : 'Gemini Live unavailable. Using device speech instead.'
+    );
+    return null;
+  }
+}
+
 /**
  * Starts a voice typing session using the selected engine:
- * - 'native': Android SpeechRecognizer (APK) with N-best + biasing or Web Speech API (browser)
+ * - 'gemini': Google Gemini Transcribe Live 1 (SMART mode + customVocabulary)
+ * - 'native': Android SpeechRecognizer (APK) with accent locale + N-best + biasing or Web Speech API
  * - 'offline': Whisper Base (.en) or Moonshine Tiny ONNX with VAD preprocessing & Bible vocabulary repair
  */
 export async function startVoiceTypingSession(
   opts: SpeechSessionOptions
 ): Promise<ActiveSpeechSession> {
   const bridge = getNativeBridge();
+
+  if (opts.engine === 'gemini') {
+    const apiKey = getGeminiApiKey();
+    if (!apiKey || apiKey.length < 20) {
+      opts.onError?.('Add your free Google AI Studio key in Settings to use Gemini Live. Using device speech.');
+    } else {
+      const geminiResult = await startGeminiLiveVoiceSession(bridge, opts, apiKey);
+      if (geminiResult) {
+        return geminiResult.session;
+      }
+    }
+  }
 
   // If offline engine requested, verify Whisper Base or Moonshine Tiny exists
   if (opts.engine === 'offline') {
@@ -683,6 +862,12 @@ export async function startVoiceTypingSession(
       opts.onError?.('Offline voice model not downloaded yet. Using default voice typing.');
     } else {
       try {
+        if (bridge?.ensureMicrophonePermission) {
+          const perm = await bridge.ensureMicrophonePermission();
+          if (perm && perm.granted === false) {
+            throw new Error('Microphone permission denied.');
+          }
+        }
         opts.onStateChange?.('loading');
         const transcriber = useWhisper
           ? await loadWhisperPipeline()
@@ -717,7 +902,6 @@ export async function startVoiceTypingSession(
         let speechSeenInChunk = false;
         let trailingSilenceMs = 0;
         let stopped = false;
-        let lastPromptTail = '';
         let committedAny = false;
         let decodeChain: Promise<void> = Promise.resolve();
 
@@ -734,8 +918,7 @@ export async function startVoiceTypingSession(
 
             let rawText = '';
             if (useWhisper) {
-              const prompt = buildWhisperDomainPrompt(lastPromptTail, opts.contextTerms);
-              rawText = await runWhisperOnChunk(transcriber, cleanedAudio, prompt);
+              rawText = await runWhisperOnChunk(transcriber, cleanedAudio);
             } else {
               // Chunk <= 20s cleanly for Moonshine Tiny
               const maxSeg = 20 * 16000;
@@ -765,7 +948,6 @@ export async function startVoiceTypingSession(
             const repaired = repairBiblicalVocabulary(rawText.trim(), opts.contextTerms);
             if (repaired) {
               committedAny = true;
-              lastPromptTail = `${lastPromptTail} ${repaired}`.trim().slice(-140);
               opts.onFinal(repaired);
             }
             if (!isFinalFlush) opts.onPartial?.('');

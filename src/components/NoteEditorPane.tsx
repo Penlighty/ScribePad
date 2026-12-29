@@ -72,6 +72,7 @@ interface NoteEditorPaneProps {
   noteFont?: NoteFont;
   voiceEngine?: VoiceEngine;
   offlineSpeechModel?: 'moonshine-tiny' | 'whisper-base';
+  speechLocale?: string;
   pendingInsert?: PendingScriptureInsert | null;
   onInsertConsumed?: () => void;
   customTags?: string[];
@@ -1233,6 +1234,7 @@ export function NoteEditorPane({
   noteFont = 'sans',
   voiceEngine = 'native',
   offlineSpeechModel,
+  speechLocale,
   pendingInsert,
   onInsertConsumed,
   customTags = [],
@@ -1328,6 +1330,8 @@ export function NoteEditorPane({
   const [speechNotice, setSpeechNotice] = useState('');
   const voiceTimerRef = useRef<number | null>(null);
   const voiceTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const voiceBaseDraftRef = useRef<string>('');
+  const voiceCommitSeqRef = useRef<number>(0);
 
   const clearVoiceTimer = () => {
     if (voiceTimerRef.current !== null) {
@@ -1533,6 +1537,7 @@ export function NoteEditorPane({
     if (!voiceBoxOpen) {
       saveSelection();
     }
+    voiceBaseDraftRef.current = voiceDraft.trim();
     setVoiceBoxOpen(true);
     setSpeechNotice('');
     setSpeechPartial('');
@@ -1543,11 +1548,23 @@ export function NoteEditorPane({
     const session = await startVoiceTypingSession({
       engine: voiceEngine,
       preferredOfflineModel: offlineSpeechModel,
+      language: speechLocale,
       contextTerms,
       onPartial: (text) => setSpeechPartial(text),
+      onReplace: (cumulativeText) => {
+        const cleaned = normalizeSpokenScriptureRefs(cumulativeText).trim();
+        if (!cleaned) return;
+        voiceCommitSeqRef.current += 1;
+        setVoiceRawBeforeEnhance(null);
+        const base = voiceBaseDraftRef.current.trim();
+        const sep = base.includes('\n') || cleaned.includes('\n') ? '\n' : ' ';
+        setVoiceDraft(base ? `${base}${sep}${cleaned}` : cleaned);
+        setSpeechPartial('');
+      },
       onFinal: (text) => {
         const cleaned = normalizeSpokenScriptureRefs(text).trim();
         if (!cleaned) return;
+        voiceCommitSeqRef.current += 1;
         setVoiceRawBeforeEnhance(null);
         setVoiceDraft((prev) => (prev.trim() ? `${prev.trim()} ${cleaned}` : cleaned));
         setSpeechPartial('');
@@ -1565,6 +1582,7 @@ export function NoteEditorPane({
 
   const handleStopVoice = async () => {
     clearVoiceTimer();
+    const commitSeqBeforeStop = voiceCommitSeqRef.current;
     const pendingPartial = speechPartial.trim();
     const activeSession = voiceSessionRef.current;
     voiceSessionRef.current = null;
@@ -1573,8 +1591,8 @@ export function NoteEditorPane({
     } else {
       setSpeechState('idle');
     }
-    // Safety net: ensure any visible partial text is preserved in voiceDraft if native hasn't flushed it
-    if (pendingPartial) {
+    // Safety net: preserve pending partial text ONLY if stopping didn't flush a final/corrected transcript
+    if (pendingPartial && voiceCommitSeqRef.current === commitSeqBeforeStop) {
       setVoiceRawBeforeEnhance(null);
       setVoiceDraft((prev) => {
         const cleanPrev = prev.trim();
@@ -1605,11 +1623,13 @@ export function NoteEditorPane({
     setSpeechNotice('Cleaning Bible names, punctuation & flow…');
     try {
       const { contextTexts, contextTerms } = collectVoiceContext();
+      const noteContext = (editorRef.current?.innerText || '').trim().slice(0, 1400);
 
       const res = await enhanceVoiceDraft(rawCombined, {
         organizeAsPoints: true,
         contextTexts,
         contextTerms,
+        noteContext,
       });
       setVoiceRawBeforeEnhance((prev) => prev ?? rawCombined);
       setVoiceDraft(res.text);
@@ -1619,7 +1639,7 @@ export function NoteEditorPane({
       } else if (res.needsReview) {
         setSpeechNotice(
           voiceEngine === 'offline'
-            ? 'Tidied punctuation · Audio sounded unclear in places — review text or try Native / Whisper Base.'
+            ? 'Tidied punctuation · Audio sounded unclear in places — review text or try Gemini Live.'
             : 'Tidied punctuation · Some words sounded unclear — review before inserting.'
         );
       } else {
@@ -1657,6 +1677,7 @@ export function NoteEditorPane({
     const ok = insertDictatedText(combined);
     if (ok) {
       clearVoiceTimer();
+      voiceBaseDraftRef.current = '';
       setVoiceDraft('');
       setVoiceRawBeforeEnhance(null);
       setSpeechPartial('');
@@ -1673,6 +1694,7 @@ export function NoteEditorPane({
       voiceSessionRef.current = null;
       await s.stop();
     }
+    voiceBaseDraftRef.current = '';
     setSpeechState('idle');
     setSpeechPartial('');
     setVoiceDraft('');
@@ -3874,7 +3896,9 @@ export function NoteEditorPane({
                   )}
                   <span className="text-[11px] font-bold tracking-tight truncate">
                     {speechState === 'loading'
-                      ? `Loading ${offlineSpeechModel === 'whisper-base' ? 'Whisper Base' : 'Speech AI'}…`
+                      ? voiceEngine === 'gemini'
+                        ? 'Connecting Gemini Live…'
+                        : `Loading ${offlineSpeechModel === 'whisper-base' ? 'Whisper Base' : 'Speech AI'}…`
                       : speechState === 'processing'
                       ? 'Finishing transcription…'
                       : speechState === 'listening'
@@ -3884,11 +3908,13 @@ export function NoteEditorPane({
                       : 'Voice Draft'}
                   </span>
                   <span className="px-1.5 py-0.5 rounded-md bg-surface-low text-[10px] font-bold text-muted-foreground uppercase shrink-0">
-                    {voiceEngine === 'offline'
-                      ? offlineSpeechModel === 'whisper-base'
-                        ? 'Whisper'
-                        : 'Offline'
-                      : 'Native'}
+                    {voiceEngine === 'gemini'
+                      ? 'Gemini Live'
+                      : voiceEngine === 'offline'
+                        ? offlineSpeechModel === 'whisper-base'
+                          ? 'Whisper'
+                          : 'Offline'
+                        : 'Native'}
                   </span>
                 </div>
 
@@ -4228,9 +4254,11 @@ export function NoteEditorPane({
                     : 'bg-surface-low hover:bg-surface-mid'
                 )}
                 title={
-                  voiceEngine === 'offline'
-                    ? `Voice typing (Offline ${offlineSpeechModel === 'whisper-base' ? 'Whisper Base' : 'Speech'})`
-                    : 'Voice typing (Native)'
+                  voiceEngine === 'gemini'
+                    ? 'Voice typing (Gemini Live AI)'
+                    : voiceEngine === 'offline'
+                      ? `Voice typing (Offline ${offlineSpeechModel === 'whisper-base' ? 'Whisper Base' : 'Speech'})`
+                      : 'Voice typing (Native)'
                 }
                 aria-label="Toggle voice typing"
               >
