@@ -138,7 +138,7 @@ const BUILTIN_NARRATORS: Record<string, HumanNarratorOption[]> = {
     {
       id: 'gilbert',
       name: 'Martin Gilbert',
-      subtitle: 'Crisp studio narration · Full Bible',
+      subtitle: 'Crisp studio narration · Smart verse sync',
       translationId: 'BSB',
       helloAoId: 'BSB',
       readerKey: 'gilbert',
@@ -150,7 +150,7 @@ const BUILTIN_NARRATORS: Record<string, HumanNarratorOption[]> = {
     {
       id: 'wordproject',
       name: 'Wordproject',
-      subtitle: 'Classic KJV studio audio · Full Bible',
+      subtitle: 'Classic KJV studio audio · Smart verse sync',
       translationId: 'KJV',
       helloAoId: 'eng_kjv',
       readerKey: 'wordproject',
@@ -356,16 +356,77 @@ export async function discoverNarratorsForChapter(
   return { narrators: merged, directUrls };
 }
 
+function countSyllablesInWord(word: string): number {
+  const clean = word.toLowerCase().replace(/[^a-z]/g, '');
+  if (!clean) return 0;
+  if (clean.length <= 3) return 1;
+  const trimmed = clean.replace(/(?:[^laeiouy]es|ed|[^laeiouy]e)$/, '');
+  const m = trimmed.match(/[aeiouy]{1,2}/g);
+  return Math.max(1, m ? m.length : 1);
+}
+
 /**
- * Finds the active 1-based verse number from an array of HelloAO verse start timestamps (in seconds).
+ * Estimates per-verse start timestamps (seconds) from chapter verses + actual audio duration.
+ * Calibrated against Wordproject KJV chapters (book/chapter spoken intro + trailing fade)
+ * using syllable counts, clause punctuation pauses, and inter-verse breath spacing.
+ */
+export function estimateChapterVerseTimings(
+  verses: Array<{ verse: number; text: string }>,
+  totalDurationSec: number,
+  bookAbbr = '',
+  chapter = 1
+): number[] {
+  if (!Array.isArray(verses) || verses.length === 0) return [];
+  if (!Number.isFinite(totalDurationSec) || totalDurationSec <= 0) return [];
+
+  const isChapterOne = chapter === 1;
+  const isPsalm = bookAbbr.trim().toUpperCase() === 'PSA';
+  const rawIntro = isChapterOne ? 4.6 : isPsalm ? 4.2 : 2.9;
+  const rawOutro = 2.6;
+
+  const introSec = totalDurationSec < 12 ? totalDurationSec * 0.1 : rawIntro;
+  const outroSec = totalDurationSec < 12 ? totalDurationSec * 0.06 : Math.min(rawOutro, totalDurationSec * 0.12);
+  const usable = Math.max(1, totalDurationSec - introSec - outroSec);
+
+  const weights = verses.map((v) => {
+    const clean = (v.text || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!clean) return 4;
+    let syllables = 0;
+    for (const w of clean.split(' ')) {
+      if (w) syllables += countSyllablesInWord(w);
+    }
+    const periods = (clean.match(/[.!?]/g) || []).length;
+    const semis = (clean.match(/[;:—]/g) || []).length;
+    const commas = (clean.match(/,/g) || []).length;
+    return Math.max(4, syllables + commas * 1.4 + semis * 2.4 + periods * 3.0 + 2.8);
+  });
+
+  const totalWeight = weights.reduce((sum, w) => sum + w, 0) || verses.length;
+  let acc = 0;
+  return weights.map((w) => {
+    const t = Number((introSec + (acc / totalWeight) * usable).toFixed(2));
+    acc += w;
+    return t;
+  });
+}
+
+/**
+ * Finds the active 1-based verse number from an array of verse start timestamps (in seconds).
  * `versesTiming[i]` is the start timestamp for verse `i + 1`.
  */
-export function findActiveVerseAtTime(versesTiming: number[], currentTimeSec: number): number | null {
+export function findActiveVerseAtTime(
+  versesTiming: number[],
+  currentTimeSec: number,
+  syncOffsetSec = 0,
+  verseNumbers?: number[]
+): number | null {
   if (!Array.isArray(versesTiming) || versesTiming.length === 0) return null;
-  if (!Number.isFinite(currentTimeSec) || currentTimeSec < 0) return 1;
+  if (!Number.isFinite(currentTimeSec) || currentTimeSec < 0) {
+    return verseNumbers?.[0] ?? 1;
+  }
 
-  // Give a 180ms lead-in tolerance so verse highlight shifts right as speaker begins
-  const target = currentTimeSec + 0.18;
+  // 180ms lead-in tolerance + optional live user calibration offset
+  const target = currentTimeSec + 0.18 + syncOffsetSec;
   let lo = 0;
   let hi = versesTiming.length - 1;
   let bestIdx = 0;
@@ -381,6 +442,9 @@ export function findActiveVerseAtTime(versesTiming: number[], currentTimeSec: nu
     }
   }
 
+  if (verseNumbers && verseNumbers[bestIdx] !== undefined) {
+    return verseNumbers[bestIdx];
+  }
   return bestIdx + 1;
 }
 
@@ -702,6 +766,8 @@ export function formatBytesCompact(bytes: number): string {
  * Cleanly manages HTML5 <audio> (online streaming), Native Android MediaPlayer
  * (offline chapter MP3s), Android native TextToSpeech, and Web SpeechSynthesis.
  */
+export type VerseSyncMode = 'exact' | 'estimated' | 'none';
+
 export interface AudioSessionCallbacks {
   manageWakeLock?: boolean;
   onStateChange: (state: {
@@ -712,6 +778,8 @@ export interface AudioSessionCallbacks {
     activeVerse: number | null;
     isOfflineFile: boolean;
     sourceMode: AudioSourceMode;
+    syncMode: VerseSyncMode;
+    syncOffsetSec: number;
     error: string | null;
   }) => void;
   onChapterCompleted: () => void;
@@ -730,8 +798,15 @@ export class BibleAudioController {
   private activeVerse: number | null = null;
   private isOfflineFile = false;
   private sourceMode: AudioSourceMode = 'human';
+  private syncMode: VerseSyncMode = 'none';
+  private syncOffsetSec = 0;
   private error: string | null = null;
   private verseTimings: number[] | null = null;
+  private hasExactTimings = false;
+  private pendingStartVerse: number | null = null;
+  private fallbackVerses: Array<{ verse: number; text: string }> = [];
+  private fallbackBookAbbr = '';
+  private fallbackChapter = 1;
   private humanSessionToken = 0;
 
   // TTS sequential state
@@ -761,8 +836,94 @@ export class BibleAudioController {
       activeVerse: this.activeVerse,
       isOfflineFile: this.isOfflineFile,
       sourceMode: this.sourceMode,
+      syncMode: this.syncMode,
+      syncOffsetSec: this.syncOffsetSec,
       error: this.error,
     });
+  }
+
+  private resolveVerseIndex(verseNum: number): number {
+    const nums = this.fallbackVerses.map((v) => v.verse);
+    if (nums.length > 0 && this.verseTimings && nums.length === this.verseTimings.length) {
+      const idx = nums.indexOf(verseNum);
+      if (idx >= 0) return idx;
+    }
+    return Math.max(0, verseNum - 1);
+  }
+
+  private getMappedVerseNumbers(): number[] | undefined {
+    if (
+      this.verseTimings &&
+      this.fallbackVerses.length === this.verseTimings.length &&
+      this.fallbackVerses.length > 0
+    ) {
+      return this.fallbackVerses.map((v) => v.verse);
+    }
+    return undefined;
+  }
+
+  private applyEstimatedTimingsIfNeeded(): number | null {
+    if (
+      !this.hasExactTimings &&
+      (!this.verseTimings || this.verseTimings.length !== this.fallbackVerses.length) &&
+      this.duration > 0 &&
+      this.fallbackVerses.length > 0
+    ) {
+      this.verseTimings = estimateChapterVerseTimings(
+        this.fallbackVerses,
+        this.duration,
+        this.fallbackBookAbbr,
+        this.fallbackChapter
+      );
+      this.syncMode = this.verseTimings.length > 0 ? 'estimated' : 'none';
+    }
+
+    if (this.verseTimings && this.pendingStartVerse !== null) {
+      const idx = Math.max(
+        0,
+        Math.min(this.verseTimings.length - 1, this.resolveVerseIndex(this.pendingStartVerse))
+      );
+      const jumpSec = this.verseTimings[idx];
+      this.pendingStartVerse = null;
+      if (Number.isFinite(jumpSec) && jumpSec > 0) {
+        return jumpSec;
+      }
+    }
+
+    if (this.verseTimings) {
+      this.activeVerse = findActiveVerseAtTime(
+        this.verseTimings,
+        this.currentTime,
+        this.syncOffsetSec,
+        this.getMappedVerseNumbers()
+      );
+    }
+    return null;
+  }
+
+  updateChapterVerses(verses: Array<{ verse: number; text: string }>): void {
+    this.fallbackVerses = Array.isArray(verses) ? verses : [];
+    if (this.sourceMode === 'human' && !this.hasExactTimings) {
+      const jumpSec = this.applyEstimatedTimingsIfNeeded();
+      if (jumpSec !== null) {
+        void this.seekTo(jumpSec);
+        return;
+      }
+      this.emit();
+    }
+  }
+
+  setSyncOffset(offsetSec: number): void {
+    this.syncOffsetSec = Math.max(-30, Math.min(30, offsetSec));
+    if (this.verseTimings) {
+      this.activeVerse = findActiveVerseAtTime(
+        this.verseTimings,
+        this.currentTime,
+        this.syncOffsetSec,
+        this.getMappedVerseNumbers()
+      );
+    }
+    this.emit();
   }
 
   private async cleanupHuman() {
@@ -815,6 +976,11 @@ export class BibleAudioController {
     this.currentTime = 0;
     this.duration = 0;
     this.activeVerse = null;
+    this.verseTimings = null;
+    this.hasExactTimings = false;
+    this.pendingStartVerse = null;
+    this.syncMode = 'none';
+    this.syncOffsetSec = 0;
     this.error = null;
     this.setWakeLockIfManaged(false);
     this.emit();
@@ -825,6 +991,7 @@ export class BibleAudioController {
     bookId: number;
     bookAbbr: string;
     chapter: number;
+    verses?: Array<{ verse: number; text: string }>;
     speed: number;
     startTimeSec?: number;
     startVerse?: number;
@@ -842,6 +1009,13 @@ export class BibleAudioController {
     this.duration = 0;
     this.activeVerse = null;
     this.verseTimings = null;
+    this.hasExactTimings = false;
+    this.syncMode = 'none';
+    this.syncOffsetSec = 0;
+    this.fallbackVerses = Array.isArray(opts.verses) ? opts.verses : [];
+    this.fallbackBookAbbr = opts.bookAbbr;
+    this.fallbackChapter = opts.chapter;
+    this.pendingStartVerse = opts.startTimeSec ? null : opts.startVerse ?? null;
     this.emit();
 
     const urls =
@@ -860,16 +1034,39 @@ export class BibleAudioController {
     // Load synced verse timings when supported (online or cached offline)
     const timings = await fetchChapterVerseTimings(urls.timingUrl, offline.timingsJson);
     if (myToken !== this.humanSessionToken) return;
-    this.verseTimings = timings;
+    if (timings && timings.length > 0) {
+      this.verseTimings = timings;
+      this.hasExactTimings = true;
+      this.syncMode = 'exact';
+    }
 
     let initialTime = opts.startTimeSec ?? 0;
-    if (!initialTime && opts.startVerse && timings && timings[opts.startVerse - 1] !== undefined) {
-      initialTime = timings[opts.startVerse - 1];
+    if (!initialTime && opts.startVerse && timings) {
+      const idx = this.resolveVerseIndex(opts.startVerse);
+      if (timings[idx] !== undefined) {
+        initialTime = timings[idx];
+        this.pendingStartVerse = null;
+      }
     }
 
     const syncVerseFromTime = (sec: number) => {
+      this.currentTime = sec;
+      const pendingJump = this.applyEstimatedTimingsIfNeeded();
+      if (pendingJump !== null && pendingJump < (this.duration || Infinity)) {
+        if (this.playingNativeOffline) {
+          void getAudioNativeBridge()?.seekOfflineAudio?.({ time: pendingJump }).catch(() => {});
+        } else if (this.htmlAudio) {
+          this.htmlAudio.currentTime = pendingJump;
+        }
+        this.currentTime = pendingJump;
+      }
       if (this.verseTimings) {
-        this.activeVerse = findActiveVerseAtTime(this.verseTimings, sec);
+        this.activeVerse = findActiveVerseAtTime(
+          this.verseTimings,
+          this.currentTime,
+          this.syncOffsetSec,
+          this.getMappedVerseNumbers()
+        );
       }
     };
 
@@ -882,9 +1079,8 @@ export class BibleAudioController {
         if (ev?.type === 'play' || ev?.type === 'timeupdate') {
           this.isLoading = false;
           this.isPlaying = Boolean(ev.playing);
-          this.currentTime = Number(ev.currentTime || 0);
           this.duration = Number(ev.duration || 0);
-          syncVerseFromTime(this.currentTime);
+          syncVerseFromTime(Number(ev.currentTime || 0));
           this.emit();
         } else if (ev?.type === 'pause') {
           this.isLoading = false;
@@ -935,17 +1131,20 @@ export class BibleAudioController {
     audio.onloadedmetadata = () => {
       if (this.htmlAudio !== audio) return;
       this.duration = Number.isFinite(audio.duration) ? audio.duration : 0;
-      if (initialTime > 0 && initialTime < (audio.duration || Infinity)) {
-        audio.currentTime = initialTime;
+      const pendingJump = this.applyEstimatedTimingsIfNeeded();
+      const targetStart = initialTime > 0 ? initialTime : pendingJump ?? 0;
+      if (targetStart > 0 && targetStart < (audio.duration || Infinity)) {
+        audio.currentTime = targetStart;
+        this.currentTime = targetStart;
+        syncVerseFromTime(targetStart);
       }
       this.emit();
     };
 
     audio.ontimeupdate = () => {
       if (this.htmlAudio !== audio) return;
-      this.currentTime = audio.currentTime || 0;
       if (Number.isFinite(audio.duration)) this.duration = audio.duration;
-      syncVerseFromTime(this.currentTime);
+      syncVerseFromTime(audio.currentTime || 0);
       this.emit();
     };
 
@@ -953,6 +1152,8 @@ export class BibleAudioController {
       if (this.htmlAudio !== audio) return;
       this.isLoading = false;
       this.isPlaying = true;
+      if (Number.isFinite(audio.duration)) this.duration = audio.duration;
+      syncVerseFromTime(audio.currentTime || 0);
       this.setWakeLockIfManaged(true);
       this.emit();
     };
@@ -1016,6 +1217,8 @@ export class BibleAudioController {
     this.sourceMode = 'tts';
     this.isOfflineFile = true;
     this.verseTimings = null;
+    this.hasExactTimings = false;
+    this.syncMode = 'exact';
     this.error = null;
     this.ttsRate = opts.rate;
     this.ttsVoiceName = opts.voiceName;
@@ -1157,7 +1360,7 @@ export class BibleAudioController {
         if (err.error === 'interrupted' || err.error === 'canceled') return;
         this.isPlaying = false;
         this.error = 'Browser speech synthesis stopped unexpectedly.';
-        void setKeepScreenOn(false);
+        this.setWakeLockIfManaged(false);
         this.emit();
       };
       window.speechSynthesis.speak(utt);
@@ -1171,7 +1374,7 @@ export class BibleAudioController {
       await this.cleanupTts();
       this.isPlaying = false;
       this.isLoading = false;
-      void setKeepScreenOn(false);
+      this.setWakeLockIfManaged(false);
       this.emit();
       return;
     }
@@ -1179,12 +1382,12 @@ export class BibleAudioController {
     if (this.playingNativeOffline) {
       await getAudioNativeBridge()?.pauseOfflineAudio?.().catch(() => {});
       this.isPlaying = false;
-      void setKeepScreenOn(false);
+      this.setWakeLockIfManaged(false);
       this.emit();
     } else if (this.htmlAudio) {
       this.htmlAudio.pause();
       this.isPlaying = false;
-      void setKeepScreenOn(false);
+      this.setWakeLockIfManaged(false);
       this.emit();
     }
   }
@@ -1206,7 +1409,7 @@ export class BibleAudioController {
     if (this.playingNativeOffline) {
       await getAudioNativeBridge()?.resumeOfflineAudio?.().catch(() => {});
       this.isPlaying = true;
-      void setKeepScreenOn(true);
+      this.setWakeLockIfManaged(true);
       this.emit();
     } else if (this.htmlAudio) {
       try {
@@ -1246,7 +1449,12 @@ export class BibleAudioController {
     }
     this.currentTime = clamped;
     if (this.verseTimings) {
-      this.activeVerse = findActiveVerseAtTime(this.verseTimings, clamped);
+      this.activeVerse = findActiveVerseAtTime(
+        this.verseTimings,
+        clamped,
+        this.syncOffsetSec,
+        this.getMappedVerseNumbers()
+      );
     }
     this.emit();
   }
@@ -1260,9 +1468,12 @@ export class BibleAudioController {
       }
       return false;
     }
-    if (this.verseTimings && this.verseTimings[verseNum - 1] !== undefined) {
-      await this.seekTo(this.verseTimings[verseNum - 1]);
-      return true;
+    if (this.verseTimings) {
+      const idx = this.resolveVerseIndex(verseNum);
+      if (this.verseTimings[idx] !== undefined) {
+        await this.seekTo(this.verseTimings[idx]);
+        return true;
+      }
     }
     return false;
   }

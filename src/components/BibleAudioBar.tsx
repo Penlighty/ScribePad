@@ -50,7 +50,7 @@ export interface BibleAudioBarProps {
   bookAbbr: string;
   chapter: number;
   totalChapters: number;
-  versesCount: number;
+  verses: Array<{ verse: number; text: string }>;
   onPrevChapter: () => void;
   onNextChapter: () => void;
   onOpenBookPicker: () => void;
@@ -109,7 +109,7 @@ export function BibleAudioBar({
   bookAbbr,
   chapter,
   totalChapters,
-  versesCount,
+  verses,
   onPrevChapter,
   onNextChapter,
   onOpenBookPicker,
@@ -129,6 +129,8 @@ export function BibleAudioBar({
   const [duration, setDuration] = useState(0);
   const [activeVerse, setActiveVerse] = useState<number | null>(null);
   const [isOfflineFile, setIsOfflineFile] = useState(false);
+  const [syncMode, setSyncMode] = useState<'exact' | 'estimated' | 'none'>('none');
+  const [syncOffsetSec, setSyncOffsetSec] = useState(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Sleep timer state
@@ -186,6 +188,8 @@ export function BibleAudioBar({
         setDuration(st.duration);
         setActiveVerse(st.activeVerse);
         setIsOfflineFile(st.isOfflineFile);
+        setSyncMode(st.syncMode);
+        setSyncOffsetSec(st.syncOffsetSec);
         setErrorMsg(st.error);
         wasPlayingRef.current = st.playing || st.loading;
       },
@@ -283,6 +287,13 @@ export function BibleAudioBar({
     void refreshOfflineStatus();
   }, [open, refreshOfflineStatus]);
 
+  // Keep controller's verse list fresh for calibrated KJV/Gilbert tracking when verses load
+  useEffect(() => {
+    if (open && controllerRef.current && verses.length > 0) {
+      controllerRef.current.updateChapterVerses(verses);
+    }
+  }, [open, verses]);
+
   const startPlayback = useCallback(
     async (opts?: { startVerse?: number; overrideNarrator?: HumanNarratorOption }) => {
       const ctrl = controllerRef.current;
@@ -294,18 +305,19 @@ export function BibleAudioBar({
         bookId,
         bookAbbr,
         chapter,
+        verses,
         speed: prefs.speed,
         startVerse: opts?.startVerse,
         resolvedUrl: resolvedUrls[narr.id],
       });
     },
-    [selectedNarrator, bookId, bookAbbr, chapter, prefs.speed, resolvedUrls]
+    [selectedNarrator, bookId, bookAbbr, chapter, verses, prefs.speed, resolvedUrls]
   );
 
   // Auto-advance seamlessly when chapter changes while actively listening
   useEffect(() => {
     if (!open) return;
-    const sig = `${version}:${bookAbbr}:${chapter}:${versesCount}`;
+    const sig = `${version}:${bookAbbr}:${chapter}`;
     if (!lastChapterSignatureRef.current) {
       lastChapterSignatureRef.current = sig;
       return;
@@ -320,7 +332,7 @@ export function BibleAudioBar({
         setActiveVerse(null);
       }
     }
-  }, [open, version, bookAbbr, chapter, versesCount, startPlayback]);
+  }, [open, version, bookAbbr, chapter, startPlayback]);
 
   // Listen from selected verse trigger
   const lastJumpSeqRef = useRef(0);
@@ -406,7 +418,7 @@ export function BibleAudioBar({
       triggerLabel: n.name,
       group: `${version.toUpperCase()} Narrators`,
       hint: n.subtitle,
-      badge: n.hasVerseTimings ? 'Synced' : undefined,
+      badge: n.hasVerseTimings ? 'Synced' : 'Smart Sync',
     }));
   }, [humanNarrators, version]);
 
@@ -492,7 +504,9 @@ export function BibleAudioBar({
       <div
         className={cn(
           'absolute bottom-2.5 left-3 right-3 z-30 flex items-center gap-2.5 transition-[transform,opacity] duration-200 ease-out',
-          isImmersive ? 'opacity-0 translate-y-4 pointer-events-none' : 'opacity-100 translate-y-0'
+          isImmersive && !playing && !loading
+            ? 'opacity-0 translate-y-4 pointer-events-none'
+            : 'opacity-100 translate-y-0'
         )}
         data-testid="bible-audio-mini"
       >
@@ -832,6 +846,42 @@ export function BibleAudioBar({
 
           {downloadNote && (
             <p className="text-[11px] text-amber-700 dark:text-amber-300">{downloadNote}</p>
+          )}
+
+          {syncMode === 'estimated' && (
+            <div className="pt-2 border-t border-border/40 flex items-center justify-between gap-2 text-[11px]">
+              <span className="text-muted-foreground">
+                Smart verse sync{' '}
+                <strong className="text-foreground">
+                  ({syncOffsetSec === 0 ? 'auto' : `${syncOffsetSec > 0 ? '+' : ''}${syncOffsetSec}s`})
+                </strong>
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => controllerRef.current?.setSyncOffset(syncOffsetSec - 2)}
+                  className="px-2 py-0.5 rounded-md bg-background hover:bg-muted border border-border/60 font-medium text-foreground"
+                >
+                  -2s
+                </button>
+                {syncOffsetSec !== 0 && (
+                  <button
+                    type="button"
+                    onClick={() => controllerRef.current?.setSyncOffset(0)}
+                    className="px-2 py-0.5 rounded-md bg-background hover:bg-muted border border-border/60 text-muted-foreground"
+                  >
+                    Reset
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => controllerRef.current?.setSyncOffset(syncOffsetSec + 2)}
+                  className="px-2 py-0.5 rounded-md bg-background hover:bg-muted border border-border/60 font-medium text-foreground"
+                >
+                  +2s
+                </button>
+              </div>
+            </div>
           )}
         </div>
       )}

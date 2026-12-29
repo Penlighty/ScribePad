@@ -274,6 +274,7 @@ export function BiblePane({
     if (!showAudioBar || audioActiveVerse === null) return;
     const el = verseRefs.current[audioActiveVerse];
     if (el) {
+      immersiveLockUntilRef.current = Date.now() + 900;
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     }
   }, [audioActiveVerse, showAudioBar]);
@@ -1446,7 +1447,7 @@ export function BiblePane({
           bookAbbr={currentBook.abbr}
           chapter={chapter}
           totalChapters={currentBook.chapters}
-          versesCount={verses.length}
+          verses={verses}
           onPrevChapter={handlePrevChapter}
           onNextChapter={handleNextChapter}
           onOpenBookPicker={() => {
